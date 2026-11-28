@@ -4852,7 +4852,6 @@ const I18nContext = createContext<I18nContextProps | undefined>(undefined);
 
 export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [locale, setLocale] = useState<Locale>(() => detectSystemLocale());
-  const [ready, setReady] = useState(false);
 
   const loadLang = () => {
     getSettings()
@@ -4863,10 +4862,7 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setLocale(s.language);
         }
       })
-      .catch(console.error)
-      .finally(() => {
-        setReady(true);
-      });
+      .catch(console.error);
   };
 
   useEffect(() => {
@@ -4888,11 +4884,6 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     return str;
   };
-
-  if (!ready) {
-    // 渲染极简背景占位符以杜绝闪烁 (FOUC)
-    return <div className="min-h-screen bg-app-bg" />;
-  }
 
   return (
     <I18nContext.Provider value={{ locale, t }}>
