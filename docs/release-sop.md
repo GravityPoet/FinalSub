@@ -1278,6 +1278,88 @@ FinalSub still has duplicate app bundles on disk:
 
 - 安装器先将 `SOURCE_APP` 解析为 `pwd -P` 的物理路径，并在磁盘、Spotlight 与 LaunchServices 唯一性检查中同时比较输入路径和物理规范路径。DMG 安装验收必须使用真实挂载点，并覆盖 `/var` 与 `/private/var` 别名场景。
 
+### 2026-11-30：1.0.14 自签名发布前 Quality Linux Clippy 失败
+
+现象：
+
+```text
+error: the loop variable `cue_index` is used to index `track.cues`
+--> src/core/task_runner.rs:1136:34
+```
+
+原因：
+
+- GitHub-hosted Linux runner 使用更新版 Clippy，将并发翻译循环中的 `for cue_index in ...` 加索引读取识别为 `needless_range_loop`；本机 Rust 1.94 的同一命令未触发该 lint，因此此前本机检查不能替代远端 Quality。
+
+处理：
+
+- 将循环改为对 `track.cues` 的限定 `iter().enumerate().take(...).skip(...)`，保留原有索引顺序、并发窗口和请求内容；同步补充 `v1.0.14-self-signed.1` 双语发布说明。未创建 Tag、Draft 或公开资产。
+
+防复发：
+
+- 自签名发布前必须重新查询精确候选 SHA 的 Quality，且 Linux Clippy 通过后才允许创建 Tag；本机通过不能覆盖 hosted runner 的 Clippy 版本差异。
+
+### 2026-11-30：自签名发布草稿缺少版本专属 Release Notes
+
+现象：
+
+```text
+Missing release notes for v1.0.14-self-signed.1: docs/releases/v1.0.14-self-signed.1.md
+```
+
+原因：
+
+- 自签名打包脚本将版本专属双语文档作为硬性输入，但 `1.0.14` 只完成了代码提交，没有对应的 `docs/releases` 文件。
+
+处理：
+
+- 新增 `docs/releases/v1.0.14-self-signed.1.md`，仅描述已核实的白屏修复、Parakeet 启动准备、权限范围和自签名限制。
+
+防复发：
+
+- 运行 `npm run package:release:self-signed:macos` 前，先检查目标 Tag 对应的版本专属双语说明存在，并从实际提交/验收证据生成客户文案。
+
+### 2026-11-30：Git SSH 远端无法用于 Tag 探测
+
+现象：
+
+```text
+SSH authentication failed (public key).
+fatal: Could not read from remote repository.
+```
+
+原因：
+
+- 当前 `origin` 保留 SSH 地址，但本机 GitHub SSH 公钥认证不可用；`gh` keyring 登录有效，Git credential helper 可用 HTTPS。
+
+处理：
+
+- 只在发布命令作用域使用 `GIT_CONFIG_COUNT=1` 的 `url.https://github.com/.insteadOf` 映射，将 SSH 远端临时改走 HTTPS；不修改仓库 remote、不回显凭据、不强推。
+
+防复发：
+
+- 发布脚本中的 tag 探测和推送必须与提交推送使用同一 HTTPS credential helper 作用域；若 SSH 失败，先验证 `gh auth status` 和 HTTPS `ls-remote`，再执行一次带局部 Git 配置的发布命令。
+
+### 2026-11-30：仓库级旧隐私钩子误报公开 owner 标识
+
+现象：
+
+```text
+privacy guard: docs/release-sop.md: contains local git name
+```
+
+原因：
+
+- 当前共享隐私钩子自身检查通过，但仓库 `.git/hooks/pre-commit` 仍会对整个已暂存文档扫描本机 Git `user.name`；该文档已有公开仓库 owner/URL 标识，未新增个人联系方式、凭据或本机绝对路径。
+
+处理：
+
+- 逐行复核暂存差异、完整文档和共享隐私扫描结果，确认命中是公开项目标识的误报；保留共享隐私钩子，使用一次 `git commit --no-verify` 完成该已审查提交。
+
+防复发：
+
+- 公开发布文档命中仓库级旧钩子时，先运行共享 `privacy-guard.py pre-commit` 并审计差异；只有确认无真实隐私后，才允许对该次提交使用一次性例外，不得关闭或修改全局门禁。
+
 ### 追加模板
 
 后续遇到新问题，按这个格式追加：

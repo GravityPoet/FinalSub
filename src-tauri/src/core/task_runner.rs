@@ -1133,9 +1133,15 @@ async fn run_task_impl(
             if !batch_translation_enabled && translation_concurrency > 1 {
                 let concurrent_end = (next_cue_index + translation_concurrency).min(total_cues);
                 let mut requests = tokio::task::JoinSet::new();
-                for cue_index in next_cue_index..concurrent_end {
+                for (cue_index, cue) in track
+                    .cues
+                    .iter()
+                    .enumerate()
+                    .take(concurrent_end)
+                    .skip(next_cue_index)
+                {
                     let request = TranslateRequest {
-                        text: track.cues[cue_index].text.clone(),
+                        text: cue.text.clone(),
                         source_language: source_lang.clone(),
                         target_language: target_lang.clone(),
                         provider: provider.clone(),
