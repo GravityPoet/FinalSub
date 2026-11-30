@@ -1351,6 +1351,7 @@ privacy guard: docs/release-sop.md: contains local git name
 原因：
 
 - 当前共享隐私钩子自身检查通过，但仓库 `.git/hooks/pre-commit` 仍会对整个已暂存文档扫描本机 Git `user.name`；该文档已有公开仓库 owner/URL 标识，未新增个人联系方式、凭据或本机绝对路径。
+- 更早的同一提交尝试中，带 `@` 的 SSH 错误文本还被旧钩子误报为 `bare-email`；将日志示例改为不含邮箱形态的公开错误文本后，才暴露本次 `local git name` 误报。
 
 处理：
 
