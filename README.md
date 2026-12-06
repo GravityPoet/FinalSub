@@ -18,14 +18,15 @@
   </p>
 </div>
 
-```mermaid
-flowchart LR
-    A["1. Drop Media or Subtitle"] --> B["2. Local / Cloud ASR"]
-    B --> C["3. JSON-Locked Translation"]
-    C --> D["4. Visual Proofread"]
-    D --> E["5. Resumable AI Dubbing"]
-    E --> F["6. FFmpeg Master Export"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/proofread-en-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/proofread-en-light.webp" />
+    <img src="./docs/screenshots/proofread-en-dark.webp" alt="FinalSub bilingual subtitle proofread workbench with synced video player" width="100%" />
+  </picture>
+  <br />
+  <em>Timeline-linked bilingual proofread workbench — real-time video sync, millisecond cue editing, and automated quality review.</em>
+</p>
 
 ---
 
@@ -57,6 +58,11 @@ Subtitling and dubbing videos today forces an ugly trade-off. Online SaaS studio
 
 ### 3. Resumable AI Dubbing & Studio FFmpeg Composition
 **Go from raw footage—or an existing subtitle file—to a dubbed, styled video master in one queue.** Generate and align up to 10,000 cues per resumable session with per-line voice overrides, reusable `.svoice` voice profiles, and automatic `atempo` timing fit (flagging cues over 1.5× for review). Export directly through bundled static FFmpeg with **sidechain auto-ducking** under voiceovers, visual ASS subtitle style presets, lossless soft-muxed `MKV` or hard-burned `MP4`, VideoToolbox hardware H.264 with automatic CPU fallback, idle-sleep prevention, and optional human review gates before dubbing or final render.
+
+| New Task Studio | Resumable AI Dubbing Workbench |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/home-en-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/home-en-light.webp" /><img src="./docs/screenshots/home-en-dark.webp" alt="FinalSub New Task studio with 3-step deliverable workflow" width="100%" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/dubbing-en-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/dubbing-en-light.webp" /><img src="./docs/screenshots/dubbing-en-dark.webp" alt="FinalSub AI Dubbing workbench with synced video reference and cue timing alignment" width="100%" /></picture> |
+| *3-step deliverable workflow with local ASR readiness and one-click preview.* | *Per-line synthesis, timing-slot alignment, voice overrides, and linked video preview.* |
 
 ---
 
@@ -114,7 +120,7 @@ If FinalSub saves you recurring SaaS bills or hours of manual editing every mont
 
 - **Explicit Data Boundaries:** Local ASR, Ollama translation, and local TTS keep all media and text on your Mac. Cloud ASR/TTS require explicit upload consent; Cloud ASR chunks audio locally via bundled Silero VAD v5.1.2 before uploading speech segments. Optional crash telemetry is disabled by default.
 - **Prompt-Free Encrypted Secrets:** On macOS, API keys live in an app-private `XChaCha20-Poly1305` encrypted vault (`OsRng` CSPRNG, owner-only permissions) so you are not nagged by repeated system password popups. Windows and Linux use their native OS credential stores. Plaintext secrets are never returned to the frontend or logged.
-- **Licensing & Credits:** FinalSub's application source is licensed under the **MIT License**. Bundled standalone FFmpeg sidecars are distributed unmodified via subprocess aggregation under **GPL-2.0-or-later** (macOS) / **GPL-3.0-or-later** (Windows/Linux)—see [FFmpeg License Notice](./src-tauri/licenses/ffmpeg-NOTICE.md). Early architectural inspiration came from [SmartSub](https://github.com/buxuku/SmartSub) (MIT License, Copyright © 2024 Lin Xiaodong); full dependency notices live in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+- **Licensing & Credits:** FinalSub's application source is licensed under the **[MIT License](./LICENSE)**. Bundled standalone FFmpeg sidecars are distributed unmodified via subprocess aggregation under **GPL-2.0-or-later** (macOS) / **GPL-3.0-or-later** (Windows/Linux)—see [FFmpeg License Notice](./src-tauri/licenses/ffmpeg-NOTICE.md). Early architectural inspiration came from [SmartSub](https://github.com/buxuku/SmartSub) (MIT License, Copyright © 2024 Lin Xiaodong); full dependency notices live in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
 
 ---
 

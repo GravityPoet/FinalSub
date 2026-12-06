@@ -18,14 +18,15 @@
   </p>
 </div>
 
-```mermaid
-flowchart LR
-    A["1. 拖入音视频或字幕"] --> B["2. 本地 / 云端转写"]
-    B --> C["3. JSON 锁定翻译"]
-    C --> D["4. 视频联动校对"]
-    D --> E["5. 可恢复 AI 配音"]
-    E --> F["6. FFmpeg 成品合成"]
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/proofread-zh-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/proofread-zh-light.webp" />
+    <img src="./docs/screenshots/proofread-zh-dark.webp" alt="FinalSub 视频联动双语字幕校对工作台界面" width="100%" />
+  </picture>
+  <br />
+  <em>视频联动双语校对工作台——实时画面字幕同步、毫秒级时间轴编辑与自动质量巡检。</em>
+</p>
 
 ---
 
@@ -57,6 +58,11 @@ flowchart LR
 
 ### 3. 可断点续跑的万行 AI 配音与演播室级 FFmpeg 合成
 **从生肉视频或已有字幕出发，一条队列直接交付配音成片。** 单个可恢复配音会话支持最多 10,000 条字幕，重启后保留已完成行、不重跑整片；支持逐行改词与独立换声线、导入导出 `.svoice` 个人音色档案，并通过 FFmpeg `atempo` 自动把配音收进时间槽（超 1.5 倍速自动标黄待确认）。最终合成使用内置静态 FFmpeg，支持**人声配音自动压低原声（侧链闪避）**、可视化 ASS 字幕样式预设、无损软字幕 `MKV` 或高画质硬字幕 `MP4`、VideoToolbox 硬件 H.264 编码（失败自动回退 CPU）、任务防休眠，以及字幕与配音双审核闸门。
+
+| 新建任务工作台 | 可恢复 AI 配音工作台 |
+| :---: | :---: |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/home-zh-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/home-zh-light.webp" /><img src="./docs/screenshots/home-zh-dark.webp" alt="FinalSub 三步新建字幕与翻译任务工作台" width="100%" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/dubbing-zh-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/dubbing-zh-light.webp" /><img src="./docs/screenshots/dubbing-zh-dark.webp" alt="FinalSub 配音工作台，展示画面对照、时间槽对齐与行级音色覆盖" width="100%" /></picture> |
+| *三步明确交付目标，本地引擎就绪状态一目了然，支持一键试做片段。* | *逐行合成、时间槽自动对齐、行级换音色与联动画面对照。* |
 
 ---
 
@@ -114,7 +120,7 @@ FinalSub 核心客户端免费下载、本地无时长限制。持续维护零�
 
 - **清晰的数据边界：** 本地 ASR、Ollama 翻译与本地 TTS 全程在本机内存与磁盘完成，不上传音视频或字幕；使用云端 ASR/TTS 前必须由你主动开启上传授权（云端 ASR 会先在本地用 Silero VAD v5.1.2 切分语音段）；可选错误遥测默认关闭。
 - **免反复弹窗的本地加密凭据库：** macOS 将 API Key 存入仅当前用户可读的应用私有 `XChaCha20-Poly1305` 加密库（使用 `OsRng` 随机密钥与 Nonce），避免系统钥匙串反复弹窗；Windows 与 Linux 使用系统原生凭据服务；明文密钥永不回传前端、永不写入日志。
-- **开源许可与上游致敬：** FinalSub 应用源码遵循 **MIT 协议**。随附的独立 FFmpeg 侧载程序未与主程序链接，以独立子进程形式原样分发并遵循 **GPL-2.0-or-later**（macOS）/ **GPL-3.0-or-later**（Windows/Linux），详见 [FFmpeg 许可与来源说明](./src-tauri/licenses/ffmpeg-NOTICE.md)。项目早期架构灵感源自开源项目 [SmartSub（妙幕）](https://github.com/buxuku/SmartSub)（MIT 协议，Copyright © 2024 Lin Xiaodong），完整第三方依赖声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
+- **开源许可与上游致敬：** FinalSub 应用源码遵循 **[MIT 协议](./LICENSE)**。随附的独立 FFmpeg 侧载程序未与主程序链接，以独立子进程形式原样分发并遵循 **GPL-2.0-or-later**（macOS）/ **GPL-3.0-or-later**（Windows/Linux），详见 [FFmpeg 许可与来源说明](./src-tauri/licenses/ffmpeg-NOTICE.md)。项目早期架构灵感源自开源项目 [SmartSub（妙幕）](https://github.com/buxuku/SmartSub)（MIT 协议，Copyright © 2024 Lin Xiaodong），完整第三方依赖声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
 
 ---
 
