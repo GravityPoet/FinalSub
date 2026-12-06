@@ -42,8 +42,6 @@ export function createMacosUpdaterManifest({
     platforms: {
       "darwin-aarch64-app": platform,
       "darwin-aarch64": platform,
-      "darwin-x86_64-app": platform,
-      "darwin-x86_64": platform,
     },
   };
 }

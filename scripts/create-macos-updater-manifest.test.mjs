@@ -7,7 +7,7 @@ const signature = "A".repeat(100);
 const assetUrl =
   "https://api.github.com/repos/GravityPoet/FinalSub/releases/assets/123456";
 
-test("creates Universal macOS updater entries for both CPU architectures", () => {
+test("creates native Apple silicon macOS updater entries", () => {
   const manifest = createMacosUpdaterManifest({
     version: "1.2.3",
     assetUrl,
@@ -20,8 +20,6 @@ test("creates Universal macOS updater entries for both CPU architectures", () =>
   assert.deepEqual(Object.keys(manifest.platforms), [
     "darwin-aarch64-app",
     "darwin-aarch64",
-    "darwin-x86_64-app",
-    "darwin-x86_64",
   ]);
   for (const platform of Object.values(manifest.platforms)) {
     assert.deepEqual(platform, { url: assetUrl, signature });

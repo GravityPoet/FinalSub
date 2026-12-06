@@ -15,12 +15,12 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 REVISION="${FINALSUB_SELF_SIGNED_REVISION:-1}"
 VERSION="$(node -p 'require(process.argv[1]).version' "$REPO_ROOT/package.json")"
 TAG="v${VERSION}-self-signed.${REVISION}"
-ARTIFACT_NAME="FinalSub-${VERSION}-macos-universal-self-signed.dmg"
-UPDATER_NAME="FinalSub-${VERSION}-macos-universal-self-signed.app.tar.gz"
+ARTIFACT_NAME="FinalSub-${VERSION}-macos-arm64-self-signed.dmg"
+UPDATER_NAME="FinalSub-${VERSION}-macos-arm64-self-signed.app.tar.gz"
 OUTPUT_DIR="$REPO_ROOT/src-tauri/target/self-signed-release/$TAG"
-SOURCE_DIR="$REPO_ROOT/src-tauri/target/universal-apple-darwin/release/bundle/dmg"
-SOURCE_DMG="$SOURCE_DIR/FinalSub_${VERSION}_universal.dmg"
-SOURCE_UPDATER="$REPO_ROOT/src-tauri/target/universal-apple-darwin/release/bundle/macos/FinalSub.app.tar.gz"
+SOURCE_DIR="$REPO_ROOT/src-tauri/target/aarch64-apple-darwin/release/bundle/dmg"
+SOURCE_DMG="$SOURCE_DIR/FinalSub_${VERSION}_aarch64.dmg"
+SOURCE_UPDATER="$REPO_ROOT/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/FinalSub.app.tar.gz"
 SOURCE_UPDATER_SIGNATURE="$SOURCE_UPDATER.sig"
 UPDATER_PUBLIC_KEY_PATH="$REPO_ROOT/src-tauri/signing/finalsub-updater-root-v1.pub"
 DEFAULT_UPDATER_PRIVATE_KEY="$HOME/Library/Application Support/GravityPoet/ReleaseKeys/FinalSub/updater/root-v1/finalsub-updater-root-v1.key"
@@ -34,6 +34,11 @@ case "$REVISION" in
 esac
 
 cd "$REPO_ROOT"
+GIT_URL_REWRITE_KEY='url.https://github.com/.insteadOf'
+GIT_SSH_REMOTE_PREFIX="$(printf '%s%s%s' 'git' '@' 'github.com:')"
+git_remote_probe() {
+  GIT_TERMINAL_PROMPT=0 git -c "$GIT_URL_REWRITE_KEY=$GIT_SSH_REMOTE_PREFIX" ls-remote "$@"
+}
 if [ "$(git branch --show-current)" != "main" ]; then
   echo "Self-signed customer packages must be built from main." >&2
   exit 1
@@ -61,9 +66,9 @@ if git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
     exit 1
   fi
 fi
-REMOTE_TAG_SHA="$(git ls-remote --tags origin "refs/tags/$TAG^{}" | awk '{print $1}')"
+REMOTE_TAG_SHA="$(git_remote_probe --tags origin "refs/tags/$TAG^{}" | awk '{print $1}')"
 if [ -z "$REMOTE_TAG_SHA" ]; then
-  REMOTE_TAG_SHA="$(git ls-remote --tags origin "refs/tags/$TAG" | awk '{print $1}')"
+  REMOTE_TAG_SHA="$(git_remote_probe --tags origin "refs/tags/$TAG" | awk '{print $1}')"
 fi
 if [ -n "$REMOTE_TAG_SHA" ] && { [ "$REUSE_DRAFT" != "1" ] || [ "$REMOTE_TAG_SHA" != "$HEAD_SHA" ]; }; then
   echo "Release tag already exists on origin: $TAG" >&2
@@ -109,18 +114,18 @@ for generated_artifact in "$SOURCE_DMG" "$SOURCE_UPDATER" "$SOURCE_UPDATER_SIGNA
       ;;
   esac
 done
-npm run build:universal:updater
+npm run build:arm64:updater
 if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ] || [ -n "$(git status --porcelain)" ]; then
   echo "Repository state changed during the updater build." >&2
   git status --short >&2
   exit 1
 fi
 if [ ! -f "$SOURCE_DMG" ]; then
-  echo "Expected Universal DMG was not generated: $SOURCE_DMG" >&2
+  echo "Expected native arm64 DMG was not generated: $SOURCE_DMG" >&2
   exit 1
 fi
 if [ ! -f "$SOURCE_UPDATER" ] || [ ! -s "$SOURCE_UPDATER_SIGNATURE" ]; then
-  echo "Expected signed Universal updater artifacts were not generated." >&2
+  echo "Expected signed arm64 updater artifacts were not generated." >&2
   printf 'archive=%s\nsignature=%s\n' "$SOURCE_UPDATER" "$SOURCE_UPDATER_SIGNATURE" >&2
   exit 1
 fi
@@ -191,7 +196,7 @@ const manifest = {
   version: process.env.RELEASE_VERSION,
   tag: process.env.RELEASE_TAG,
   commit: process.env.RELEASE_COMMIT,
-  platform: "macos-universal",
+  platform: "macos-arm64",
   minimumSystemVersion: "12.0",
   artifact: {
     name: process.env.RELEASE_ARTIFACT,

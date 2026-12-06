@@ -59,9 +59,12 @@ if [ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]; then
 fi
 for binary in finalsubtauri ffmpeg whisper-cli; do
   lipo "$APP_PATH/Contents/MacOS/$binary" -verify_arch arm64
-  lipo "$APP_PATH/Contents/MacOS/$binary" -verify_arch x86_64
+  if [ "$(lipo -archs "$APP_PATH/Contents/MacOS/$binary")" != "arm64" ]; then
+    echo "$binary is not a native arm64 binary." >&2
+    exit 1
+  fi
 done
 
 printf 'updater_signature=verified\n'
 printf 'version=%s\n' "$ACTUAL_VERSION"
-printf 'architectures=x86_64 arm64\n'
+printf 'architectures=arm64\n'

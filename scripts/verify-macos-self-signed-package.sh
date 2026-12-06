@@ -7,7 +7,7 @@ if [ "$(uname -s)" != "Darwin" ]; then
 fi
 
 if [ "$#" -ne 1 ]; then
-  echo "Usage: $0 /absolute/path/to/FinalSub-<version>-macos-universal-self-signed.dmg" >&2
+  echo "Usage: $0 /absolute/path/to/FinalSub-<version>-macos-arm64-self-signed.dmg" >&2
   exit 2
 fi
 
@@ -161,7 +161,10 @@ fi
 for binary in finalsubtauri ffmpeg whisper-cli; do
   binary_path="$APP_PATH/Contents/MacOS/$binary"
   lipo "$binary_path" -verify_arch arm64
-  lipo "$binary_path" -verify_arch x86_64
+  if [ "$(lipo -archs "$binary_path")" != "arm64" ]; then
+    echo "$binary is not a native arm64 binary." >&2
+    exit 1
+  fi
 done
 if [ "$(xcrun vtool -show-build "$APP_PATH/Contents/MacOS/finalsubtauri" | awk '/minos/{print $2}' | sort -u)" != "12.0" ]; then
   echo "FinalSub minimum macOS deployment target changed." >&2

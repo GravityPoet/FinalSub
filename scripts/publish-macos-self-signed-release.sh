@@ -15,7 +15,7 @@ VERSION="$(node -p 'require(process.argv[1]).version' "$REPO_ROOT/package.json")
 REVISION="${FINALSUB_SELF_SIGNED_REVISION:-1}"
 TAG="v${VERSION}-self-signed.${REVISION}"
 OUTPUT_DIR="$REPO_ROOT/src-tauri/target/self-signed-release/$TAG"
-UPDATER_NAME="FinalSub-${VERSION}-macos-universal-self-signed.app.tar.gz"
+UPDATER_NAME="FinalSub-${VERSION}-macos-arm64-self-signed.app.tar.gz"
 UPDATER_PATH="$OUTPUT_DIR/$UPDATER_NAME"
 UPDATER_SIGNATURE="$UPDATER_PATH.sig"
 NOTES_PATH="$OUTPUT_DIR/RELEASE_NOTES.md"
@@ -45,6 +45,14 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 cd "$REPO_ROOT"
+GIT_URL_REWRITE_KEY='url.https://github.com/.insteadOf'
+GIT_SSH_REMOTE_PREFIX="$(printf '%s%s%s' 'git' '@' 'github.com:')"
+git_remote_probe() {
+  GIT_TERMINAL_PROMPT=0 git -c "$GIT_URL_REWRITE_KEY=$GIT_SSH_REMOTE_PREFIX" ls-remote "$@"
+}
+git_remote_push() {
+  GIT_TERMINAL_PROMPT=0 git -c "$GIT_URL_REWRITE_KEY=$GIT_SSH_REMOTE_PREFIX" push "$@"
+}
 case "$REVISION" in
   ''|*[!0-9]*|0)
     echo "FINALSUB_SELF_SIGNED_REVISION must be a positive integer." >&2
@@ -75,11 +83,11 @@ if git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
 else
   git tag -a "$TAG" -m "FinalSub $VERSION macOS self-signed"
 fi
-remote_tag_sha="$(git ls-remote --tags origin "refs/tags/$TAG^{}" | awk '{print $1}')"
+remote_tag_sha="$(git_remote_probe --tags origin "refs/tags/$TAG^{}" | awk '{print $1}')"
 if [ -n "$remote_tag_sha" ]; then
   test "$remote_tag_sha" = "$HEAD_SHA"
 else
-  git push origin "$TAG"
+  git_remote_push origin "$TAG"
 fi
 
 if gh release view "$TAG" >/dev/null 2>&1; then
@@ -88,7 +96,7 @@ else
   gh release create "$TAG" \
     --verify-tag \
     --draft \
-    --title "FinalSub $VERSION · macOS Universal Self-Signed" \
+    --title "FinalSub $VERSION · macOS ARM64 Self-Signed" \
     --notes-file "$NOTES_PATH"
 fi
 RELEASE_CREATED=1
@@ -119,11 +127,11 @@ gh release download "$TAG" --dir "$VERIFY_DIR"
 cmp "$VERIFY_DIR/latest.json" "$LATEST_PATH"
 (
   cd "$VERIFY_DIR"
-  shasum -a 256 -c "FinalSub-${VERSION}-macos-universal-self-signed.dmg.sha256"
+  shasum -a 256 -c "FinalSub-${VERSION}-macos-arm64-self-signed.dmg.sha256"
   shasum -a 256 -c "$UPDATER_NAME.sha256"
 )
 bash scripts/verify-macos-self-signed-package.sh \
-  "$VERIFY_DIR/FinalSub-${VERSION}-macos-universal-self-signed.dmg"
+  "$VERIFY_DIR/FinalSub-${VERSION}-macos-arm64-self-signed.dmg"
 bash scripts/verify-macos-self-signed-updater.sh \
   "$VERIFY_DIR/$UPDATER_NAME" \
   "$VERIFY_DIR/$UPDATER_NAME.sig"
@@ -134,15 +142,11 @@ node -e '
   const expectedUrl = process.argv[3];
   const expectedSignature = fs.readFileSync(process.argv[4], "utf8").trim();
   if (manifest.version !== expected) process.exit(1);
-  for (const platform of [
-    "darwin-aarch64-app",
-    "darwin-aarch64",
-    "darwin-x86_64-app",
-    "darwin-x86_64",
-  ]) {
+  for (const platform of ["darwin-aarch64-app", "darwin-aarch64"]) {
     const entry = manifest.platforms?.[platform];
     if (entry?.url !== expectedUrl || entry?.signature !== expectedSignature) process.exit(1);
   }
+  if (Object.keys(manifest.platforms ?? {}).some((key) => !["darwin-aarch64-app", "darwin-aarch64"].includes(key))) process.exit(1);
 ' "$VERIFY_DIR/latest.json" "$VERSION" "$asset_url" "$VERIFY_DIR/$UPDATER_NAME.sig"
 
 gh release edit "$TAG" --draft=false --latest

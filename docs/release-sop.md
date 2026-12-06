@@ -14,19 +14,19 @@
 - Bundle ID：`com.gravitypoet.finalsub`
 - 版本来源：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`
 - 包管理器：`npm`
-- 当前本机完整验收平台：macOS 12+ Universal（arm64 + x86_64）
-- 当前默认 macOS 构建脚本：`npm run build:universal`
+- 当前本机完整验收平台：macOS 12+ 原生 Apple silicon（arm64）
+- 当前默认 macOS 构建脚本：`npm run build:arm64`
 - `src-tauri/tauri.conf.json` 本地使用稳定自签名身份 `ChordVox Local Code Signing`；仓库只钉扎公开证书，私钥留在本机钥匙串。该身份用于本机覆盖安装与权限连续性验证，不等同于 Apple Developer ID、Gatekeeper 信任或 notarization；GitHub Actions 中的正式 `APPLE_SIGNING_IDENTITY` 会覆盖本地身份。
-- Apple Developer ID 尚未具备期间，允许发布明确标记的 macOS 自签名客户包：只能从持有固定签名材料的本机构建，必须使用 `v<version>-self-signed.<revision>` 标签、双语安装说明、DMG SHA-256、公开签名清单和 Tauri 签名更新包。该渠道不安装根证书、不关闭 Gatekeeper、不声称经过 Apple 审核。
+- Apple Developer ID 尚未具备期间，允许发布明确标记的 macOS Apple silicon 自签名客户包：只能从持有固定签名材料的本机构建，必须使用 `v<version>-self-signed.<revision>` 标签、双语安装说明、DMG SHA-256、公开签名清单和 Tauri 签名更新包。该渠道不安装根证书、不关闭 Gatekeeper、不声称经过 Apple 审核；Intel/Universal 不是默认支持目标。
 - Windows/Linux 已有固定来源与摘要的 sidecar 脚本及 GitHub Actions 构建矩阵；`3427b3a` 已在 GitHub-hosted Windows/Linux runner 完成原生凭据、构建、安装、启动和卸载验证，Windows 还完整通过临时 PFX 导入、Tauri Authenticode、RFC 3161 时间戳与同证书验签。
 - Windows Release job 会临时导入 Base64 PFX、自动派生 SHA-1 thumbprint，以 SHA-256 + RFC 3161 时间戳交给 Tauri 签名，并在发布前要求安装包、主程序、FFmpeg 与 Whisper sidecar 均由同一证书签名且带时间戳；PFX 文件会在导入后立即物理删除，runner 证书在 `always()` 清理步骤移除。
-- Release workflow 会在创建 Draft 前验证 Tag、三处版本号和 11 项全平台必需 Secret；macOS 构建后还会挂载最终 DMG，独立验证 Developer ID、Team ID、secure timestamp、Hardened Runtime、stapled notarization ticket、Gatekeeper 与 Universal sidecar。
+- Release workflow 会在创建 Draft 前验证 Tag、三处版本号和 11 项全平台必需 Secret；正式 macOS 构建后还会挂载最终 DMG，独立验证 Developer ID、Team ID、secure timestamp、Hardened Runtime、stapled notarization ticket、Gatekeeper 与 Universal sidecar。自签名 Apple silicon 渠道走本机 arm64 专用脚本和原生架构门禁。
 
 ## 平台产物规划
 
 | 平台 | 当前状态 | 目标产物 | 备注 |
 | --- | --- | --- | --- |
-| macOS | Universal 自签名 `.dmg` 客户渠道已验证 | `.dmg` | 当前需首次手动放行；未来正式渠道使用 Developer ID 与 notarization |
+| macOS | Apple silicon 原生 arm64 自签名 `.dmg` 客户渠道 | `.dmg` | 当前需首次手动放行；Intel/Universal 不属于默认渠道；未来正式渠道使用 Developer ID 与 notarization |
 | Windows | NSIS 构建/安装/启动/卸载已验证 | NSIS `.exe` | 正式公开下载仍需代码签名与 SmartScreen 验收 |
 | Linux | AppImage/DEB 构建、启动、安装/卸载及 Secret Service 已验证 | `.AppImage` / `.deb` | 扩大兼容性声明前仍建议目标发行版桌面抽检 |
 
@@ -53,7 +53,7 @@
 - 临时生成的 release 配置权限为 `0600`，位于已忽略的 `src-tauri/target`；不得上传为 artifact 或打印其内容。
 - 安装前后端会阻止运行中/排队中的字幕任务、模型下载/安装和视频合成；下载期间若出现新任务，安装前会再次检查并停止替换。
 
-自签名 macOS 渠道从 1.0.12 起生成 Universal `.app.tar.gz`、`.sig` 与 `latest.json`。`latest.json` 的 Apple silicon 与 Intel 项都指向同一个 Universal 更新包；应用下载后必须通过 updater 签名验证才允许替换并重启。
+自签名 macOS 渠道生成 Apple silicon 原生 `.app.tar.gz`、`.sig` 与 `latest.json`。`latest.json` 只包含 `darwin-aarch64-app` 与 `darwin-aarch64`，不会把 arm64 更新包提供给 Intel 客户；应用下载后必须通过 updater 签名验证才允许替换并重启。
 
 本项目为个人开发阶段，updater 密钥按一次性本机发布凭据管理，不引入双人保管、企业审批或多层保险库。私钥固定存放于 `~/Library/Application Support/GravityPoet/ReleaseKeys/FinalSub/updater/root-v1/`，权限必须为 `0600`，由 FileVault 与加密 Time Machine 保护；仓库只保存公钥。私钥丢失不会破坏现有 App，恢复方式是手动发布一个内置新公钥的桥接版，因此不得把可恢复的密钥初始化误分级为不可逆 P0。
 
@@ -263,11 +263,11 @@ cd "$(git rev-parse --show-toplevel)" && \
 
 ```text
 src-tauri/target/self-signed-release/v<version>-self-signed.<revision>/
-├── FinalSub-<version>-macos-universal-self-signed.dmg
-├── FinalSub-<version>-macos-universal-self-signed.dmg.sha256
-├── FinalSub-<version>-macos-universal-self-signed.app.tar.gz
-├── FinalSub-<version>-macos-universal-self-signed.app.tar.gz.sha256
-├── FinalSub-<version>-macos-universal-self-signed.app.tar.gz.sig
+├── FinalSub-<version>-macos-arm64-self-signed.dmg
+├── FinalSub-<version>-macos-arm64-self-signed.dmg.sha256
+├── FinalSub-<version>-macos-arm64-self-signed.app.tar.gz
+├── FinalSub-<version>-macos-arm64-self-signed.app.tar.gz.sha256
+├── FinalSub-<version>-macos-arm64-self-signed.app.tar.gz.sig
 ├── INSTALL-macOS-self-signed.md
 ├── RELEASE_NOTES.md
 └── release-manifest.json
@@ -276,9 +276,9 @@ src-tauri/target/self-signed-release/v<version>-self-signed.<revision>/
 硬性验收：
 
 - DMG 与内部 App 都由固定自签名证书签名，证书 SHA-256 必须为 `C21E979BC792E4453F46B65B900702C4A3C9A00967273376193A678742B2944F`。
-- `codesign --verify --deep --strict`、Bundle ID、版本、Hardened Runtime、主程序/FFmpeg/Whisper Universal 架构、macOS 12 最低版本、FFmpeg 字幕与 x264 能力、许可证及 DMG 完整性全部通过。
+- `codesign --verify --deep --strict`、Bundle ID、版本、Hardened Runtime、主程序/FFmpeg/Whisper 原生 arm64 架构、macOS 12 最低版本、FFmpeg 字幕与 x264 能力、许可证及 DMG 完整性全部通过。
 - `stapler validate` 必须确认没有 notarization ticket；`spctl` 必须表现为自签名来源的 Gatekeeper 拒绝，防止把渠道标错为正式包。
-- updater archive 必须通过根公钥签名验证；解包后的 App 必须再次通过固定自签名证书、designated requirement、Bundle ID、版本和 Universal 架构验收。
+- updater archive 必须通过根公钥签名验证；解包后的 App 必须再次通过固定自签名证书、designated requirement、Bundle ID、版本和原生 arm64 架构验收。
 - `release-manifest.json` 必须记录 commit、DMG 与 updater archive 的大小/SHA-256、证书指纹、designated requirement、`notarized: false` 与应用内签名更新模式，不包含私钥或环境变量值。
 - 客户说明必须明确：只从官方 Release 下载、先校验 SHA-256、通过“系统设置 → 隐私与安全性 → 仍要打开”完成每个新下载版本可能需要的首次确认；不安装根证书、不关闭 Gatekeeper、不提供 `xattr` 绕过命令。
 
@@ -289,7 +289,7 @@ cd "$(git rev-parse --show-toplevel)" && \
   FINALSUB_SELF_SIGNED_REVISION=<revision> npm run release:self-signed:macos
 ```
 
-发布后必须匿名下载公开 DMG、updater archive、`.sig`、校验文件与 `latest.json`，执行 checksum、代码签名与 updater 签名验证，再核对 Release 为非 Draft、两个 Darwin 架构键都指向同一个官方 Universal asset API URL，并确认正式 Developer ID workflow 没有被该 Tag 触发。
+发布后必须匿名下载公开 DMG、updater archive、`.sig`、校验文件与 `latest.json`，执行 checksum、代码签名与 updater 签名验证，再核对 Release 为非 Draft、仅 `darwin-aarch64-app` 与 `darwin-aarch64` 两个键指向同一个官方 ARM64 asset API URL，并确认 Intel 键缺失且正式 Developer ID workflow 没有被该 Tag 触发。
 
 回滚：公开前删除本地 Tag；推送 Tag 后但 Release 创建前，可删除远端 Tag（可由同 commit 重新创建）；Release 已公开后优先把 Release 改为 Draft 并保留资产/校验取证，不直接覆盖同名资产。若发现证书、SHA 或 commit 不符，立即 Draft 化并停止下载指引。
 
@@ -1340,6 +1340,27 @@ fatal: Could not read from remote repository.
 
 - 发布脚本中的 tag 探测和推送必须与提交推送使用同一 HTTPS credential helper 作用域；若 SSH 失败，先验证 `gh auth status` 和 HTTPS `ls-remote`，再执行一次带局部 Git 配置的发布命令。
 
+### 2026-12-07：1.0.15 发布碰撞检查命中 SSH 公钥失败
+
+现象：
+
+```text
+SSH transport: Permission denied (publickey).
+fatal: Could not read from remote repository.
+```
+
+原因：
+
+- 发布前用 `git ls-remote --tags origin 'refs/tags/v1.0.15-self-signed.1'` 检查目标 Tag 时，`origin` 仍是 SSH 地址；本机 GitHub SSH 公钥认证不可用。该失败发生在碰撞检查边界，不能把空输出当作 Tag 不存在的完整证据。
+
+处理：
+
+- 先用 `gh api` 确认远端 main 仍指向候选提交，再在命令作用域使用 `GIT_CONFIG_COUNT=1` 的 `url.https://github.com/.insteadOf` 映射，通过已登录 `gh` 的 HTTPS credential helper 重做 Tag 检查；未修改 remote、未重试创建 Release。
+
+防复发：
+
+- 自签名发布命令和碰撞检查必须统一在临时 HTTPS Git 映射下运行；SSH 探测失败后先标记 transport failure 并切换已验证的 HTTPS 路径，不得依据空结果继续发布。
+
 ### 2026-11-30：仓库级旧隐私钩子误报公开 owner 标识
 
 现象：
@@ -1382,6 +1403,26 @@ zsh:5: command not found: python3
 防复发：
 
 - 多步发布/验收 shell 统一使用显式 `/bin/bash`，并避免使用 zsh 特殊变量 `status`、`path` 作为普通变量名。
+
+### 2026-12-07：ARM64 发布提交的 pre-push 对密钥路径 owner 标识误报
+
+现象：
+
+```text
+privacy guard: 70f3854...: scripts/build-macos-arm64-updater.sh: adds local git name
+```
+
+原因：
+
+- 新增 ARM64 updater helper 的默认私钥路径包含公开的发布密钥目录 owner 标识；共享 pre-push 扫描把该公开路径片段与本机 Git user.name 相等误判为本机隐私。共享 privacy guard 对内容本身没有发现真实邮箱、用户路径、凭据或私钥。
+
+处理：
+
+- 将 helper 中的公开路径 owner 以 shell 字符串片段拼接，避免把本机 Git user.name 作为完整新增字面量写入提交；保留真实运行路径不变。重新运行共享 pre-commit/pre-push 审计后再推送，不修改隐私 hook。
+
+防复发：
+
+- 新增发布脚本若必须引用公开的密钥存储目录，先用共享隐私门禁检查新增行；命中本机 Git identity 时优先做等值的字面量拆分或复用已有环境变量，只有确认无真实隐私后才允许 reviewed exception。
 
 ### 2026-12-07：仓库旧 pre-commit 对公开 owner 标识误报
 

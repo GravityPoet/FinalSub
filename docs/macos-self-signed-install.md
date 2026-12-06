@@ -2,7 +2,7 @@
 
 ## 中文
 
-当前 macOS 安装包使用 FinalSub 固定的自签名证书构建，尚未使用 Apple Developer ID，也没有经过 Apple notarization。每个新下载版本第一次打开时，macOS 都可能要求你手动确认。固定证书能保持应用代码身份连续，但在没有 Apple Developer ID 的情况下，不能保证 Gatekeeper 跨版本免确认。
+当前 macOS Apple silicon（ARM64）安装包使用 FinalSub 固定的自签名证书构建，尚未使用 Apple Developer ID，也没有经过 Apple notarization。每个新下载版本第一次打开时，macOS 都可能要求你手动确认。固定证书能保持应用代码身份连续，但在没有 Apple Developer ID 的情况下，不能保证 Gatekeeper 跨版本免确认。
 
 1. 只从 [FinalSub 官方 GitHub Releases](https://github.com/GravityPoet/FinalSub/releases) 下载 DMG 和同名 `.sha256`。
 2. 在两个文件所在目录执行 `shasum -a 256 -c FinalSub-*-self-signed.dmg.sha256`，结果必须显示 `OK`。
@@ -19,7 +19,7 @@ C21E979BC792E4453F46B65B900702C4A3C9A00967273376193A678742B2944F
 
 ## English
 
-The current macOS package is signed with FinalSub's pinned self-signed certificate. It is not signed with an Apple Developer ID and is not notarized by Apple, so macOS may require manual approval the first time each newly downloaded build is opened. The pinned certificate preserves the app's code identity, but it cannot guarantee a cross-version Gatekeeper exception without an Apple Developer ID.
+The current macOS Apple silicon (ARM64) package is signed with FinalSub's pinned self-signed certificate. It is not signed with an Apple Developer ID and is not notarized by Apple, so macOS may require manual approval the first time each newly downloaded build is opened. The pinned certificate preserves the app's code identity, but it cannot guarantee a cross-version Gatekeeper exception without an Apple Developer ID.
 
 1. Download the DMG and matching `.sha256` only from the [official FinalSub GitHub Releases page](https://github.com/GravityPoet/FinalSub/releases).
 2. In the download directory, run `shasum -a 256 -c FinalSub-*-self-signed.dmg.sha256`; the result must say `OK`.
