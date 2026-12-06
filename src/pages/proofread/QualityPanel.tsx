@@ -31,7 +31,7 @@ export default function QualityPanel({ subtitles, sourceLanguage, targetLanguage
       inspectSubtitleQuality(subtitles.map((cue) => ({ start_ms: Math.round((cue.startTimeInSeconds || 0) * 1000), end_ms: Math.round((cue.endTimeInSeconds || 0) * 1000), source: cue.sourceContent ?? cue.content.join('\n'), target: bilingual ? cue.targetContent ?? '' : null })), sourceLanguage, targetLanguage)
         .then((result) => { if (active) { setReport(result); setError(''); } })
         .catch((failure) => { if (active) setError(String(failure)); });
-    }, 350);
+    }, 800);
     return () => { active = false; clearTimeout(timer); };
   }, [subtitles, sourceLanguage, targetLanguage, bilingual]);
   const issueKey = (index: number, code: string) => `${code}:${index}:${JSON.stringify(subtitles[index])}`;

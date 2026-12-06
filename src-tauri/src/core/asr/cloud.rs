@@ -111,6 +111,34 @@ pub fn secret_provider_for_protocol(raw: &str) -> Result<&'static str> {
     Ok(parse_protocol(raw)?.secret_provider())
 }
 
+pub fn profile_secret_scope(profile_id: &str, endpoint: &str) -> String {
+    let id = profile_id.trim();
+    if id.is_empty() || id == "legacy-default" {
+        endpoint.trim().to_string()
+    } else {
+        format!("profile:{id}|{}", endpoint.trim())
+    }
+}
+
+pub fn resolve_profile_secret(
+    protocol: CloudAsrProtocol,
+    profile_id: &str,
+    endpoint: &str,
+    field: &str,
+) -> std::result::Result<Option<String>, String> {
+    let secret_provider = protocol.secret_provider();
+    let scoped = profile_secret_scope(profile_id, endpoint);
+    if scoped != endpoint.trim() {
+        if let Some(secret) =
+            crate::core::secrets::get_provider_secret(secret_provider, &scoped, field)?
+                .filter(|value| !value.trim().is_empty())
+        {
+            return Ok(Some(secret));
+        }
+    }
+    crate::core::secrets::get_provider_secret(secret_provider, endpoint, field)
+}
+
 #[derive(Clone)]
 pub struct CloudAsrConfig {
     pub protocol: CloudAsrProtocol,

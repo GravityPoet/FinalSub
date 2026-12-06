@@ -26,6 +26,7 @@ import {
 } from "../lib/subtitleStyles";
 import { Button } from "./ui/Button";
 import { Input } from "./ui/Input";
+import { Modal } from "./ui/Modal";
 
 interface SubtitleStylePresetManagerProps {
   currentStyle: SubtitleStyle;
@@ -298,18 +299,16 @@ export function SubtitleStylePresetManager({
         )}
       </section>
 
-      {dialog && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="style-preset-dialog-title"
-          data-testid="style-preset-dialog"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && busyId === null) setDialog(null);
-          }}
-        >
-          <div className="glass-card w-full max-w-md p-5 shadow-xl sm:p-6">
+      <Modal
+        open={Boolean(dialog)}
+        onClose={() => { if (busyId === null) setDialog(null); }}
+        titleId="style-preset-dialog-title"
+        maxWidthClass="max-w-md"
+        closeOnBackdrop={busyId === null}
+        closeOnEscape={busyId === null}
+      >
+        {dialog && (
+          <div className="p-5 sm:p-6" data-testid="style-preset-dialog">
             <h3 id="style-preset-dialog-title" className="font-display text-h2 font-bold text-text-primary">
               {dialog.mode === "save" ? t("merge.saveStyleTitle") : t("merge.deleteStyleTitle")}
             </h3>
@@ -352,8 +351,8 @@ export function SubtitleStylePresetManager({
               </Button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </Modal>
     </div>
   );
 }

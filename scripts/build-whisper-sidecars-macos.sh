@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-UPSTREAM_COMMIT="f049fff95a089aa9969deb009cdd4892b3e74916"
-UPSTREAM_ARCHIVE_SHA256="279af4ce60dbf397362868f3bacc75b56a4332ac2541cae155070093f6aaf0e3"
+UPSTREAM_COMMIT="96ec4d9823e9d0211944172da35f9f29134af990"
+UPSTREAM_ARCHIVE_SHA256="4d46e659151f31535b3947e322a58b0c604d3cbe93dfb284294e989a19d25ad7"
 DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
 ARCHIVE_URL="https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/${UPSTREAM_COMMIT}"
 
@@ -139,6 +139,12 @@ smoke_test() {
   binary="$1"
   binary_arch="$2"
   help_output="${WORK_DIR}/help-${binary_arch}.txt"
+  host_arch="$(uname -m)"
+
+  if [ "${binary_arch}" != "${host_arch}" ] && ! arch -"${binary_arch}" /usr/bin/true >/dev/null 2>&1; then
+    echo "Skipping ${binary_arch} execution smoke test on ${host_arch} host (cross-architecture runtime unavailable; static lipo/vtool/otool/codesign checks passed)."
+    return 0
+  fi
 
   arch -"${binary_arch}" "${binary}" --help >"${help_output}" 2>&1
   if ! grep -q '^usage:' "${help_output}"; then

@@ -1,6 +1,8 @@
 import { getParakeetRuntime, prepareParakeetRuntime, cancelParakeetRuntime, type ParakeetRuntimeInfo } from "../lib/tauri";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "../lib/i18n";
+import { useTauriEvent } from "../lib/useTauriEvent";
+import { formatEngineLabel } from "../lib/languages";
 import {
   scanModels,
   deleteModel,
@@ -10,7 +12,6 @@ import {
   cancelModelDownload,
   importLocalModel,
   importSensevoiceModel,
-  listen,
   openDialog,
   type AsrModelInfo,
   type ModelDownloadProgress,
@@ -21,6 +22,7 @@ import { Download, CheckCircle, AlertCircle, Clock, Trash2, RefreshCw, XCircle, 
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
+import { Modal } from "../components/ui/Modal";
 import { Progress } from "../components/ui/Progress";
 import { CloudAsrPanel } from "../components/CloudAsrPanel";
 import { LocalTtsModelsPanel } from "../components/LocalTtsModelsPanel";
@@ -119,36 +121,27 @@ export default function ModelsPage() {
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<AsrModelInfo | null>(null);
-  const [modelsPath, setModelsPath] = useState("~/Tools/Local-LLM/whisper-models");
-  const [parakeetModelsPath, setParakeetModelsPath] = useState("~/Tools/Local-LLM/parakeet-models");
+  const [modelsPath, setModelsPath] = useState("");
+  const [parakeetModelsPath, setParakeetModelsPath] = useState("");
   const [storageLayout, setStorageLayout] = useState<StorageLayout | null>(null);
   const [message, setMessage] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [localRefreshSignal, setLocalRefreshSignal] = useState(0);
 
-  const engineLabel = (engineId: string): string => {
-    const labels: Record<string, string> = {
-      "whisper-cpp": "Whisper.cpp",
-      "parakeet-mlx": "Parakeet MLX V2（Native 兜底）",
-      sensevoice: "SenseVoice",
-      paraformer: "Paraformer",
-      "qwen3-asr": "Qwen3-ASR",
-      "firered-asr": "FireRedASR2",
-      "cloud-asr": "Cloud ASR",
-      "custom-command": t("models.customCommand"),
-    };
-    return labels[engineId] ?? engineId;
-  };
+  const engineLabel = (engineId: string): string => formatEngineLabel(engineId, t("models.customCommand"));
 
   const [parakeetRuntime, setParakeetRuntime] = useState<ParakeetRuntimeInfo | null>(null);
-  const refreshRuntime = () => { void getParakeetRuntime().then(setParakeetRuntime).catch((reason) => setMessage({ type: 'err', text: String(reason) })); };
-  useEffect(() => { refreshRuntime(); const subscription = listen('parakeet-runtime-updated', refreshRuntime); return () => { void subscription.then((stop) => stop()); }; }, []);
-  useEffect(() => { if (!parakeetRuntime?.preparing) return; const timer = window.setInterval(refreshRuntime, 1500); return () => window.clearInterval(timer); }, [parakeetRuntime?.preparing]);
+  const refreshRuntime = useCallback(() => {
+    void getParakeetRuntime().then(setParakeetRuntime).catch((reason) => setMessage({ type: 'err', text: String(reason) }));
+  }, []);
+  useEffect(() => { refreshRuntime(); }, [refreshRuntime]);
+  useTauriEvent('parakeet-runtime-updated', refreshRuntime);
+  useEffect(() => { if (!parakeetRuntime?.preparing) return; const timer = window.setInterval(refreshRuntime, 1500); return () => window.clearInterval(timer); }, [parakeetRuntime?.preparing, refreshRuntime]);
   const prepareRuntime = async () => {
     setParakeetRuntime({ kind: 'mlx', ready: false, preparing: true });
     try { setParakeetRuntime(await prepareParakeetRuntime()); setMessage({ type: 'ok', text: t('models.runtimeReady') }); }
     catch (reason) { setMessage({ type: 'err', text: String(reason) }); refreshRuntime(); }
   };
-  const refresh = () => {
+  const refresh = useCallback(() => {
     setLoading(true);
     refreshRuntime();
     Promise.all([scanModels(), getSettings(), getStorageLayout()])
@@ -163,31 +156,18 @@ export default function ModelsPage() {
         setLoading(false);
         setLocalRefreshSignal((value) => value + 1);
       });
-  };
+  }, [refreshRuntime, t]);
 
   useEffect(() => {
     refresh();
-  }, []);
+  }, [refresh]);
 
-  useEffect(() => {
-    let unlistenFn: (() => void) | undefined;
-
-    listen<ModelDownloadProgress>("model-download-updated", (event) => {
-      const p = event.payload;
-      setDownloads((prev) => ({ ...prev, [p.model_id]: p }));
-      if (p.status === "done" || p.status === "cancelled" || p.status === "error") {
-        refresh();
-      }
-    })
-      .then((unsub) => {
-        unlistenFn = unsub;
-      })
-      .catch(console.error);
-
-    return () => {
-      if (unlistenFn) unlistenFn();
-    };
-  }, []);
+  useTauriEvent<ModelDownloadProgress>("model-download-updated", (p) => {
+    setDownloads((prev) => ({ ...prev, [p.model_id]: p }));
+    if (p.status === "done" || p.status === "cancelled" || p.status === "error") {
+      refresh();
+    }
+  });
 
   const handleDelete = async (modelId: string) => {
     setMessage(null);
@@ -590,7 +570,7 @@ export default function ModelsPage() {
                             <span>{t("models.retryAction")}</span>
                           </Button>
                         )}
-                        {model.status === "downloaded" && !["custom-command", "cloud-asr", "parakeet-mlx"].includes(model.engine_id) && (
+                        {model.status === "downloaded" && !["custom-command", "cloud-asr"].includes(model.engine_id) && (
                           <button
                             type="button"
                             onClick={() => setPendingDelete(model)}
@@ -651,15 +631,22 @@ export default function ModelsPage() {
         </div>
       )}
 
-      {pendingDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <Card className="w-full max-w-md bg-surface-overlay p-6 shadow-lg border border-border-default">
+      <Modal
+        open={Boolean(pendingDelete)}
+        onClose={() => { if (!deleting) setPendingDelete(null); }}
+        titleId="delete-asr-model-title"
+        maxWidthClass="max-w-md"
+        closeOnBackdrop={!deleting}
+        closeOnEscape={!deleting}
+      >
+        {pendingDelete && (
+          <div className="p-6">
             <div className="mb-5 flex items-start gap-3">
               <div className="rounded-full bg-danger/10 p-2 text-danger">
                 <AlertCircle size={20} />
               </div>
               <div className="min-w-0">
-                <h3 className="font-semibold text-text-primary text-h2 mb-1.5">{t("models.deleteModalTitle")}</h3>
+                <h3 id="delete-asr-model-title" className="font-semibold text-text-primary text-h2 mb-1.5">{t("models.deleteModalTitle")}</h3>
                 <p className="text-sm leading-6 text-text-secondary">
                   {t("models.deleteModalDesc").replace("{name}", pendingDelete.name)}
                 </p>
@@ -685,9 +672,9 @@ export default function ModelsPage() {
                 {deleting === pendingDelete.id ? t("models.deleting") : t("models.deleteModalConfirm")}
               </Button>
             </div>
-          </Card>
-        </div>
-      )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

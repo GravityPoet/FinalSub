@@ -81,6 +81,7 @@ pub fn write_originals(root: &Path, edits: &[OriginalSubtitleEdit]) -> Result<Ve
         .join("proofread-backups")
         .join(uuid::Uuid::new_v4().to_string());
     fs::create_dir_all(&backup_dir).map_err(|error| error.to_string())?;
+    prune_old_backup_dirs(&root.join("proofread-backups"), 25);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -292,9 +293,11 @@ pub fn publish(
     );
     if translated
         && cues.iter().any(|cue| {
-            cue.target
-                .as_deref()
-                .is_none_or(|text| text.trim().is_empty() || text.contains("[翻译失败："))
+            cue.target.as_deref().is_none_or(|text| {
+                text.trim().is_empty()
+                    || text.contains("[翻译失败：")
+                    || text.contains("[Translation failed:")
+            })
         })
     {
         return Err("仍有未翻译的字幕，请重译或填写后再保存".into());
@@ -361,6 +364,7 @@ pub fn publish(
         .join("review-backups")
         .join(uuid::Uuid::new_v4().to_string());
     fs::create_dir_all(&backup_dir).map_err(|error| error.to_string())?;
+    prune_old_backup_dirs(&root.join("review-backups"), 25);
     for (index, (path, content)) in files.iter().enumerate() {
         if !path.is_absolute() {
             return Err("字幕输出必须是绝对路径".into());
@@ -451,6 +455,34 @@ pub fn publish(
     task.status_message = "校对已保存，全部字幕格式已更新".into();
     publication.task = task;
     Ok(publication)
+}
+
+pub fn prune_old_backup_dirs(backup_root: &Path, keep_newest: usize) {
+    let Ok(entries) = fs::read_dir(backup_root) else {
+        return;
+    };
+    let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_dir() {
+                return None;
+            }
+            let modified = entry
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(std::time::SystemTime::UNIX_EPOCH);
+            Some((modified, path))
+        })
+        .collect();
+    if dirs.len() <= keep_newest {
+        return;
+    }
+    dirs.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
+    for (_, path) in dirs.into_iter().skip(keep_newest) {
+        let _ = fs::remove_dir_all(path);
+    }
 }
 
 #[cfg(test)]

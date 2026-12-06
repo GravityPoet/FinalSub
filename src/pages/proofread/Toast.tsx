@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState, useCallback } from "react";
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { CheckCircle2, XCircle, AlertCircle, X } from "lucide-react";
 
 type ToastType = "success" | "error" | "info";
@@ -25,57 +26,109 @@ export function useToast() {
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const timersRef = useRef<Map<string, number>>(new Map());
 
-  const showToast = useCallback((type: ToastType, message: string) => {
-    const id = Math.random().toString(36).substring(2, 9);
-    setToasts((prev) => [...prev, { id, type, message }]);
-    
-    // Auto-remove after 3 seconds
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3000);
+  const removeToast = useCallback((id: string) => {
+    const timer = timersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const removeToast = (id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  };
+  const scheduleRemove = useCallback(
+    (id: string, delayMs = 3500) => {
+      const existing = timersRef.current.get(id);
+      if (existing !== undefined) window.clearTimeout(existing);
+      const timer = window.setTimeout(() => {
+        timersRef.current.delete(id);
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, delayMs);
+      timersRef.current.set(id, timer);
+    },
+    [],
+  );
+
+  const pauseRemove = useCallback((id: string) => {
+    const existing = timersRef.current.get(id);
+    if (existing !== undefined) {
+      window.clearTimeout(existing);
+      timersRef.current.delete(id);
+    }
+  }, []);
+
+  useEffect(() => {
+    const map = timersRef.current;
+    return () => {
+      map.forEach((timer) => window.clearTimeout(timer));
+      map.clear();
+    };
+  }, []);
+
+  const showToast = useCallback(
+    (type: ToastType, message: string) => {
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+      setToasts((prev) => [...prev.slice(-4), { id, type, message }]);
+      scheduleRemove(id, type === "error" ? 5000 : 3200);
+    },
+    [scheduleRemove],
+  );
 
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
-      <div className="fixed top-4 right-4 z-50 flex flex-col gap-2.5 max-w-md w-full pointer-events-none">
-        {toasts.map((toast) => {
-          const icons = {
-            success: <CheckCircle2 className="text-success shrink-0 animate-bounce" size={18} />,
-            error: <XCircle className="text-danger shrink-0" size={18} />,
-            info: <AlertCircle className="text-info shrink-0" size={18} />,
-          };
-          
-          const bgColors = {
-            success: "bg-surface border-border-subtle border-l-4 border-l-success",
-            error: "bg-surface border-border-subtle border-l-4 border-l-danger",
-            info: "bg-surface border-border-subtle border-l-4 border-l-info",
-          };
+      {typeof document !== "undefined" &&
+        toasts.length > 0 &&
+        createPortal(
+          <div
+            role="status"
+            aria-live="polite"
+            aria-atomic="false"
+            className="pointer-events-none fixed right-4 top-4 z-[95] flex w-full max-w-md flex-col gap-2.5"
+          >
+            {toasts.map((toast) => {
+              const icon =
+                toast.type === "success" ? (
+                  <CheckCircle2 className="mt-0.5 shrink-0 text-success" size={18} />
+                ) : toast.type === "error" ? (
+                  <XCircle className="mt-0.5 shrink-0 text-danger" size={18} />
+                ) : (
+                  <AlertCircle className="mt-0.5 shrink-0 text-info" size={18} />
+                );
 
-          return (
-            <div
-              key={toast.id}
-              className={`flex items-start gap-3 p-3.5 rounded-xl border shadow-lg pointer-events-auto transform transition-all duration-300 translate-x-0 ${bgColors[toast.type]}`}
-            >
-              {icons[toast.type]}
-              <div className="flex-1 text-sm font-medium text-text-primary break-words leading-relaxed font-sans">
-                {toast.message}
-              </div>
-              <button
-                onClick={() => removeToast(toast.id)}
-                className="text-text-tertiary hover:text-text-primary transition shrink-0"
-              >
-                <X size={14} />
-              </button>
-            </div>
-          );
-        })}
-      </div>
+              const ringStyle =
+                toast.type === "success"
+                  ? "border-success/25"
+                  : toast.type === "error"
+                    ? "border-danger/30"
+                    : "border-info/25";
+
+              return (
+                <div
+                  key={toast.id}
+                  onMouseEnter={() => pauseRemove(toast.id)}
+                  onMouseLeave={() => scheduleRemove(toast.id, 2000)}
+                  className={`pointer-events-auto flex items-start gap-3 rounded-2xl border bg-surface-raised p-3.5 shadow-lg transition-all duration-200 ${ringStyle}`}
+                >
+                  {icon}
+                  <div className="flex-1 break-words font-sans text-sm font-medium leading-relaxed text-text-primary">
+                    {toast.message}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeToast(toast.id)}
+                    aria-label="Close notification"
+                    className="shrink-0 rounded-lg p-1 text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
     </ToastContext.Provider>
   );
 }

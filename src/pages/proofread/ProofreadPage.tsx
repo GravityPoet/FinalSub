@@ -224,7 +224,25 @@ export default function ProofreadPage() {
   }, [pendingFiles, savedTaskId, stage]);
 
   const renderStage = () => {
-    if (taskLoadError) return <p role="alert" className="m-4 rounded-xl bg-danger/10 p-4 text-danger">{taskLoadError}</p>;
+    if (taskLoadError) {
+      return (
+        <div role="alert" className="m-4 space-y-3 rounded-2xl border border-danger/25 bg-danger/10 p-5 text-sm text-danger">
+          <p className="break-words font-medium">{taskLoadError}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setTaskLoadError('');
+                setStage('import');
+              }}
+            >
+              {t('proofread.editor.backToList')}
+            </Button>
+          </div>
+        </div>
+      );
+    }
     switch (stage) {
       case 'import':
         return <ProofreadImport onImportComplete={handleImportComplete} />;
@@ -246,8 +264,18 @@ export default function ProofreadPage() {
           />
         );
 
-      case 'edit':
+      case 'edit': {
         const currentFile = pendingFiles[currentEditIndex];
+        if (!currentFile) {
+          return (
+            <div className="m-4 space-y-3 rounded-2xl border border-border-default bg-surface-raised p-5 text-sm text-text-secondary">
+              <p>{t('proofread.standalone.loadFailed')}</p>
+              <Button variant="secondary" size="sm" onClick={handleBackToList}>
+                {t('proofread.editor.backToList')}
+              </Button>
+            </div>
+          );
+        }
         return (
           <ProofreadEditor
             key={currentFile.id}
@@ -258,6 +286,7 @@ export default function ProofreadPage() {
             onBack={handleBackToList}
           />
         );
+      }
 
       default:
         return null;

@@ -24,10 +24,11 @@ use crate::core::translation::{self, TranslationProvider};
 use crate::core::tts::{
     CloudTtsSynthesisRequest, CloudVoiceSummary, CreateCloudVoiceProfileRequest,
     CreateVoiceProfileRequest, DubbingEngineSelection, DubbingRecheckDecision, DubbingSession,
-    DubbingSubtitleWriteResult, DubbingSynthesizeCueRequest, LinkCloudVoiceProfileRequest,
-    LocalTtsSynthesisRequest, PrepareVoiceSampleRequest, PreparedDubbingCue, PreparedVoiceSample,
-    RetrainCloudVoiceProfileRequest, SaveTtsProviderRequest, TtsModelInfo, TtsProviderProfile,
-    TtsSynthesisResult, UpdateDubbingCueRequest, VoiceProfile, VoiceSourceInfo, VoiceSubtitleCue,
+    DubbingSessionSummary, DubbingSubtitleWriteResult, DubbingSynthesizeCueRequest,
+    LinkCloudVoiceProfileRequest, LocalTtsSynthesisRequest, PrepareVoiceSampleRequest,
+    PreparedDubbingCue, PreparedVoiceSample, RetrainCloudVoiceProfileRequest,
+    SaveTtsProviderRequest, TtsModelInfo, TtsProviderProfile, TtsSynthesisResult,
+    UpdateDubbingCueRequest, VoiceProfile, VoiceSourceInfo, VoiceSubtitleCue,
 };
 use crate::state::AppState;
 use tauri_plugin_fs::FsExt;
@@ -780,6 +781,23 @@ pub fn get_dubbing_session(
 }
 
 #[tauri::command]
+pub fn list_dubbing_sessions(
+    state: State<'_, AppState>,
+) -> Result<Vec<DubbingSessionSummary>, String> {
+    crate::core::tts::list_dubbing_sessions(&state.app_config_dir)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn delete_dubbing_session(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> Result<(), String> {
+    crate::core::tts::delete_dubbing_session(&state.app_config_dir, &session_id)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
 pub fn update_dubbing_cue(
     state: State<'_, AppState>,
     request: UpdateDubbingCueRequest,
@@ -1278,14 +1296,28 @@ pub async fn download_model(
         controls.insert(normalized.clone(), tx);
     }
 
+    let proxy_url = settings::load_settings(&state.app_config_dir)
+        .ok()
+        .and_then(|loaded| {
+            loaded
+                .proxy_enabled
+                .then(|| loaded.proxy_url.trim().to_string())
+                .filter(|value| !value.is_empty())
+        });
+
     let model_controls = state.model_controls.clone();
     let cleanup_controls = model_controls.clone();
     let cleanup_model_id = normalized.clone();
     let app_clone = app.clone();
     tauri::async_runtime::spawn(async move {
-        let result =
-            models::download::download_model_impl(app_clone, models_dir, normalized.clone(), rx)
-                .await;
+        let result = models::download::download_model_impl(
+            app_clone,
+            models_dir,
+            normalized.clone(),
+            proxy_url,
+            rx,
+        )
+        .await;
         cleanup_controls.write().await.remove(&cleanup_model_id);
         if let Err(error) = result {
             let _ = app.emit(
@@ -1357,8 +1389,8 @@ fn normalize_pipeline_config(
     {
         return Ok(None);
     }
-    if (config.enable_dubbing || config.enable_compose) && task_type == TaskType::TranslateOnly {
-        return Err("配音或成片目标需要音视频输入；仅翻译任务只能输出字幕".into());
+    if config.enable_compose && task_type == TaskType::TranslateOnly {
+        return Err("成片目标需要源视频输入；仅翻译任务只能输出字幕或配音音轨".into());
     }
     if config.dubbing_review && !config.enable_dubbing {
         return Err("配音确认闸门需要先启用配音目标".into());
@@ -3039,15 +3071,26 @@ pub async fn test_cloud_asr_connection(
     .map_err(|error| error.to_string())?;
     let protocol = crate::core::asr::cloud::parse_protocol(&profile.protocol)
         .map_err(|error| error.to_string())?;
-    let secret_provider = protocol.secret_provider();
-    let api_key =
-        crate::core::secrets::get_provider_secret(secret_provider, &profile.endpoint, "apiKey")?
-            .filter(|secret| !secret.trim().is_empty())
-            .ok_or_else(|| "当前 endpoint 尚未保存 API Key".to_string())?;
-    let api_secret =
-        crate::core::secrets::get_provider_secret(secret_provider, &profile.endpoint, "apiSecret")?;
-    let account_id =
-        crate::core::secrets::get_provider_secret(secret_provider, &profile.endpoint, "accountId")?;
+    let resolved_key = crate::core::asr::cloud::resolve_profile_secret(
+        protocol,
+        &profile.id,
+        &profile.endpoint,
+        "apiKey",
+    )?
+    .filter(|secret| !secret.trim().is_empty())
+    .ok_or_else(|| "当前配置尚未保存 API Key".to_string())?;
+    let resolved_secret = crate::core::asr::cloud::resolve_profile_secret(
+        protocol,
+        &profile.id,
+        &profile.endpoint,
+        "apiSecret",
+    )?;
+    let account_id = crate::core::asr::cloud::resolve_profile_secret(
+        protocol,
+        &profile.id,
+        &profile.endpoint,
+        "accountId",
+    )?;
     let proxy_url = settings
         .proxy_enabled
         .then(|| settings.proxy_url.trim().to_string())
@@ -3057,8 +3100,8 @@ pub async fn test_cloud_asr_connection(
             protocol,
             endpoint: profile.endpoint,
             model: profile.model,
-            api_key,
-            api_secret,
+            api_key: resolved_key,
+            api_secret: resolved_secret,
             account_id,
             // 探针只上传约 1 秒静音，不需要长转录超时；上限 30 秒，
             // 防止 endpoint 可连但服务端挂起时测试面板被冻结长达配置超时（最长 15 分钟）。
@@ -3084,6 +3127,8 @@ pub async fn list_translation_models(
     provider_id: String,
     endpoint: String,
     custom_headers: Option<std::collections::HashMap<String, String>>,
+    api_key: Option<String>,
+    secret_fields_override: Option<std::collections::HashMap<String, String>>,
 ) -> Result<Vec<String>, String> {
     let provider = translation::builtin_providers()
         .into_iter()
@@ -3105,12 +3150,23 @@ pub async fn list_translation_models(
     } else {
         endpoint.trim().to_string()
     };
-    let mut secret_fields = std::collections::HashMap::new();
+    let mut secret_fields = secret_fields_override.unwrap_or_default();
+    if let Some(key) = api_key
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        secret_fields.insert("apiKey".into(), key);
+    }
     for field in &provider.secret_fields {
-        if let Some(secret) =
-            crate::core::secrets::get_provider_secret(&provider_id, &resolved_endpoint, field)?
+        if secret_fields
+            .get(field)
+            .is_none_or(|value| value.trim().is_empty())
         {
-            secret_fields.insert(field.clone(), secret);
+            if let Some(secret) =
+                crate::core::secrets::get_provider_secret(&provider_id, &resolved_endpoint, field)?
+            {
+                secret_fields.insert(field.clone(), secret);
+            }
         }
     }
     let request = translation::TranslateRequest {
@@ -3224,6 +3280,131 @@ pub async fn test_translation(
         .map_err(|e| e.to_string())
 }
 
+#[derive(serde::Deserialize)]
+pub struct OptimizeSubtitlePromptRequest {
+    pub provider: String,
+    pub prompt: String,
+    pub system_prompt: Option<String>,
+    #[serde(default)]
+    pub expect_json: bool,
+}
+
+#[tauri::command]
+pub async fn optimize_subtitle_prompt(
+    app: AppHandle,
+    req: OptimizeSubtitlePromptRequest,
+) -> Result<translation::TranslateResponse, String> {
+    if req.prompt.trim().is_empty() || req.prompt.len() > 200_000 {
+        return Err("优化内容不能为空且不能超过 200 KB".into());
+    }
+    if req
+        .prompt
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err("优化内容包含非法控制字符".into());
+    }
+    let provider_info = translation::builtin_providers()
+        .into_iter()
+        .find(|p| p.id == req.provider)
+        .ok_or_else(|| format!("未知 AI 服务商：{}", req.provider))?;
+    if !provider_info.is_ai {
+        return Err(format!(
+            "{} 不是 AI 大模型服务商，无法用于字幕校对优化",
+            provider_info.name
+        ));
+    }
+
+    let state = app.state::<AppState>();
+    let settings = crate::core::settings::load_settings(&state.app_config_dir)
+        .map_err(|error| error.to_string())?;
+    let api_url = settings
+        .translate_endpoints
+        .get(&req.provider)
+        .cloned()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            (!provider_info.default_endpoint.trim().is_empty())
+                .then(|| provider_info.default_endpoint.clone())
+        });
+    let model_name = settings.translate_models.get(&req.provider).cloned();
+    let custom_headers = settings
+        .translate_custom_headers
+        .get(&req.provider)
+        .cloned();
+    let custom_body = settings.translate_custom_body.get(&req.provider).cloned();
+    let enable_thinking = settings
+        .translate_enable_thinking
+        .get(&req.provider)
+        .copied();
+    let proxy_url = settings
+        .proxy_enabled
+        .then(|| settings.proxy_url.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    let mut secret_map = std::collections::HashMap::new();
+    for field in &provider_info.secret_fields {
+        if let Some(secret) = crate::core::secrets::get_provider_secret(
+            &req.provider,
+            api_url.as_deref().unwrap_or_default(),
+            field,
+        )? {
+            secret_map.insert(field.clone(), secret);
+        }
+    }
+    let api_key = secret_map.get("apiKey").cloned();
+
+    let default_system = if req.expect_json {
+        "You are a professional subtitle proofreader and editor. Follow the user's proofreading instructions precisely and return ONLY valid JSON with no markdown fences or commentary."
+    } else {
+        "You are a professional subtitle proofreader and editor. Follow the user's proofreading instructions precisely and output ONLY the refined subtitle text with no commentary."
+    };
+    let system_prompt = req
+        .system_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(default_system)
+        .to_string();
+
+    let translate_req = translation::TranslateRequest {
+        text: req.prompt,
+        source_language: "auto".into(),
+        target_language: "auto".into(),
+        provider: req.provider,
+        api_key,
+        api_url,
+        model_name,
+        secret_fields: (!secret_map.is_empty()).then_some(secret_map),
+        system_prompt: Some(system_prompt),
+        user_prompt: Some("{text}".into()),
+        proxy_url,
+        custom_headers,
+        custom_body,
+        structured_output: req.expect_json.then(|| "json_object".into()),
+        response_json_schema: None,
+        glossary_prompt: None,
+        enable_thinking,
+        thinking_control_bypassed: false,
+    };
+
+    translation::translate_text(&translate_req)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn validate_repair_subtitle_text(text: &str) -> Result<(), String> {
+    if text.trim().is_empty()
+        || text.len() > 20_000
+        || text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    {
+        return Err("待重译字幕必须是 1-20000 字节且不能包含非法控制字符".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn repair_subtitle_translation(
     app: AppHandle,
@@ -3231,9 +3412,7 @@ pub async fn repair_subtitle_translation(
     source_language: String,
     target_language: String,
 ) -> Result<String, String> {
-    if text.trim().is_empty() || text.len() > 20_000 || text.chars().any(char::is_control) {
-        return Err("待重译字幕必须是 1-20000 字节且不能包含控制字符".into());
-    }
+    validate_repair_subtitle_text(&text)?;
     if source_language.len() > 32
         || target_language.len() > 32
         || source_language.chars().any(char::is_control)
@@ -3678,25 +3857,46 @@ fn scan_models_for_state(state: &AppState) -> Result<Vec<AsrModelInfo>, String> 
         .iter_mut()
         .find(|model| model.engine_id == crate::core::asr::cloud::CLOUD_ASR_ENGINE_ID)
     {
-        let protocol = crate::core::asr::cloud::parse_protocol(&settings.cloud_asr_protocol)
+        let active_profile = settings
+            .cloud_asr_profiles
+            .iter()
+            .find(|p| p.id == settings.cloud_asr_active_profile_id)
+            .or_else(|| settings.cloud_asr_profiles.first());
+        let (profile_id, protocol_raw, endpoint, model_name, upload_consent) =
+            if let Some(profile) = active_profile {
+                (
+                    profile.id.as_str(),
+                    profile.protocol.as_str(),
+                    profile.endpoint.as_str(),
+                    profile.model.as_str(),
+                    profile.upload_consent,
+                )
+            } else {
+                (
+                    "legacy-default",
+                    settings.cloud_asr_protocol.as_str(),
+                    settings.cloud_asr_endpoint.as_str(),
+                    settings.cloud_asr_model.as_str(),
+                    settings.cloud_asr_upload_consent,
+                )
+            };
+        let protocol = crate::core::asr::cloud::parse_protocol(protocol_raw)
             .map_err(|error| error.to_string())?;
         model.name = format!(
             "Cloud ASR · {} · {}",
             protocol.display_name(),
-            settings.cloud_asr_model.trim()
+            model_name.trim()
         );
-        model.status = if !settings.cloud_asr_upload_consent {
+        model.status = if !upload_consent {
             ModelStatus::NotReady
         } else {
             let mut ready = true;
             let mut secret_store_error = false;
             for field in protocol.required_secret_fields() {
-                match crate::core::secrets::has_provider_secret(
-                    protocol.secret_provider(),
-                    &settings.cloud_asr_endpoint,
-                    field,
+                match crate::core::asr::cloud::resolve_profile_secret(
+                    protocol, profile_id, endpoint, field,
                 ) {
-                    Ok(configured) => ready &= configured,
+                    Ok(value) => ready &= value.is_some_and(|v| !v.trim().is_empty()),
                     Err(_) => secret_store_error = true,
                 }
             }
@@ -3713,32 +3913,68 @@ fn scan_models_for_state(state: &AppState) -> Result<Vec<AsrModelInfo>, String> 
 }
 
 fn validate_cloud_asr_readiness(settings: &Settings) -> Result<(), String> {
-    if !settings.cloud_asr_upload_consent {
+    let active_profile = settings
+        .cloud_asr_profiles
+        .iter()
+        .find(|p| p.id == settings.cloud_asr_active_profile_id)
+        .or_else(|| settings.cloud_asr_profiles.first());
+    let (
+        profile_id,
+        protocol_raw,
+        endpoint,
+        model_name,
+        upload_consent,
+        timeout_seconds,
+        retry_times,
+        request_concurrency,
+        request_interval_ms,
+    ) = if let Some(profile) = active_profile {
+        (
+            profile.id.as_str(),
+            profile.protocol.as_str(),
+            profile.endpoint.as_str(),
+            profile.model.as_str(),
+            profile.upload_consent,
+            profile.timeout_seconds,
+            profile.retry_times,
+            profile.request_concurrency,
+            profile.request_interval_ms,
+        )
+    } else {
+        (
+            "legacy-default",
+            settings.cloud_asr_protocol.as_str(),
+            settings.cloud_asr_endpoint.as_str(),
+            settings.cloud_asr_model.as_str(),
+            settings.cloud_asr_upload_consent,
+            settings.cloud_asr_timeout_seconds,
+            settings.cloud_asr_retry_times,
+            settings.cloud_asr_request_concurrency,
+            settings.cloud_asr_request_interval_ms,
+        )
+    };
+    if !upload_consent {
         return Err(
             "Cloud ASR is not ready: enable explicit audio upload consent in Models first".into(),
         );
     }
     crate::core::asr::cloud::validate_service_settings(
-        &settings.cloud_asr_protocol,
-        &settings.cloud_asr_endpoint,
-        &settings.cloud_asr_model,
-        settings.cloud_asr_timeout_seconds,
-        settings.cloud_asr_retry_times,
-        settings.cloud_asr_request_concurrency,
-        settings.cloud_asr_request_interval_ms,
+        protocol_raw,
+        endpoint,
+        model_name,
+        timeout_seconds,
+        retry_times,
+        request_concurrency,
+        request_interval_ms,
     )
     .map_err(|error| error.to_string())?;
-    let secret_provider =
-        crate::core::asr::cloud::secret_provider_for_protocol(&settings.cloud_asr_protocol)
-            .map_err(|error| error.to_string())?;
-    let protocol = crate::core::asr::cloud::parse_protocol(&settings.cloud_asr_protocol)
-        .map_err(|error| error.to_string())?;
+    let protocol =
+        crate::core::asr::cloud::parse_protocol(protocol_raw).map_err(|error| error.to_string())?;
     for field in protocol.required_secret_fields() {
-        if !crate::core::secrets::has_provider_secret(
-            secret_provider,
-            &settings.cloud_asr_endpoint,
-            field,
-        )? {
+        let configured =
+            crate::core::asr::cloud::resolve_profile_secret(protocol, profile_id, endpoint, field)?
+                .is_some_and(|v| !v.trim().is_empty());
+        if !configured {
             return Err(format!(
                 "Cloud ASR is not ready: save {field} for the current protocol and endpoint in Models"
             ));
@@ -3768,7 +4004,7 @@ fn model_storage_dir(app_config_dir: &Path, model_id: &str) -> Result<PathBuf, S
         .into_iter()
         .find(|model| model.id == normalized)
         .ok_or_else(|| format!("Unknown model ID: {normalized}"))?;
-    if model.engine_id == "parakeet-mlx" {
+    if matches!(model.engine_id.as_str(), "parakeet-mlx" | "parakeet-v3") {
         parakeet_models_dir(app_config_dir)
     } else {
         whisper_models_dir(app_config_dir)
@@ -3786,8 +4022,8 @@ fn validated_model_root(raw: &str, label: &str) -> Result<PathBuf, String> {
 fn expand_home_path(raw: &str) -> PathBuf {
     let trimmed = raw.trim();
     if let Some(rest) = trimmed.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return PathBuf::from(home).join(rest);
+        if let Some(home) = settings::home_dir() {
+            return home.join(rest);
         }
     }
     PathBuf::from(trimmed)
@@ -4003,6 +4239,18 @@ fn validate_source_language_for_engine(
     {
         return Err("Parakeet v2 only supports English transcription (auto or en)".into());
     }
+    if engine_id == "parakeet-v3"
+        && language.as_deref().is_some_and(|value| {
+            let normalized = value.trim().to_ascii_lowercase();
+            !crate::core::asr::parakeet::PARAKEET_V3_LANGUAGES.contains(&normalized.as_str())
+                && normalized != "english"
+        })
+    {
+        return Err(
+            "Parakeet V3 supports 25 European languages and English (use Whisper or Qwen3-ASR for Chinese/Japanese/Korean)"
+                .into(),
+        );
+    }
     if engine_id == "paraformer"
         && language
             .as_deref()
@@ -4019,6 +4267,224 @@ fn validate_source_language_for_engine(
     }
 
     Ok(language)
+}
+
+#[derive(serde::Serialize)]
+pub struct StorageUsageReport {
+    pub temp_audio_bytes: u64,
+    pub temp_audio_files: usize,
+    pub backup_bytes: u64,
+    pub backup_dirs: usize,
+    pub dubbing_sessions_bytes: u64,
+    pub dubbing_sessions_count: usize,
+    pub total_reclaimable_bytes: u64,
+}
+
+#[derive(serde::Serialize)]
+pub struct CleanupResult {
+    pub freed_bytes: u64,
+    pub removed_files: usize,
+}
+
+fn recursive_dir_bytes(path: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0_u64;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            total = total.saturating_add(recursive_dir_bytes(&p));
+        } else if let Ok(meta) = entry.metadata() {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
+}
+
+#[tauri::command]
+pub async fn inspect_storage_usage(
+    state: State<'_, AppState>,
+) -> Result<StorageUsageReport, String> {
+    let config_dir = state.app_config_dir.clone();
+    let active_task_ids: HashSet<String> = {
+        let tasks = state.tasks.read().await;
+        tasks
+            .values()
+            .filter(|t| {
+                matches!(
+                    t.status,
+                    TaskStatus::Pending | TaskStatus::Running | TaskStatus::Paused
+                )
+            })
+            .map(|t| t.id.clone())
+            .collect()
+    };
+
+    let mut temp_audio_bytes = 0_u64;
+    let mut temp_audio_files = 0_usize;
+    if let Ok(entries) = std::fs::read_dir(config_dir.join("tasks")) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let id = dir.file_name().and_then(|v| v.to_str()).unwrap_or_default();
+            if active_task_ids.contains(id) {
+                continue;
+            }
+            let wav = dir.join("audio.wav");
+            if let Ok(meta) = std::fs::metadata(&wav) {
+                if meta.is_file() {
+                    temp_audio_bytes = temp_audio_bytes.saturating_add(meta.len());
+                    temp_audio_files += 1;
+                }
+            }
+        }
+    }
+    if let Ok(temp_dir) = settings::resolved_temp_dir(&config_dir) {
+        if let Ok(entries) = std::fs::read_dir(&temp_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                let name = p.file_name().and_then(|v| v.to_str()).unwrap_or_default();
+                if name.starts_with("task-") && name.ends_with("-audio.wav") {
+                    let id = name
+                        .trim_start_matches("task-")
+                        .trim_end_matches("-audio.wav");
+                    if !active_task_ids.contains(id) {
+                        if let Ok(meta) = entry.metadata() {
+                            temp_audio_bytes = temp_audio_bytes.saturating_add(meta.len());
+                            temp_audio_files += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut backup_bytes = 0_u64;
+    let mut backup_dirs = 0_usize;
+    let proofread_backups = config_dir.join("proofread-backups");
+    if proofread_backups.is_dir() {
+        backup_bytes = backup_bytes.saturating_add(recursive_dir_bytes(&proofread_backups));
+        backup_dirs += std::fs::read_dir(&proofread_backups)
+            .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).count())
+            .unwrap_or(0);
+    }
+    if let Ok(entries) = std::fs::read_dir(config_dir.join("tasks")) {
+        for entry in entries.flatten() {
+            let rb = entry.path().join("review-backups");
+            if rb.is_dir() {
+                backup_bytes = backup_bytes.saturating_add(recursive_dir_bytes(&rb));
+                backup_dirs += std::fs::read_dir(&rb)
+                    .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).count())
+                    .unwrap_or(0);
+            }
+        }
+    }
+
+    let sessions = crate::core::tts::list_dubbing_sessions(&config_dir).unwrap_or_default();
+    let dubbing_sessions_bytes = sessions
+        .iter()
+        .fold(0_u64, |acc, s| acc.saturating_add(s.disk_bytes));
+    let dubbing_sessions_count = sessions.len();
+
+    Ok(StorageUsageReport {
+        temp_audio_bytes,
+        temp_audio_files,
+        backup_bytes,
+        backup_dirs,
+        dubbing_sessions_bytes,
+        dubbing_sessions_count,
+        total_reclaimable_bytes: temp_audio_bytes.saturating_add(backup_bytes),
+    })
+}
+
+#[tauri::command]
+pub async fn cleanup_temp_files(state: State<'_, AppState>) -> Result<CleanupResult, String> {
+    let config_dir = state.app_config_dir.clone();
+    let active_task_ids: HashSet<String> = {
+        let tasks = state.tasks.read().await;
+        tasks
+            .values()
+            .filter(|t| {
+                matches!(
+                    t.status,
+                    TaskStatus::Pending | TaskStatus::Running | TaskStatus::Paused
+                )
+            })
+            .map(|t| t.id.clone())
+            .collect()
+    };
+
+    let mut freed_bytes = 0_u64;
+    let mut removed_files = 0_usize;
+
+    if let Ok(entries) = std::fs::read_dir(config_dir.join("tasks")) {
+        for entry in entries.flatten() {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                continue;
+            }
+            let id = dir.file_name().and_then(|v| v.to_str()).unwrap_or_default();
+            if active_task_ids.contains(id) {
+                continue;
+            }
+            let wav = dir.join("audio.wav");
+            if let Ok(meta) = std::fs::metadata(&wav) {
+                if meta.is_file() && std::fs::remove_file(&wav).is_ok() {
+                    freed_bytes = freed_bytes.saturating_add(meta.len());
+                    removed_files += 1;
+                }
+            }
+            let rb = dir.join("review-backups");
+            if rb.is_dir() {
+                let before = recursive_dir_bytes(&rb);
+                if std::fs::remove_dir_all(&rb).is_ok() {
+                    freed_bytes = freed_bytes.saturating_add(before);
+                    removed_files += 1;
+                }
+            }
+        }
+    }
+
+    if let Ok(temp_dir) = settings::resolved_temp_dir(&config_dir) {
+        if let Ok(entries) = std::fs::read_dir(&temp_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                let name = p.file_name().and_then(|v| v.to_str()).unwrap_or_default();
+                if name.starts_with("task-") && name.ends_with("-audio.wav") {
+                    let id = name
+                        .trim_start_matches("task-")
+                        .trim_end_matches("-audio.wav");
+                    if !active_task_ids.contains(id) {
+                        if let Ok(meta) = entry.metadata() {
+                            if std::fs::remove_file(&p).is_ok() {
+                                freed_bytes = freed_bytes.saturating_add(meta.len());
+                                removed_files += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let proofread_backups = config_dir.join("proofread-backups");
+    if proofread_backups.is_dir() {
+        let before = recursive_dir_bytes(&proofread_backups);
+        subtitle_review::prune_old_backup_dirs(&proofread_backups, 5);
+        let after = recursive_dir_bytes(&proofread_backups);
+        if before > after {
+            freed_bytes = freed_bytes.saturating_add(before - after);
+            removed_files += 1;
+        }
+    }
+
+    Ok(CleanupResult {
+        freed_bytes,
+        removed_files,
+    })
 }
 
 fn validate_translation_content_mode(
@@ -5511,7 +5977,7 @@ mod tests {
 
     #[test]
     fn pipeline_request_rejects_media_targets_for_translation_only() {
-        let config = task_queue::PipelineConfig::for_task(
+        let compose_config = task_queue::PipelineConfig::for_task(
             TaskType::TranslateOnly,
             false,
             true,
@@ -5525,7 +5991,34 @@ mod tests {
                 style: None,
             }),
         );
-        assert!(normalize_pipeline_config(TaskType::TranslateOnly, Some(config)).is_err());
+        assert!(normalize_pipeline_config(TaskType::TranslateOnly, Some(compose_config)).is_err());
+
+        let dub_only_config = task_queue::PipelineConfig::for_task(
+            TaskType::TranslateOnly,
+            true,
+            false,
+            false,
+            false,
+            Some(task_queue::PipelineDubbingConfig {
+                engine: "local".into(),
+                model_or_provider_id: "kokoro-multi-lang-v1_1".into(),
+                voice: "zf_001".into(),
+                global_speed: 1.0,
+                local_concurrency: 1,
+                reference_audio_path: None,
+                reference_text: None,
+                num_steps: None,
+            }),
+            None,
+        );
+        assert!(normalize_pipeline_config(TaskType::TranslateOnly, Some(dub_only_config)).is_ok());
+    }
+
+    #[test]
+    fn repair_subtitle_text_allows_multiline_cues_and_rejects_nul() {
+        assert!(validate_repair_subtitle_text("Line 1\nLine 2\r\n\tIndented").is_ok());
+        assert!(validate_repair_subtitle_text("bad\0cue").is_err());
+        assert!(validate_repair_subtitle_text("   ").is_err());
     }
 
     #[test]

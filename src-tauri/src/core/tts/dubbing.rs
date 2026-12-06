@@ -15,7 +15,7 @@ use super::providers::{find_provider, TtsProviderProtocol};
 
 const SESSION_VERSION: u32 = 1;
 const MAX_SUBTITLE_BYTES: u64 = 20 * 1024 * 1024;
-const MAX_CUES: usize = 2_000;
+const MAX_CUES: usize = 10_000;
 const CJK_CHARS_PER_SECOND: f64 = 4.1;
 const LATIN_CHARS_PER_SECOND: f64 = 17.3;
 const ALIGN_ONESHOT_THRESHOLD: f32 = 1.15;
@@ -586,6 +586,103 @@ fn load_session_for_subtitle_write(
     session_id: &str,
 ) -> Result<DubbingSession> {
     load_session_raw_with_recovery(app_config_dir, session_id, false)
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DubbingSessionSummary {
+    pub id: String,
+    pub subtitle_path: String,
+    pub video_path: Option<String>,
+    pub total_cues: usize,
+    pub ready_cues: usize,
+    pub overlong_cues: usize,
+    pub failed_cues: usize,
+    pub output_path: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub disk_bytes: u64,
+}
+
+fn dir_size_bytes(path: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0_u64;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            total = total.saturating_add(dir_size_bytes(&p));
+        } else if let Ok(meta) = entry.metadata() {
+            total = total.saturating_add(meta.len());
+        }
+    }
+    total
+}
+
+pub fn list_dubbing_sessions(app_config_dir: &Path) -> Result<Vec<DubbingSessionSummary>> {
+    let root = sessions_root(app_config_dir);
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return Ok(Vec::new());
+    };
+    let mut summaries = Vec::new();
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Some(id) = dir.file_name().and_then(|v| v.to_str()) else {
+            continue;
+        };
+        if validate_session_id(id).is_err() {
+            continue;
+        }
+        let Ok(session) = load_session_raw_with_recovery(app_config_dir, id, false) else {
+            continue;
+        };
+        let ready_cues = session
+            .cues
+            .iter()
+            .filter(|c| {
+                matches!(
+                    c.status,
+                    DubbingCueStatus::Ready | DubbingCueStatus::Accepted
+                )
+            })
+            .count();
+        let overlong_cues = session
+            .cues
+            .iter()
+            .filter(|c| c.status == DubbingCueStatus::Overlong)
+            .count();
+        let failed_cues = session
+            .cues
+            .iter()
+            .filter(|c| c.status == DubbingCueStatus::Failed)
+            .count();
+        summaries.push(DubbingSessionSummary {
+            id: session.id,
+            subtitle_path: session.subtitle_path,
+            video_path: session.video_path,
+            total_cues: session.cues.len(),
+            ready_cues,
+            overlong_cues,
+            failed_cues,
+            output_path: session.output_path,
+            created_at: session.created_at,
+            updated_at: session.updated_at,
+            disk_bytes: dir_size_bytes(&dir),
+        });
+    }
+    summaries.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(summaries)
+}
+
+pub fn delete_dubbing_session(app_config_dir: &Path, session_id: &str) -> Result<()> {
+    let dir = session_dir(app_config_dir, session_id)?;
+    if dir.exists() {
+        std::fs::remove_dir_all(dir)?;
+    }
+    Ok(())
 }
 
 pub fn get_dubbing_session(app_config_dir: &Path, session_id: &str) -> Result<DubbingSession> {

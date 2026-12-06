@@ -122,11 +122,8 @@ impl Default for TtsModelRegistry {
 }
 
 fn default_models_root() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_dir())
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Tools/Local-LLM/tts-models")
+    let base = PathBuf::from(crate::core::settings::default_storage_root());
+    base.join("tts-models")
 }
 
 pub fn resolved_models_root(

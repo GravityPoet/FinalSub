@@ -26,12 +26,75 @@ import {
   type SubtitleStyle,
 } from "../lib/tauri";
 import { assColorToCss, DEFAULT_SUBTITLE_STYLE } from "../lib/subtitleStyles";
+import { assColorToHexAndOpacity, hexAndOpacityToAssColor } from "../lib/subtitleTime";
 
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { Input, Select } from "../components/ui/Input";
+import { Modal } from "../components/ui/Modal";
 import { Progress } from "../components/ui/Progress";
 import { SubtitleStylePresetManager } from "../components/SubtitleStylePresetManager";
+
+const ALIGNMENT_GLYPHS: Record<number, string> = {
+  7: "↖", 8: "↑", 9: "↗",
+  4: "←", 5: "●", 6: "→",
+  1: "↙", 2: "↓", 3: "↘",
+};
+
+function AssColorControl({
+  id,
+  label,
+  value,
+  disabled,
+  opacityLabel,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  disabled: boolean;
+  opacityLabel: string;
+  onChange: (nextAss: string) => void;
+}) {
+  const { hex, opacity } = assColorToHexAndOpacity(value);
+  return (
+    <div>
+      <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-text-secondary">{label}</label>
+      <div className="flex items-center gap-2">
+        <input
+          type="color"
+          aria-label={label}
+          value={hex}
+          disabled={disabled}
+          onChange={(e) => onChange(hexAndOpacityToAssColor(e.target.value, opacity))}
+          className="h-9 w-10 shrink-0 cursor-pointer rounded-lg border border-border-default bg-surface p-0.5 disabled:cursor-not-allowed disabled:opacity-50"
+        />
+        <Input
+          id={id}
+          type="text"
+          value={value}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value)}
+          className="h-9 min-w-0 flex-1 font-mono text-xs"
+        />
+      </div>
+      <div className="mt-1.5 flex items-center gap-2 text-[11px] text-text-tertiary">
+        <span>{opacityLabel}</span>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={5}
+          value={opacity}
+          disabled={disabled}
+          onChange={(e) => onChange(hexAndOpacityToAssColor(hex, Number(e.target.value)))}
+          className="h-1.5 flex-1 accent-brand"
+        />
+        <span className="w-8 text-right font-mono">{opacity}%</span>
+      </div>
+    </div>
+  );
+}
 
 interface ComposeDraft {
   videoPath: string; subtitlePath: string; outputPath: string; activePresetId: string | null;
@@ -92,6 +155,7 @@ export default function SubtitleMergePage() {
   const [loadingEncoderInfo, setLoadingEncoderInfo] = useState(true);
   const [processing, setProcessing] = useState(false);
   const [previewing, setPreviewing] = useState(false);
+  const [confirmRestart, setConfirmRestart] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -218,9 +282,14 @@ export default function SubtitleMergePage() {
   const handleSelectVideo = async () => {
     const selected = await openDialog({
       multiple: false,
-      filters: [{ name: t("merge.videoFiles"), extensions: ["mp4", "mkv", "mov", "webm"] }],
+      filters: [{ name: t("merge.videoFiles"), extensions: ["mp4", "mkv", "mov", "avi", "webm", "m4v", "mpeg", "mpg", "ts", "m2ts"] }],
     });
-    if (typeof selected === "string") setVideoPath(selected);
+    if (typeof selected === "string") {
+      setVideoPath(selected);
+      if (!outputPath) {
+        setOutputPath(defaultComposeOutputPath(selected, requiresMkv));
+      }
+    }
   };
 
   const handleSelectSubtitle = async () => {
@@ -375,7 +444,7 @@ export default function SubtitleMergePage() {
   if (!ready) return <div className="space-y-3 p-4"><h2>{t('merge.title')}</h2>{draftError ? <div role="alert"><p>{t('workspace.loadFailed')}</p><p className="break-words text-sm">{draftError}</p><Button onClick={retry}>{t('common.retry')}</Button></div> : <p>{t('home.loading')}</p>}</div>;
   return (
     <div className="page-shell space-y-7">
-      <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-display text-display font-bold tracking-tight text-text-primary">{t("merge.title")}</h2><Button disabled={processing || previewing} onClick={() => { setDraft(initial); setNotice(''); setError(''); }}>{t('merge.restart')}</Button></div>
+      <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-display text-display font-bold tracking-tight text-text-primary">{t("merge.title")}</h2><Button disabled={processing || previewing || (!videoPath && !subtitlePath && !audioPath && !outputPath)} onClick={() => setConfirmRestart(true)}>{t('merge.restart')}</Button></div>
       {draftError && <p role="alert" className="rounded-xl bg-danger/10 p-3 text-sm text-danger">{t('workspace.saveFailed')} {draftError}</p>}
 
       <div className="space-y-6">
@@ -663,13 +732,25 @@ export default function SubtitleMergePage() {
               <label htmlFor="merge-font-size" className="mb-1.5 block text-sm font-medium text-text-secondary">{t("merge.fontSize")}</label>
               <Input id="merge-font-size" type="number" min={10} max={72} value={fontSize} disabled={processing || softSubtitle} onChange={(e) => setFontSize(Number(e.target.value))} className="h-9" />
             </div>
-            <div>
-              <label htmlFor="merge-font-color" className="mb-1.5 block text-sm font-medium text-text-secondary">{t("merge.fontColor")}</label>
-              <Input id="merge-font-color" type="text" value={fontColor} disabled={processing || softSubtitle} onChange={(e) => setFontColor(e.target.value)} className="h-9 font-mono" />
+            <div className="col-span-2 sm:col-span-2">
+              <AssColorControl
+                id="merge-font-color"
+                label={t("merge.fontColor")}
+                value={fontColor}
+                disabled={processing || softSubtitle}
+                opacityLabel={t("merge.opacityLabel")}
+                onChange={setFontColor}
+              />
             </div>
-            <div>
-              <label htmlFor="merge-outline-color" className="mb-1.5 block text-sm font-medium text-text-secondary">{t("merge.outlineColor")}</label>
-              <Input id="merge-outline-color" type="text" value={outlineColor} disabled={processing || softSubtitle} onChange={(e) => setOutlineColor(e.target.value)} className="h-9 font-mono" />
+            <div className="col-span-2 sm:col-span-2">
+              <AssColorControl
+                id="merge-outline-color"
+                label={t("merge.outlineColor")}
+                value={outlineColor}
+                disabled={processing || softSubtitle}
+                opacityLabel={t("merge.opacityLabel")}
+                onChange={setOutlineColor}
+              />
             </div>
             <div>
               <label htmlFor="merge-outline-width" className="mb-1.5 block text-sm font-medium text-text-secondary">{t("merge.outlineWidth")}</label>
@@ -752,13 +833,19 @@ export default function SubtitleMergePage() {
               <span className="font-semibold text-text-primary">{t("merge.opaqueBackground")}</span>
             </label>
             <div className="col-span-2">
-              <label htmlFor="merge-background-color" className="mb-1.5 block text-sm font-medium text-text-secondary">{t("merge.backgroundColor")}</label>
-              <Input id="merge-background-color" type="text" value={backgroundColor} disabled={processing || softSubtitle || !opaqueBackground} onChange={(e) => setBackgroundColor(e.target.value)} className="h-9 font-mono" />
+              <AssColorControl
+                id="merge-background-color"
+                label={t("merge.backgroundColor")}
+                value={backgroundColor}
+                disabled={processing || softSubtitle || !opaqueBackground}
+                opacityLabel={t("merge.opacityLabel")}
+                onChange={setBackgroundColor}
+              />
             </div>
           </div>
 
           <div className="mt-5">
-            <label className="mb-2 block text-sm font-medium text-text-secondary">{t("merge.alignment")}</label>
+            <label className="mb-2 block text-sm font-medium text-text-secondary">{t("merge.alignmentGridLabel")}</label>
             <div role="group" aria-label={t("merge.alignment")} className="grid w-44 grid-cols-3 gap-1.5 rounded-xl border border-border-subtle bg-surface-overlay p-2">
               {[7, 8, 9, 4, 5, 6, 1, 2, 3].map((value) => (
                 <button
@@ -767,9 +854,11 @@ export default function SubtitleMergePage() {
                   disabled={processing || softSubtitle}
                   onClick={() => setAlignment(value)}
                   aria-pressed={alignment === value}
-                  className={`h-9 rounded-lg text-xs font-bold transition ${alignment === value ? "liquid-selected text-brand" : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary"}`}
+                  aria-label={`${t("merge.alignment")} ${value}`}
+                  title={`ASS ${value}`}
+                  className={`h-9 rounded-lg text-sm font-bold transition ${alignment === value ? "liquid-selected text-brand" : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary"}`}
                 >
-                  {value}
+                  {ALIGNMENT_GLYPHS[value] ?? value}
                 </button>
               ))}
             </div>
@@ -888,6 +977,40 @@ export default function SubtitleMergePage() {
           </div>
         </Card>
       </div>
+
+      <Modal
+        open={confirmRestart}
+        onClose={() => setConfirmRestart(false)}
+        titleId="merge-restart-title"
+        maxWidthClass="max-w-md"
+      >
+        <div className="p-6">
+          <h3 id="merge-restart-title" className="font-display text-h2 font-semibold text-text-primary">
+            {t("merge.restartConfirmTitle")}
+          </h3>
+          <p className="mt-2 text-sm leading-6 text-text-secondary">
+            {t("merge.restartConfirmDesc")}
+          </p>
+          <div className="mt-6 flex justify-end gap-2.5">
+            <Button type="button" variant="secondary" size="sm" onClick={() => setConfirmRestart(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              size="sm"
+              onClick={() => {
+                setDraft(initial);
+                setNotice("");
+                setError("");
+                setConfirmRestart(false);
+              }}
+            >
+              {t("merge.restart")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

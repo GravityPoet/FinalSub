@@ -1,6 +1,6 @@
 [package]
 name = "finalsubtauri"
-version = "1.0.14"
+version = "1.0.15"
 description = "FinalSub Tauri - Desktop subtitle tool powered by Tauri 2"
 authors = ["Evans"]
 edition = "2021"
@@ -43,11 +43,11 @@ chacha20poly1305 = "0.10"
 # rustls 传输，与项目其余 reqwest 配置一致，避免拖入 native-tls/openssl。
 sentry = { version = "0.48", default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls"] }
 sys-locale = "0.3"
-sherpa-onnx = "1.13.3"
+sherpa-onnx = "2.0.3"
 opencc-fmmseg = "0.11.0"
 semver = "1"
-# Edge Read Aloud 免费试用档。版本固定：该通道依赖逆向 WebSocket 协议，升级必须重新做真实合成验收。
-kothok-edge-tts = "=0.2.9"
+# Edge Read Aloud 免费试用档。版本固定：该通道依赖非官方 WebSocket 协议，升级必须重新做真实合成验收。
+kothok-edge-tts = "=0.2.10"
 keepawake = "=0.6.0"
 unicode-segmentation = "=1.13.3"
 

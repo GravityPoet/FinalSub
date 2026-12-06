@@ -71,10 +71,18 @@ import {
   subtitleStylesEqual,
 } from "../lib/subtitleStyles";
 
+import {
+  ASR_ENGINE_LABELS,
+  SOURCE_LANGUAGE_OPTIONS,
+  TARGET_LANGUAGE_OPTIONS,
+  sourceLanguagesForEngine,
+  stripMarkdownSummary,
+} from "../lib/languages";
 import { Button } from "../components/ui/Button";
 import { Input, Select } from "../components/ui/Input";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
+import { Modal } from "../components/ui/Modal";
 
 const mediaExtensions = [
   "mp4", "mkv", "mov", "avi", "webm", "m4v", "mpeg", "mpg", "ts", "m2ts",
@@ -147,14 +155,7 @@ function cloneSourceSelection(snapshot: SourceSelectionSnapshot): SourceSelectio
   };
 }
 
-const sourceLanguageOptions = [
-  { value: "auto", labelKey: "language.auto" },
-  { value: "zh", labelKey: "language.zh" },
-  { value: "en", labelKey: "language.en" },
-  { value: "ja", labelKey: "language.ja" },
-  { value: "ko", labelKey: "language.ko" },
-  { value: "yue", labelKey: "language.yue" },
-] as const;
+const sourceLanguageOptions = SOURCE_LANGUAGE_OPTIONS;
 
 const taskTypes = [
   { value: "generate-and-translate", labelKey: "home.genTransLabel", descKey: "home.genTransDesc", icon: Mic },
@@ -170,31 +171,8 @@ const outputFormats = [
   { value: "txt", label: "TXT" },
 ];
 
-const targetLanguageOptions = sourceLanguageOptions.filter(({ value }) => value !== "auto");
-
-const engineLabels: Record<string, string> = {
-  "whisper-cpp": "Whisper.cpp",
-  "parakeet-mlx": "Parakeet MLX V2（Native 兜底）",
-  sensevoice: "SenseVoice",
-  paraformer: "Paraformer",
-  "qwen3-asr": "Qwen3-ASR",
-  "firered-asr": "FireRedASR2",
-  "cloud-asr": "Cloud ASR",
-  "custom-command": "Custom Command",
-};
-
-function sourceLanguagesForEngine(engineId: string) {
-  switch (engineId) {
-    case "parakeet-mlx":
-      return sourceLanguageOptions.filter(({ value }) => value === "auto" || value === "en");
-    case "paraformer":
-      return sourceLanguageOptions.filter(({ value }) => value === "auto" || value === "zh");
-    case "firered-asr":
-      return sourceLanguageOptions.filter(({ value }) => ["auto", "zh", "en", "yue"].includes(value));
-    default:
-      return sourceLanguageOptions;
-  }
-}
+const targetLanguageOptions = TARGET_LANGUAGE_OPTIONS;
+const engineLabels = ASR_ENGINE_LABELS;
 
 function fileNameFromPath(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
@@ -255,8 +233,8 @@ export default function HomePage() {
   const [embeddedSubtitleError, setEmbeddedSubtitleError] = useState("");
 
   const [taskType, setTaskType] = useState("generate-and-translate");
-  const [engineId, setEngineId] = useState("parakeet-mlx");
-  const [modelId, setModelId] = useState("parakeet-tdt-0.6b-v2");
+  const [engineId, setEngineId] = useState("whisper-cpp");
+  const [modelId, setModelId] = useState("whisper-large-v3-turbo");
   const [sourceLanguage, setSourceLanguage] = useState("auto");
   const [targetLanguage, setTargetLanguage] = useState("zh");
   const [translationContentMode, setTranslationContentMode] =
@@ -372,9 +350,7 @@ export default function HomePage() {
     setSelectedInputKind(nextKind);
     setTaskType(nextTaskType);
     if (nextKind === "subtitle") {
-      setEnableDubbing(false);
       setEnableCompose(false);
-      setDubbingReview(false);
     }
     setPairedSubtitlePaths(nextPairedSubtitlePaths);
     setManualSubtitlePairs({});
@@ -435,9 +411,7 @@ export default function HomePage() {
     setTaskType(nextTaskType);
     setSelectionUndo(null);
     if (nextTaskType === "translate-only") {
-      setEnableDubbing(false);
       setEnableCompose(false);
-      setDubbingReview(false);
     }
     setError("");
   }, []);
@@ -475,12 +449,23 @@ export default function HomePage() {
       }
 
       const configuredEngineExists = loadedModels.some((model) => model.engine_id === settings.asr_engine);
-      const parakeetExists = loadedModels.some((model) => model.engine_id === "parakeet-mlx");
+      const whisperExists = loadedModels.some((model) => model.engine_id === "whisper-cpp");
+      const firstDownloaded = loadedModels.find((model) => model.status === "downloaded");
       const nextEngineId = configuredEngineExists
         ? settings.asr_engine
-        : (parakeetExists ? "parakeet-mlx" : loadedModels[0].engine_id);
-      const preferredModelId = nextEngineId === "parakeet-mlx" ? "parakeet-tdt-0.6b-v2" : "";
+        : (firstDownloaded?.engine_id ?? (whisperExists ? "whisper-cpp" : loadedModels[0].engine_id));
+      const preferredModelId = nextEngineId === "whisper-cpp"
+        ? "whisper-large-v3-turbo"
+        : nextEngineId === "parakeet-v3"
+          ? "parakeet-tdt-0.6b-v3"
+          : nextEngineId === "parakeet-mlx"
+            ? "parakeet-tdt-0.6b-v2"
+            : "";
       const nextModel = loadedModels.find(
+        (model) => model.engine_id === nextEngineId && model.id === preferredModelId && model.status === "downloaded",
+      ) ?? loadedModels.find(
+        (model) => model.engine_id === nextEngineId && model.status === "downloaded",
+      ) ?? loadedModels.find(
         (model) => model.engine_id === nextEngineId && model.id === preferredModelId,
       ) ?? loadedModels.find((model) => model.engine_id === nextEngineId);
 
@@ -585,8 +570,10 @@ export default function HomePage() {
   }, [selectedInputKind, selectedPath, taskType]);
 
   useEffect(() => {
+    let disposed = false;
     let stop: (() => void) | undefined;
     void listenDragDrop((event) => {
+      if (disposed) return;
       if (event.type === "enter" || event.type === "over") {
         setDragActive(true);
       } else if (event.type === "leave") {
@@ -596,7 +583,13 @@ export default function HomePage() {
         void discoverAndCommit(event.paths, sourceInputKindForTaskType(taskType))
           .catch((dropError) => setError(String(dropError)));
       }
-    }).then((unlisten) => { stop = unlisten; });
+    }).then((unlisten) => {
+      if (disposed) {
+        unlisten();
+      } else {
+        stop = unlisten;
+      }
+    });
 
     const onPaste = (event: ClipboardEvent) => {
       const target = event.target;
@@ -612,6 +605,7 @@ export default function HomePage() {
     };
     window.addEventListener("paste", onPaste);
     return () => {
+      disposed = true;
       stop?.();
       window.removeEventListener("paste", onPaste);
     };
@@ -677,7 +671,7 @@ export default function HomePage() {
     || (selectedSourcesAreVideo && (selectedPaths.length > 1 || Boolean(mediaMetadata?.width)));
   const timedSubtitleReady = (!enableDubbing && !enableCompose) || outputFormat !== "txt";
   const downstreamInputReady = (
-    (!enableDubbing && !enableCompose) || taskType !== "translate-only"
+    !enableCompose || taskType !== "translate-only"
   ) && composeSourceReady;
   const pipelineReady = dubbingReady && downstreamInputReady && timedSubtitleReady;
 
@@ -733,10 +727,17 @@ export default function HomePage() {
   useEffect(() => {
     if (engineId !== 'parakeet-mlx' || !taskNeedsAsr) return;
     let active = true;
+    let unlistenFn: (() => void) | undefined;
     const refresh = () => { void getParakeetRuntime().then((runtime) => { if (active) setParakeetRuntime(runtime); }).catch(() => { if (active) setParakeetRuntime({ kind: 'mlx', ready: false, preparing: false }); }); };
     refresh();
-    const stop = listen('parakeet-runtime-updated', refresh);
-    return () => { active = false; void stop.then((unlisten) => unlisten()); };
+    void listen('parakeet-runtime-updated', refresh).then((unlisten) => {
+      if (active) {
+        unlistenFn = unlisten;
+      } else {
+        unlisten();
+      }
+    });
+    return () => { active = false; unlistenFn?.(); };
   }, [engineId, taskNeedsAsr]);
   const selectedFileKind = (selectedInputKind ?? sourceInputKindForTaskType(taskType)) === "subtitle"
     ? t("home.subFile")
@@ -1042,8 +1043,8 @@ export default function HomePage() {
       description: t("home.recipeDubVideoDesc"),
       snapshot: {
         task_type: "generate-and-translate",
-        engine_id: "parakeet-mlx",
-        model_id: "parakeet-tdt-0.6b-v2",
+        engine_id: "whisper-cpp",
+        model_id: "whisper-large-v3-turbo",
         source_language: "auto",
         target_language: "zh",
         translation_content_mode: "target-only",
@@ -1076,8 +1077,8 @@ export default function HomePage() {
       description: t("home.recipeOfflineDesc"),
       snapshot: {
         task_type: "generate-only",
-        engine_id: "parakeet-mlx",
-        model_id: "parakeet-tdt-0.6b-v2",
+        engine_id: "whisper-cpp",
+        model_id: "whisper-large-v3-turbo",
         source_language: "auto",
         target_language: "zh",
         translation_content_mode: "target-only",
@@ -1095,8 +1096,8 @@ export default function HomePage() {
       description: t("home.recipeBilingualDesc"),
       snapshot: {
         task_type: "generate-and-translate",
-        engine_id: "parakeet-mlx",
-        model_id: "parakeet-tdt-0.6b-v2",
+        engine_id: "whisper-cpp",
+        model_id: "whisper-large-v3-turbo",
         source_language: "auto",
         target_language: "zh",
         translation_content_mode: "source-and-target",
@@ -1212,14 +1213,18 @@ export default function HomePage() {
       ? defaultOutputFormatForTranslation(snapshot.translation_content_mode, snapshot.output_format)
       : "srt";
     setOutputFormat(normalizedRecipeFormat);
-    setSelectedOutputFormats(snapshot.output_formats?.length ? snapshot.output_formats : [snapshot.output_format]);
+    setSelectedOutputFormats(
+      snapshot.output_formats?.length
+        ? [...new Set([normalizedRecipeFormat, ...snapshot.output_formats])]
+        : [normalizedRecipeFormat],
+    );
     setOutputName(snapshot.output_name);
     setStripChinesePunctuation(snapshot.strip_chinese_punctuation);
     const recipePipeline = snapshot.pipeline;
-    const recipeAllowsMediaPipeline = nextTaskType !== "translate-only";
-    setEnableDubbing(recipeAllowsMediaPipeline && Boolean(recipePipeline?.enable_dubbing));
-    setEnableCompose(recipeAllowsMediaPipeline && Boolean(recipePipeline?.enable_compose));
-    setDubbingReview(recipeAllowsMediaPipeline && Boolean(recipePipeline?.enable_dubbing && recipePipeline.dubbing_review));
+    const recipeAllowsCompose = nextTaskType !== "translate-only";
+    setEnableDubbing(Boolean(recipePipeline?.enable_dubbing));
+    setEnableCompose(recipeAllowsCompose && Boolean(recipePipeline?.enable_compose));
+    setDubbingReview(Boolean(recipePipeline?.enable_dubbing && recipePipeline.dubbing_review));
     setReviewRequired(recipePipeline?.subtitle_review ?? snapshot.review_required);
     if (recipePipeline) {
       const exactLocal = ttsModels.find(
@@ -1416,7 +1421,7 @@ export default function HomePage() {
                 <span className="font-semibold text-text-primary">{t("home.newVersionAvailable")}{updateInfo.latest_version}</span>
                 {updateInfo.body && (
                   <span className="ml-1 opacity-90">
-                    {t("home.updateNotes")}: {updateInfo.body.slice(0, 100)}{updateInfo.body.length > 100 ? "…" : ""}
+                    {t("home.updateNotes")}: {stripMarkdownSummary(updateInfo.body, 120)}
                   </span>
                 )}
               </div>
@@ -1435,7 +1440,7 @@ export default function HomePage() {
           </div>
           {updateProgress?.phase === "downloading" && updateProgress.total_bytes && (
             <div
-              className="relative z-10 mt-3 h-1.5 overflow-hidden rounded-full bg-border/45"
+              className="relative z-10 mt-3 h-1.5 overflow-hidden rounded-full bg-surface-overlay"
               role="progressbar"
               aria-label={t("home.updateDownloadProgress")}
               aria-valuemin={0}
@@ -1456,7 +1461,7 @@ export default function HomePage() {
         </div>
       )}
 
-      <div className="grid items-start gap-5 min-[1440px]:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="min-w-0 space-y-5">
           <Card className="new-task-flow-card p-5 sm:p-7">
             <div className="task-stepper mb-6" aria-label={`${t("home.goalLabel")} → ${t("home.sourceStep")} → ${t("home.summaryStep")}`}>
@@ -1481,6 +1486,7 @@ export default function HomePage() {
                   return (
                     <button
                       key={value}
+                      id={selected ? "task-goal-trigger" : undefined}
                       type="button"
                       role="radio"
                       aria-checked={selected}
@@ -2035,7 +2041,7 @@ export default function HomePage() {
             <div className="fixed inset-x-4 bottom-24 z-40 sm:hidden">{compactActionBar}</div>,
             document.body,
           )}
-          <div className="sticky bottom-3 z-30 hidden sm:block min-[1440px]:!hidden">{compactActionBar}</div>
+          <div className="sticky bottom-3 z-30 hidden sm:block xl:!hidden">{compactActionBar}</div>
 
           <Card className="new-task-output-card overflow-hidden p-0">
             <details id="task-output-options" className="group/output">
@@ -2068,14 +2074,14 @@ export default function HomePage() {
                   </span>
                 </div>
 
-                <div className={`mt-4 grid gap-2.5 ${taskType === "translate-only" ? "" : "sm:grid-cols-3"}`}>
+                <div className={`mt-4 grid gap-2.5 ${taskType === "translate-only" ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
                   <div
                     className="flex min-h-20 items-start gap-3 rounded-[1rem] border border-border-subtle bg-surface-overlay/45 p-3.5 text-left"
                   >
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-success/10 text-success"><CheckCircle size={16} /></span>
                     <span><span className="block text-sm font-semibold text-text-primary">{t("home.targetSubtitle")}</span><span className="mt-1 block text-xs leading-5 text-text-tertiary">{t("home.targetSubtitleDesc")}</span></span>
                   </div>
-                  {taskType !== "translate-only" && <button
+                  <button
                     type="button"
                     aria-pressed={enableDubbing}
                     onClick={() => {
@@ -2088,7 +2094,7 @@ export default function HomePage() {
                   >
                     <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${enableDubbing ? "bg-brand/15 text-brand" : "bg-surface-overlay text-text-tertiary"}`}><Volume2 size={16} /></span>
                     <span><span className="block text-sm font-semibold text-text-primary">{t("home.targetDubbing")}</span><span className="mt-1 block text-xs leading-5 text-text-tertiary">{t("home.targetDubbingDesc")}</span></span>
-                  </button>}
+                  </button>
                   {taskType !== "translate-only" && <button
                     type="button"
                     aria-pressed={enableCompose}
@@ -2513,7 +2519,7 @@ export default function HomePage() {
           </Card>
         </div>
 
-        <aside className="hidden space-y-5 min-[1440px]:sticky min-[1440px]:top-0 min-[1440px]:block">
+        <aside className="hidden space-y-5 xl:sticky xl:top-0 xl:block">
           <Card className="relative overflow-hidden p-5">
             <span className="pipeline-glow" />
             <div className="relative z-10">
@@ -2640,8 +2646,8 @@ export default function HomePage() {
                     {t("home.userRecipe")}
                   </span>
                   <p className="mt-2 truncate font-semibold text-text-primary" title={recipe.name}>{recipe.name}</p>
-                  <p className="mt-1 truncate font-mono text-[11px] text-text-tertiary">
-                    {recipe.snapshot.task_type} · {recipe.snapshot.output_format.toUpperCase()}
+                  <p className="mt-1 truncate text-[11px] text-text-tertiary">
+                    {t(`tasks.type.${recipe.snapshot.task_type}` as any)} · {recipe.snapshot.output_format.toUpperCase()}
                   </p>
                 </button>
                 <div className="flex shrink-0 items-center gap-1">
@@ -2682,17 +2688,16 @@ export default function HomePage() {
         </details>
       </Card>
 
-      {recipeDialog && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="recipe-dialog-title"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !recipeBusy) setRecipeDialog(null);
-          }}
-        >
-          <Card className="w-full max-w-md border border-border-default bg-surface-overlay p-6 shadow-lg">
+      <Modal
+        open={Boolean(recipeDialog)}
+        onClose={() => { if (!recipeBusy) setRecipeDialog(null); }}
+        titleId="recipe-dialog-title"
+        maxWidthClass="max-w-md"
+        closeOnBackdrop={!recipeBusy}
+        closeOnEscape={!recipeBusy}
+      >
+        {recipeDialog && (
+          <div className="p-6">
             <h3 id="recipe-dialog-title" className="font-display text-h2 font-bold text-text-primary">
               {recipeDialog.mode === "create"
                 ? t("home.recipeSaveTitle")
@@ -2748,9 +2753,9 @@ export default function HomePage() {
                     : t("common.save")}
               </Button>
             </div>
-          </Card>
-        </div>
-      )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

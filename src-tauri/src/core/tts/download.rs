@@ -347,15 +347,25 @@ pub async fn download_model_impl(
         )
         .collect::<Vec<_>>();
     let total_bytes = artifacts.iter().map(|artifact| artifact.size).sum();
-    let client = reqwest::Client::builder()
+    let mut client_builder = reqwest::Client::builder()
         .user_agent("FinalSub-TTS-ModelManager/1.0")
         .connect_timeout(Duration::from_secs(30))
         .read_timeout(Duration::from_secs(90))
-        .redirect(reqwest::redirect::Policy::limited(8))
-        .build()
-        .map_err(|error| {
-            FinalSubError::Validation(format!("初始化 TTS 下载客户端失败：{error}"))
-        })?;
+        .redirect(reqwest::redirect::Policy::limited(8));
+    if let Ok(settings) = crate::core::settings::load_settings(&app_config_dir) {
+        if settings.proxy_enabled {
+            let proxy_url = settings.proxy_url.trim();
+            if !proxy_url.is_empty() {
+                let proxy = reqwest::Proxy::all(proxy_url).map_err(|error| {
+                    FinalSubError::Validation(format!("代理地址格式无效：{error}"))
+                })?;
+                client_builder = client_builder.proxy(proxy);
+            }
+        }
+    }
+    let client = client_builder.build().map_err(|error| {
+        FinalSubError::Validation(format!("初始化 TTS 下载客户端失败：{error}"))
+    })?;
 
     let mut completed = 0;
     let mut verified_paths = Vec::new();

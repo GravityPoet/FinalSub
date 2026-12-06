@@ -1,4 +1,6 @@
-use crate::core::asr::parakeet::{PARAKEET_ARCHIVE_DIR, PARAKEET_MODEL_ID};
+use crate::core::asr::parakeet::{
+    PARAKEET_ARCHIVE_DIR, PARAKEET_MODEL_ID, PARAKEET_V3_ARCHIVE_DIR, PARAKEET_V3_MODEL_ID,
+};
 use crate::core::asr::sensevoice::{SENSEVOICE_ARCHIVE_DIR, SENSEVOICE_MODEL_ID};
 use crate::core::asr::sherpa_native::{
     FIRERED_ARCHIVE_DIR, FIRERED_MODEL_ID, PARAFORMER_ARCHIVE_DIR, PARAFORMER_MODEL_ID,
@@ -19,8 +21,11 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 
 const PARAKEET_ARCHIVE_SHA256: &str =
-    "157c157bc51155e03e37d2466522a3a737dd9c72bb25f36eb18912964161e1ad";
-const PARAKEET_ARCHIVE_SIZE: u64 = 482_468_385;
+    "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714";
+const PARAKEET_ARCHIVE_SIZE: u64 = 482_440_461;
+const PARAKEET_V3_ARCHIVE_SHA256: &str =
+    "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9";
+const PARAKEET_V3_ARCHIVE_SIZE: u64 = 487_211_443;
 const SENSEVOICE_ARCHIVE_SHA256: &str =
     "7305f7905bfcf77fa0b39388a313f3da35c68d971661a65475b56fb2162c8e63";
 const SENSEVOICE_ARCHIVE_SIZE: u64 = 165_783_878;
@@ -33,6 +38,43 @@ const QWEN3_ARCHIVE_SIZE: u64 = 878_702_423;
 const FIRERED_ARCHIVE_SHA256: &str =
     "1da8b737ecc5e29f36759a4460c754863e7c919a4ba325aea187331fbfc83274";
 const FIRERED_ARCHIVE_SIZE: u64 = 520_516_278;
+
+struct WhisperFileSpec {
+    size: u64,
+    sha256: &'static str,
+}
+
+fn whisper_file_spec(model_id: &str) -> Option<WhisperFileSpec> {
+    match model_id {
+        "large-v3-turbo" => Some(WhisperFileSpec {
+            size: 1_624_555_275,
+            sha256: "1fc70f774d38eb169993ac391eea357ef47c88757ef72ee5943879b7e8e2bc69",
+        }),
+        "large-v3" => Some(WhisperFileSpec {
+            size: 3_095_033_483,
+            sha256: "64d182b440b98d5203c4f9bd541544d84c605196c4f7b845dfa11fb23594d1e2",
+        }),
+        "medium" => Some(WhisperFileSpec {
+            size: 1_533_763_059,
+            sha256: "6c14d5adee5f86394037b4e4e8b59f1673b6cee10e3cf0b11bbdbee79c156208",
+        }),
+        "small" => Some(WhisperFileSpec {
+            size: 487_601_967,
+            sha256: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+        }),
+        _ => None,
+    }
+}
+
+fn candidate_download_urls(url: &str) -> Vec<String> {
+    let mut urls = vec![url.to_string()];
+    if let Some(rest) = url.strip_prefix("https://huggingface.co/") {
+        urls.push(format!("https://hf-mirror.com/{rest}"));
+    } else if url.starts_with("https://github.com/") {
+        urls.push(format!("https://gh-proxy.com/{url}"));
+    }
+    urls
+}
 
 #[derive(Clone, Copy, Debug)]
 struct ArchiveFileSpec {
@@ -136,10 +178,18 @@ const FIRERED_FILES: &[ArchiveFileSpec] = &[
 
 const PARAKEET_SPEC: ManagedArchiveSpec = ManagedArchiveSpec {
     model_id: PARAKEET_MODEL_ID,
-    label: "Parakeet",
+    label: "Parakeet V2",
     archive_dir: PARAKEET_ARCHIVE_DIR,
     sha256: PARAKEET_ARCHIVE_SHA256,
     size: PARAKEET_ARCHIVE_SIZE,
+    files: PARAKEET_FILES,
+};
+const PARAKEET_V3_SPEC: ManagedArchiveSpec = ManagedArchiveSpec {
+    model_id: PARAKEET_V3_MODEL_ID,
+    label: "Parakeet V3",
+    archive_dir: PARAKEET_V3_ARCHIVE_DIR,
+    sha256: PARAKEET_V3_ARCHIVE_SHA256,
+    size: PARAKEET_V3_ARCHIVE_SIZE,
     files: PARAKEET_FILES,
 };
 const SENSEVOICE_SPEC: ManagedArchiveSpec = ManagedArchiveSpec {
@@ -178,6 +228,7 @@ const FIRERED_SPEC: ManagedArchiveSpec = ManagedArchiveSpec {
 fn managed_archive_spec(model_id: &str) -> Option<&'static ManagedArchiveSpec> {
     match model_id {
         PARAKEET_MODEL_ID => Some(&PARAKEET_SPEC),
+        PARAKEET_V3_MODEL_ID => Some(&PARAKEET_V3_SPEC),
         SENSEVOICE_MODEL_ID => Some(&SENSEVOICE_SPEC),
         PARAFORMER_MODEL_ID => Some(&PARAFORMER_SPEC),
         QWEN3_MODEL_ID => Some(&QWEN3_SPEC),
@@ -202,6 +253,7 @@ pub struct ModelDownloadProgress {
 enum ModelArtifact {
     WhisperFile {
         final_path: PathBuf,
+        spec: Option<WhisperFileSpec>,
     },
     ManagedArchive {
         spec: &'static ManagedArchiveSpec,
@@ -212,22 +264,22 @@ enum ModelArtifact {
 impl ModelArtifact {
     fn is_installed(&self) -> bool {
         match self {
-            Self::WhisperFile { final_path } => final_path.is_file(),
+            Self::WhisperFile { final_path, .. } => final_path.is_file(),
             Self::ManagedArchive { spec, final_dir } => spec.is_installed_at(final_dir),
         }
     }
 
     fn expected_size(&self) -> Option<u64> {
         match self {
-            Self::WhisperFile { .. } => None,
+            Self::WhisperFile { spec, .. } => spec.as_ref().map(|item| item.size),
             Self::ManagedArchive { spec, .. } => Some(spec.size),
         }
     }
 
-    fn archive_spec(&self) -> Option<&'static ManagedArchiveSpec> {
+    fn expected_sha256(&self) -> Option<(&str, &str)> {
         match self {
-            Self::WhisperFile { .. } => None,
-            Self::ManagedArchive { spec, .. } => Some(*spec),
+            Self::WhisperFile { spec, .. } => spec.as_ref().map(|item| ("Whisper", item.sha256)),
+            Self::ManagedArchive { spec, .. } => Some((spec.label, spec.sha256)),
         }
     }
 }
@@ -236,6 +288,7 @@ pub async fn download_model_impl(
     app: AppHandle,
     models_dir: PathBuf,
     model_id: String,
+    proxy_url: Option<String>,
     mut cancel_rx: watch::Receiver<bool>,
 ) -> Result<()> {
     let normalized = validate_whisper_model_id(&model_id)?;
@@ -266,6 +319,7 @@ pub async fn download_model_impl(
     } else if model_info.engine_id == "whisper-cpp" {
         ModelArtifact::WhisperFile {
             final_path: whisper_model_path(&models_dir, &normalized),
+            spec: whisper_file_spec(&normalized),
         }
     } else {
         return Err(FinalSubError::Validation(format!(
@@ -291,15 +345,45 @@ pub async fn download_model_impl(
         existing_bytes = 0;
     }
 
-    let client = reqwest::Client::builder()
+    let mut client_builder = reqwest::Client::builder()
         .user_agent("FinalSub-ModelManager/1.0")
         .connect_timeout(Duration::from_secs(30))
-        .read_timeout(Duration::from_secs(90))
+        .read_timeout(Duration::from_secs(90));
+    if let Some(proxy_raw) = proxy_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        let proxy = reqwest::Proxy::all(proxy_raw)
+            .map_err(|error| FinalSubError::Validation(format!("代理地址格式无效：{error}")))?;
+        client_builder = client_builder.proxy(proxy);
+    }
+    let client = client_builder
         .build()
         .map_err(|error| FinalSubError::Validation(format!("初始化模型下载客户端失败: {error}")))?;
 
     if expected_size.is_none_or(|expected| existing_bytes != expected) {
-        let (response, append) = request_download(&client, &url, existing_bytes).await?;
+        let mut last_connect_error = None;
+        let mut opened = None;
+        for candidate in candidate_download_urls(&url) {
+            match request_download(&client, &candidate, existing_bytes).await {
+                Ok(pair) => {
+                    opened = Some(pair);
+                    break;
+                }
+                Err(error) => {
+                    last_connect_error = Some(error);
+                }
+            }
+        }
+        let (response, append) = match opened {
+            Some(pair) => pair,
+            None => {
+                return Err(last_connect_error.unwrap_or_else(|| {
+                    FinalSubError::Validation("发起模型下载失败，可稍后重试".into())
+                }));
+            }
+        };
         if !append {
             existing_bytes = 0;
         }
@@ -423,13 +507,12 @@ pub async fn download_model_impl(
         None,
     );
 
-    if let Some(spec) = artifact.archive_spec() {
+    if let Some((label, expected_sha256)) = artifact.expected_sha256() {
         let digest = sha256_file(part_path.clone()).await?;
-        if digest != spec.sha256 {
+        if digest != expected_sha256 {
             tokio::fs::remove_file(&part_path).await.ok();
             return Err(FinalSubError::Validation(format!(
-                "{} 模型 SHA-256 校验失败：期望 {}，实际 {digest}；损坏文件已清理",
-                spec.label, spec.sha256
+                "{label} 模型 SHA-256 校验失败：期望 {expected_sha256}，实际 {digest}；损坏文件已清理"
             )));
         }
     }
@@ -446,7 +529,7 @@ pub async fn download_model_impl(
         None,
     );
     match artifact {
-        ModelArtifact::WhisperFile { final_path } => {
+        ModelArtifact::WhisperFile { final_path, .. } => {
             tokio::fs::rename(&part_path, &final_path)
                 .await
                 .map_err(|error| {
@@ -1014,17 +1097,24 @@ mod tests {
     fn archive_sha_is_pinned_to_official_release_asset_digest() {
         let specs = [
             &PARAKEET_SPEC,
+            &PARAKEET_V3_SPEC,
             &SENSEVOICE_SPEC,
             &PARAFORMER_SPEC,
             &QWEN3_SPEC,
             &FIRERED_SPEC,
         ];
         assert!(specs.iter().all(|spec| spec.sha256.len() == 64));
-        assert_eq!(PARAKEET_SPEC.size, 482_468_385);
+        assert_eq!(PARAKEET_SPEC.size, 482_440_461);
+        assert_eq!(PARAKEET_V3_SPEC.size, 487_211_443);
         assert_eq!(SENSEVOICE_SPEC.size, 165_783_878);
         assert_eq!(PARAFORMER_SPEC.size, 228_262_632);
         assert_eq!(QWEN3_SPEC.size, 878_702_423);
         assert_eq!(FIRERED_SPEC.size, 520_516_278);
+        for whisper_id in ["large-v3-turbo", "large-v3", "medium", "small"] {
+            let spec = whisper_file_spec(whisper_id).expect("whisper spec missing");
+            assert_eq!(spec.sha256.len(), 64);
+            assert!(spec.size > 0);
+        }
     }
 
     #[tokio::test]

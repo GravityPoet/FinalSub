@@ -8,6 +8,8 @@ import { ActivityCenter, CommandPalette, WorkspaceOverlays } from "./WorkspaceOv
 import { Card } from "./ui/Card";
 import brandIcon from "../../src-tauri/icons/icon.png";
 
+const HomePage = lazy(() => import("../pages/HomePage"));
+const DubbingPage = lazy(() => import("../pages/DubbingPage"));
 const ProofreadPage = lazy(() => import("../pages/proofread/ProofreadPage"));
 const SubtitleMergePage = lazy(() => import("../pages/SubtitleMergePage"));
 function RetainedWorkspace({ active, children }: { active: boolean; children: ReactNode }) {
@@ -76,6 +78,7 @@ export default function Layout() {
       <Link
         key={to}
         to={to}
+        title={collapsed ? t(key) : undefined}
         aria-current={isActive ? "page" : undefined}
         className={`nav-item group relative flex shrink-0 items-center rounded-[0.9rem] text-[13px] font-semibold transition-all duration-200 ${collapsed ? "mx-auto h-11 min-h-11 w-11 justify-center p-0" : `${compact ? "min-h-9" : "min-h-11"} gap-3 px-2.5 py-2`} ${
           isActive
@@ -151,12 +154,14 @@ export default function Layout() {
             </>
           )}
         </nav>
-        <div className={`relative z-10 mt-auto hidden border-t border-border-subtle bg-surface-card sm:block ${collapsed ? "sm:px-0 sm:py-3.5" : "sm:p-3.5"}`}>
+        <div className={`relative z-10 mt-auto hidden border-t border-border-subtle bg-surface sm:block ${collapsed ? "sm:px-0 sm:py-3.5" : "sm:p-3.5"}`}>
           <CommandPalette compact={collapsed} />
         </div>
       </aside>
       <main className="content-scroll relative z-10 min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-24 pt-5 sm:rounded-[1.75rem] sm:px-7 sm:py-6 lg:px-9">
         <div className="content-stage">
+          <RetainedWorkspace active={location.pathname === "/"}><HomePage /></RetainedWorkspace>
+          <RetainedWorkspace active={location.pathname === "/dubbing"}><DubbingPage /></RetainedWorkspace>
           <RetainedWorkspace active={location.pathname === "/proofread"}><ProofreadPage /></RetainedWorkspace>
           <RetainedWorkspace active={location.pathname === "/subtitle-merge"}><SubtitleMergePage /></RetainedWorkspace>
           <Outlet />

@@ -3,6 +3,7 @@ import { ArrowLeft, Check, Save, Loader2, AlertTriangle, Download, Languages, Ch
 import { useToast } from './Toast';
 import { Button } from '../../components/ui/Button';
 import { ActionMenu } from '../../components/ui/ActionMenu';
+import { Modal } from '../../components/ui/Modal';
 
 import { useStandaloneSubtitles } from './useStandaloneSubtitles';
 import { useVideoPlayer } from './useVideoPlayer';
@@ -147,11 +148,46 @@ export default function ProofreadEditor({
     return saveSubtitleDraft();
   };
 
+  const handleSaveRef = useRef<() => Promise<boolean>>(async () => false);
+  handleSaveRef.current = handleSave;
+
+  useEffect(() => {
+    if (!active) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        void handleSaveRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [active]);
+
+  const handleTimestampChange = useCallback(
+    (index: number, startMs: number, endMs: number, formattedRange: string) => {
+      const next = mergedSubtitles.map((cue, idx) =>
+        idx === index
+          ? {
+              ...cue,
+              startEndTime: formattedRange,
+              startTimeInSeconds: startMs / 1000,
+              endTimeInSeconds: endMs / 1000,
+            }
+          : cue,
+      );
+      updateSubtitles(next);
+    },
+    [mergedSubtitles, updateSubtitles],
+  );
+
   const handleExportClick = async (format: 'srt' | 'vtt' | 'ass' | 'lrc' | 'txt') => {
     try {
+      const baseStem = (file.fileName || videoInfo.fileName || 'subtitle')
+        .replace(/\.[^.]+$/, '')
+        .trim() || 'subtitle';
       const selected = await saveDialog({
         filters: [{ name: format.toUpperCase(), extensions: [format] }],
-        defaultPath: `subtitle.${format}`,
+        defaultPath: `${baseStem}.${format}`,
       });
       if (!selected) return;
 
@@ -332,12 +368,19 @@ export default function ProofreadEditor({
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
           <Button
-            variant="secondary"
+            variant={isDirty ? 'primary' : 'secondary'}
             onClick={handleSave}
             size="sm"
+            title={`${t('proofread.editor.saveChanges')} (⌘S / Ctrl+S)`}
           >
-            <Save className="w-4 h-4 text-text-secondary" />
+            <Save className={`w-4 h-4 ${isDirty ? 'text-white' : 'text-text-secondary'}`} />
             {t('proofread.editor.saveChanges')}
+            {isDirty && (
+              <span
+                className="ml-1 inline-block h-2 w-2 rounded-full bg-white"
+                aria-hidden="true"
+              />
+            )}
           </Button>
           
           <Button variant="secondary" size="sm" onClick={() => void handleExportClick('srt')}><Download size={16} />{t('proofread.editor.exportSubtitle')}</Button>
@@ -450,52 +493,37 @@ export default function ProofreadEditor({
             onCursorPositionChange={handleCursorPositionChange}
             onAiOptimizeClick={handleAiOptimizeClick}
             onSplitClick={handleSplitClick}
+            onTimestampChange={handleTimestampChange}
           />
         </div>
       </div>
 
       {/* 冲突挽救 Dialog */}
-      {showUnsavedDialog && (
-        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="bg-surface border border-border-default rounded-xl w-full max-w-md shadow-lg overflow-hidden text-text-primary font-sans p-6 space-y-6">
-            <div className="flex items-start gap-4">
-              <div className="p-3 bg-warning/10 border border-warning/20 rounded-xl text-warning shrink-0">
-                <AlertTriangle size={24} />
-              </div>
-              <div className="space-y-1.5">
-                <h3 className="text-base font-bold text-text-primary">{t('proofread.editor.unsavedTitle')}</h3>
-                <p className="text-xs text-text-secondary leading-relaxed">
-                  {t('proofread.editor.unsavedDesc')}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2.5">
-              <Button
-                variant="primary"
-                onClick={handleSaveAndExit}
-                className="w-full"
-              >
-                {t('proofread.editor.saveExit')}
-              </Button>
-              <Button
-                variant="danger"
-                onClick={handleDiscardAndExit}
-                className="w-full"
-              >
-                {t('proofread.editor.discardExit')}
-              </Button>
-              <Button
-                variant="ghost"
-                onClick={() => setShowUnsavedDialog(false)}
-                className="w-full"
-              >
-                {t('proofread.editor.cancel')}
-              </Button>
-            </div>
+      <Modal
+        open={showUnsavedDialog}
+        onClose={() => setShowUnsavedDialog(false)}
+        size="md"
+        title={t('proofread.editor.unsavedTitle')}
+        subtitle={t('proofread.editor.unsavedDesc')}
+        closeLabel={t('common.close')}
+        icon={
+          <div className="rounded-xl border border-warning/20 bg-warning/10 p-2.5 text-warning">
+            <AlertTriangle size={20} />
           </div>
+        }
+      >
+        <div className="flex flex-col gap-2.5">
+          <Button variant="primary" onClick={handleSaveAndExit} className="w-full">
+            {t('proofread.editor.saveExit')}
+          </Button>
+          <Button variant="danger" onClick={handleDiscardAndExit} className="w-full">
+            {t('proofread.editor.discardExit')}
+          </Button>
+          <Button variant="ghost" onClick={() => setShowUnsavedDialog(false)} className="w-full">
+            {t('proofread.editor.cancel')}
+          </Button>
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

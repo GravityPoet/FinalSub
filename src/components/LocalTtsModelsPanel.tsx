@@ -30,6 +30,7 @@ import {
 import { Badge } from "./ui/Badge";
 import { Button } from "./ui/Button";
 import { Card } from "./ui/Card";
+import { Modal } from "./ui/Modal";
 import { Progress } from "./ui/Progress";
 
 interface LocalTtsModelsPanelProps {
@@ -366,13 +367,20 @@ export function LocalTtsModelsPanel({
         {t("models.ttsReuseNotice")}
       </div>
 
-      {pendingDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-          <Card className="w-full max-w-md border border-border-default bg-surface-overlay p-6 shadow-lg">
+      <Modal
+        open={Boolean(pendingDelete)}
+        onClose={() => { if (!busyModel) setPendingDelete(null); }}
+        titleId="delete-tts-model-title"
+        maxWidthClass="max-w-md"
+        closeOnBackdrop={!busyModel}
+        closeOnEscape={!busyModel}
+      >
+        {pendingDelete && (
+          <div className="p-6">
             <div className="mb-5 flex items-start gap-3">
               <div className="rounded-full bg-danger/10 p-2 text-danger"><AlertCircle size={20} /></div>
               <div className="min-w-0">
-                <h3 className="font-semibold text-text-primary text-h2 mb-1.5">{t("models.ttsDeleteModalTitle")}</h3>
+                <h3 id="delete-tts-model-title" className="font-semibold text-text-primary text-h2 mb-1.5">{t("models.ttsDeleteModalTitle")}</h3>
                 <p className="text-sm leading-6 text-text-secondary">{t("models.ttsDeleteModalDesc", { name: pendingDelete.name })}</p>
               </div>
             </div>
@@ -384,9 +392,9 @@ export function LocalTtsModelsPanel({
                 {busyModel === pendingDelete.id ? t("models.ttsDeleting") : t("models.ttsDeleteModalConfirm")}
               </Button>
             </div>
-          </Card>
-        </div>
-      )}
+          </div>
+        )}
+      </Modal>
     </section>
   );
 }

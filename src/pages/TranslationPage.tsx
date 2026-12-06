@@ -16,6 +16,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -49,9 +50,11 @@ import {
   serializeGlossaryEntries,
 } from "../lib/glossary";
 
+import { SOURCE_LANGUAGE_OPTIONS, TARGET_LANGUAGE_OPTIONS } from "../lib/languages";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { Input, Select, Textarea } from "../components/ui/Input";
+import { Modal } from "../components/ui/Modal";
 
 const CUSTOM_OPENAI_PROVIDER_ID = "custom-openai";
 const AUTO_FREE_PROVIDER_ID = "auto-free";
@@ -130,31 +133,6 @@ function isThinkingOnlyModelName(modelName: string): boolean {
   );
 }
 
-function secretDraftKey(providerId: string, field: string): string {
-  return `finalsub:translate-secret-draft:${providerId}:${field}`;
-}
-
-function readSecretDraft(providerId: string, field: string): string {
-  try {
-    return window.sessionStorage.getItem(secretDraftKey(providerId, field)) ?? "";
-  } catch {
-    return "";
-  }
-}
-
-function writeSecretDraft(providerId: string, field: string, value: string) {
-  try {
-    const key = secretDraftKey(providerId, field);
-    if (value) {
-      window.sessionStorage.setItem(key, value);
-    } else {
-      window.sessionStorage.removeItem(key);
-    }
-  } catch {
-    // Session storage is a convenience cache only
-  }
-}
-
 function parseJsonObject(
   text: string,
   label: string,
@@ -206,6 +184,8 @@ export default function TranslationPage() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [selectedProvider, setSelectedProvider] = useState("");
   const [testText, setTestText] = useState("Hello, how are you?");
+  const [testSourceLang, setTestSourceLang] = useState("en");
+  const [testTargetLang, setTestTargetLang] = useState("zh");
   const [testResult, setTestResult] = useState<string>("");
   const [testThinkingStatus, setTestThinkingStatus] = useState<"disabled" | "active" | null>(null);
   const [testing, setTesting] = useState(false);
@@ -233,6 +213,9 @@ export default function TranslationPage() {
   const [enableThinking, setEnableThinking] = useState(false);
   const [glossaryDrafts, setGlossaryDrafts] = useState<TranslationGlossary[]>([]);
   const [activeGlossaryId, setActiveGlossaryId] = useState("");
+  const [glossarySearch, setGlossarySearch] = useState("");
+  const [glossaryVisibleLimit, setGlossaryVisibleLimit] = useState(100);
+  const [pendingDeleteGlossary, setPendingDeleteGlossary] = useState<TranslationGlossary | null>(null);
   const [glossarySaved, setGlossarySaved] = useState(false);
   const [glossaryStatus, setGlossaryStatus] = useState("");
   const [glossaryError, setGlossaryError] = useState("");
@@ -314,6 +297,7 @@ export default function TranslationPage() {
     setEnableThinking(settings.translate_enable_thinking?.[selectedProvider] ?? false);
     setProxyStatus("");
 
+    let active = true;
     if (selectedProviderInfo?.secret_fields) {
       const loadSecrets = async () => {
         const configured: Record<string, boolean> = {};
@@ -323,35 +307,28 @@ export default function TranslationPage() {
           try {
             const hasSecret = await hasProviderSecret(selectedProvider, ep, field);
             configured[field] = hasSecret;
-            if (hasSecret) {
-              loadedSecrets[field] = "••••••••";
-              dirty[field] = false;
-            } else {
-              const draftSecret = readSecretDraft(selectedProvider, field);
-              if (draftSecret) {
-                loadedSecrets[field] = draftSecret;
-                dirty[field] = true;
-              } else {
-                loadedSecrets[field] = "";
-                dirty[field] = false;
-              }
-            }
+            loadedSecrets[field] = hasSecret ? "••••••••" : "";
+            dirty[field] = false;
           } catch (e) {
             console.error(`Failed to check key ${field}`, e);
             configured[field] = false;
           }
         }
+        if (!active) return;
         setSecretConfigured(configured);
         setSecretDirty(dirty);
         setSecrets(loadedSecrets);
       };
-      loadSecrets();
+      void loadSecrets();
     } else {
       setSecretConfigured({});
       setSecretDirty({});
       setSecrets({});
       setVisibleSecrets({});
     }
+    return () => {
+      active = false;
+    };
   }, [
     selectedProvider,
     selectedProviderInfo,
@@ -367,9 +344,6 @@ export default function TranslationPage() {
     setError("");
     setSecrets((prev) => ({ ...prev, [field]: val }));
     setSecretDirty((prev) => ({ ...prev, [field]: true }));
-    if (selectedProvider) {
-      writeSecretDraft(selectedProvider, field, val);
-    }
   };
 
   const handleSecretFocus = (field: string) => {
@@ -434,7 +408,6 @@ export default function TranslationPage() {
         } else {
           confirmedSecrets[field] = "";
         }
-        writeSecretDraft(selectedProvider, field, "");
       }
 
       await saveSettingsCmd(updated);
@@ -476,8 +449,8 @@ export default function TranslationPage() {
 
       const resp = await testTranslation({
         text: testText,
-        source_language: "en",
-        target_language: "zh",
+        source_language: testSourceLang,
+        target_language: testTargetLang,
         provider: selectedProvider,
         api_url: apiUrl.trim() || undefined,
         model_name: modelName.trim() || undefined,
@@ -519,16 +492,19 @@ export default function TranslationPage() {
     setModelFetchError("");
     try {
       const parsedCustomHeaders = selectedProviderInfo.is_ai ? parseCustomHeaders() : {};
+      const transientSecrets: Record<string, string> = {};
       for (const field of selectedProviderInfo.secret_fields || []) {
         const value = secrets[field]?.trim();
         if (secretDirty[field] && value && value !== "••••••••") {
-          await setProviderSecret(selectedProvider, apiUrl.trim(), field, value);
+          transientSecrets[field] = value;
         }
       }
       const models = await listTranslationModels(
         selectedProvider,
         apiUrl.trim(),
         Object.keys(parsedCustomHeaders).length > 0 ? parsedCustomHeaders : undefined,
+        transientSecrets["apiKey"] || undefined,
+        Object.keys(transientSecrets).length > 0 ? transientSecrets : undefined,
       );
       if (models.length === 0) {
         setAvailableModels([]);
@@ -600,9 +576,14 @@ export default function TranslationPage() {
 
   const handleDeleteGlossary = () => {
     if (!activeGlossary) return;
-    if (!window.confirm(t("translation.glossaryDeleteConfirm", { name: activeGlossary.name }))) return;
-    const remaining = glossaries.filter((glossary) => glossary.id !== activeGlossary.id);
+    setPendingDeleteGlossary(activeGlossary);
+  };
+
+  const confirmDeleteGlossary = () => {
+    if (!pendingDeleteGlossary) return;
+    const remaining = glossaries.filter((glossary) => glossary.id !== pendingDeleteGlossary.id);
     updateGlossaries(remaining, remaining[0]?.id ?? "");
+    setPendingDeleteGlossary(null);
   };
 
   const updateActiveGlossary = (patch: Partial<TranslationGlossary>) => {
@@ -1296,8 +1277,39 @@ export default function TranslationPage() {
                       <Plus className="mb-2" size={18} />
                       {t("translation.glossaryEntriesEmpty")}
                     </button>
-                  ) : (
-                    <div className="mt-4 max-h-[30rem] space-y-3 overflow-y-auto pr-1">
+                  ) : (() => {
+                    const query = glossarySearch.trim().toLowerCase();
+                    const filteredEntries = query
+                      ? activeGlossary.entries.filter((entry) => (
+                          entry.source.toLowerCase().includes(query)
+                          || entry.target.toLowerCase().includes(query)
+                          || entry.note.toLowerCase().includes(query)
+                        ))
+                      : activeGlossary.entries;
+                    const visibleEntries = filteredEntries.slice(0, glossaryVisibleLimit);
+                    return (
+                    <div className="mt-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="relative w-full sm:w-64">
+                          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary" />
+                          <Input
+                            value={glossarySearch}
+                            onChange={(event) => {
+                              setGlossarySearch(event.target.value);
+                              setGlossaryVisibleLimit(100);
+                            }}
+                            placeholder={t("translation.glossarySearch")}
+                            className="h-9 pl-8 text-xs"
+                          />
+                        </div>
+                        <span className="text-xs text-text-tertiary">
+                          {t("translation.glossaryShowing", {
+                            shown: visibleEntries.length,
+                            total: filteredEntries.length,
+                          })}
+                        </span>
+                      </div>
+                      <div className="max-h-[30rem] space-y-3 overflow-y-auto pr-1">
                       <div className="hidden grid-cols-[2rem_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_2rem] gap-2 px-3 font-mono text-[10px] uppercase tracking-wide text-text-tertiary lg:grid">
                         <span />
                         <span>{t("translation.glossarySource")}</span>
@@ -1305,7 +1317,7 @@ export default function TranslationPage() {
                         <span>{t("translation.glossaryNote")}</span>
                         <span />
                       </div>
-                      {activeGlossary.entries.map((entry, index) => (
+                      {visibleEntries.map((entry, index) => (
                         <div key={entry.id} className="grid gap-2 rounded-xl border border-border-subtle bg-surface-overlay/35 p-3 lg:grid-cols-[2rem_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_2rem] lg:items-center">
                           <span className="font-mono text-xs text-text-tertiary">{String(index + 1).padStart(2, "0")}</span>
                           <label className="min-w-0">
@@ -1348,8 +1360,22 @@ export default function TranslationPage() {
                           </button>
                         </div>
                       ))}
+                      {filteredEntries.length > visibleEntries.length && (
+                        <div className="pt-2 text-center">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setGlossaryVisibleLimit((current) => current + 100)}
+                          >
+                            {t("translation.loadMore")} ({filteredEntries.length - visibleEntries.length})
+                          </Button>
+                        </div>
+                      )}
+                      </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {glossaryConflicts.length > 0 && (
                     <div className="mt-4 flex items-start gap-2 rounded-xl border border-warning/20 bg-warning/10 px-3.5 py-3 text-sm text-warning">
@@ -1499,6 +1525,37 @@ export default function TranslationPage() {
       <Card className="p-6">
         <h3 className="mb-5 font-display text-h2 font-semibold text-text-primary">{t("translation.testTitle")}</h3>
 
+        <div className="mb-4 grid gap-3 sm:grid-cols-2">
+          <div>
+            <label htmlFor="translation-test-source-lang" className="mb-1.5 block text-xs font-medium text-text-secondary">
+              {t("translation.testSourceLang")}
+            </label>
+            <Select
+              id="translation-test-source-lang"
+              value={testSourceLang}
+              onChange={(e) => setTestSourceLang(e.target.value)}
+            >
+              {SOURCE_LANGUAGE_OPTIONS.map(({ value, labelKey }) => (
+                <option key={value} value={value}>{t(labelKey)} ({value})</option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <label htmlFor="translation-test-target-lang" className="mb-1.5 block text-xs font-medium text-text-secondary">
+              {t("translation.testTargetLang")}
+            </label>
+            <Select
+              id="translation-test-target-lang"
+              value={testTargetLang}
+              onChange={(e) => setTestTargetLang(e.target.value)}
+            >
+              {TARGET_LANGUAGE_OPTIONS.map(({ value, labelKey }) => (
+                <option key={value} value={value}>{t(labelKey)} ({value})</option>
+              ))}
+            </Select>
+          </div>
+        </div>
+
         <div className="mb-4">
           <label htmlFor="translation-test-text" className="mb-1.5 block text-sm font-medium text-text-secondary">
             {t("translation.testLabel")}
@@ -1509,7 +1566,6 @@ export default function TranslationPage() {
             onChange={(e) => setTestText(e.target.value)}
             rows={3}
           />
-          <p className="mt-1.5 text-xs leading-4 text-text-tertiary">{t("translation.testDirectionHint")}</p>
         </div>
 
         {error && (
@@ -1549,6 +1605,39 @@ export default function TranslationPage() {
           {t("translation.testNotice")}
         </p>
       </Card>
+
+      <Modal
+        open={Boolean(pendingDeleteGlossary)}
+        onClose={() => setPendingDeleteGlossary(null)}
+        titleId="delete-glossary-title"
+        maxWidthClass="max-w-md"
+      >
+        {pendingDeleteGlossary && (
+          <div className="p-6">
+            <div className="mb-5 flex items-start gap-3">
+              <div className="rounded-full bg-danger/10 p-2 text-danger">
+                <AlertCircle size={20} />
+              </div>
+              <div className="min-w-0">
+                <h3 id="delete-glossary-title" className="mb-1.5 font-semibold text-text-primary text-h2">
+                  {t("translation.deleteGlossaryConfirmTitle")}
+                </h3>
+                <p className="text-sm leading-6 text-text-secondary">
+                  {t("translation.deleteGlossaryConfirmDesc", { term: pendingDeleteGlossary.name })}
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2.5">
+              <Button type="button" variant="secondary" size="sm" onClick={() => setPendingDeleteGlossary(null)}>
+                {t("common.cancel")}
+              </Button>
+              <Button type="button" variant="danger" size="sm" onClick={confirmDeleteGlossary}>
+                {t("common.delete")}
+              </Button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

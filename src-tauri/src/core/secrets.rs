@@ -8,7 +8,7 @@ use keyring::Entry;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 #[cfg(target_os = "macos")]
 use chacha20poly1305::{
-    aead::{Aead, KeyInit, Payload},
+    aead::{rand_core::RngCore, Aead, KeyInit, OsRng, Payload},
     XChaCha20Poly1305, XNonce,
 };
 #[cfg(target_os = "macos")]
@@ -330,21 +330,15 @@ fn enforce_private_file_permissions(path: &Path) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 fn random_vault_key() -> [u8; 32] {
-    let first = *uuid::Uuid::new_v4().as_bytes();
-    let second = *uuid::Uuid::new_v4().as_bytes();
     let mut key = [0_u8; 32];
-    key[..16].copy_from_slice(&first);
-    key[16..].copy_from_slice(&second);
+    OsRng.fill_bytes(&mut key);
     key
 }
 
 #[cfg(target_os = "macos")]
 fn random_vault_nonce() -> [u8; 24] {
-    let first = *uuid::Uuid::new_v4().as_bytes();
-    let second = *uuid::Uuid::new_v4().as_bytes();
     let mut nonce = [0_u8; 24];
-    nonce[..16].copy_from_slice(&first);
-    nonce[16..].copy_from_slice(&second[..8]);
+    OsRng.fill_bytes(&mut nonce);
     nonce
 }
 

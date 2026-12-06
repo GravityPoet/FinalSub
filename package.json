@@ -1,7 +1,7 @@
 {
   "name": "finalsub",
   "private": true,
-  "version": "1.0.14",
+  "version": "1.0.15",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "prepare:release-updater-config": "node scripts/prepare-release-updater-config.mjs",
     "preflight:release": "node scripts/release-preflight.mjs",
     "test:subtitle-document": "node --test scripts/subtitle-document.test.mjs",
+    "test:subtitle-time": "node --test scripts/subtitle-time.test.mjs",
     "test:release-preflight": "node --test scripts/release-preflight.test.mjs",
     "prepare:windows-signing-config": "node scripts/prepare-windows-signing-config.mjs",
     "test:windows-signing-config": "node --test scripts/windows-signing-config.test.mjs",

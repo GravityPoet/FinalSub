@@ -4,13 +4,13 @@ This project packages `whisper-cli` as a sidecar for ASR (Speech-to-Text) functi
 
 ## Source & Version
 - **Upstream Repository**: [github.com/ggml-org/whisper.cpp](https://github.com/ggml-org/whisper.cpp)
-- **Version / Tag**: `v1.9.1` (Commit `f049fff95a089aa9969deb009cdd4892b3e74916`)
+- **Version / Tag**: `v1.9.6` (Commit `96ec4d9823e9d0211944172da35f9f29134af990`)
 - **License**: MIT (See [whisper.cpp-LICENSE.txt](./whisper.cpp-LICENSE.txt))
 
 ## Binary Metadata & Compilation Details
 The sidecars are reproducibly built by [`scripts/build-whisper-sidecars-macos.sh`](../../scripts/build-whisper-sidecars-macos.sh) from the pinned upstream archive.
 
-- **Upstream archive SHA-256**: `279af4ce60dbf397362868f3bacc75b56a4332ac2541cae155070093f6aaf0e3`
+- **Upstream archive SHA-256**: `4d46e659151f31535b3947e322a58b0c604d3cbe93dfb284294e989a19d25ad7`
 - **Minimum macOS version**: `12.0` for both thin slices and the universal binary
 - **Runtime linkage**: system libraries/frameworks only
 - **Accelerate BLAS**: disabled because the current SDK exposes BLAS entry points with macOS 13.3 availability; CPU and Metal backends remain enabled
@@ -24,6 +24,6 @@ bash scripts/build-whisper-sidecars-macos.sh
 The script downloads and verifies the pinned source archive, builds `arm64` and `x86_64` with `CMAKE_OSX_DEPLOYMENT_TARGET=12.0`, checks architectures and load commands with `lipo`/`vtool`, rejects non-system dynamic dependencies with `otool`, runs `--help` under both architectures, creates the universal binary, signs all outputs, and restores the previous sidecars if installation fails.
 
 ### File Integrity (SHA-256)
-- **whisper-cli-aarch64-apple-darwin**: `d97d9e9506494ba7b6196e4aac6b2820b88c365ea7ce4ad9fe9e61ca60ae5a20`
-- **whisper-cli-x86_64-apple-darwin**: `f5bd0e0a9ab0a823177e3168178278bdcd555a165cc01860476a5f9adafa0794`
-- **whisper-cli-universal-apple-darwin**: `db7d5654f8f168b011fff51ff5db2ebc2fa4163cc5d07a800173c98c3f9fe1f1`
+- **whisper-cli-aarch64-apple-darwin**: `229f0f9df357fe1ab7370fc0db265d02fba811ce738869bfbdc58d5b2e7779f6`
+- **whisper-cli-x86_64-apple-darwin**: `0b7e32e6258855c28cab9ab7fa45d6f85b6b2355a8a4ad8b9489ee58573508e1`
+- **whisper-cli-universal-apple-darwin**: `23c8e52a92b6937007011b6e2f51201d0f55eccfc9108dadc2e62b58b74604e6`

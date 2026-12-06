@@ -95,6 +95,28 @@ pub fn builtin_model_catalog() -> Vec<AsrModelInfo> {
             status: ModelStatus::NotReady,
         },
         AsrModelInfo {
+            id: crate::core::asr::parakeet::PARAKEET_V3_MODEL_ID.into(),
+            engine_id: crate::core::asr::parakeet::PARAKEET_V3_ENGINE_ID.into(),
+            name: "Parakeet TDT 0.6B V3 (25 Languages)".into(),
+            description: "Zero-Python native sherpa-onnx int8 model supporting 25 European languages with automatic language detection".into(),
+            languages: vec![
+                "auto".into(),
+                "en".into(),
+                "de".into(),
+                "fr".into(),
+                "es".into(),
+                "it".into(),
+                "pt".into(),
+                "25 languages".into(),
+            ],
+            best_for: "multilingual-eu-fast".into(),
+            size_mb: Some(465),
+            download_url: Some(
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2".into(),
+            ),
+            status: ModelStatus::Available,
+        },
+        AsrModelInfo {
             id: "parakeet-tdt-0.6b-v2".into(),
             engine_id: "parakeet-mlx".into(),
             name: "Parakeet TDT 0.6B V2（MLX 优先）".into(),
@@ -240,6 +262,14 @@ pub fn scan_model_status(catalog: &mut [AsrModelInfo], whisper_dir: &Path, parak
                     model.status = ModelStatus::Available;
                 }
             }
+            "parakeet-v3" => {
+                let path = parakeet_dir.join(&model.id);
+                if crate::core::asr::parakeet::ParakeetNativeEngine::is_model_installed_at(&path) {
+                    model.status = ModelStatus::Downloaded;
+                } else {
+                    model.status = ModelStatus::Available;
+                }
+            }
             "parakeet-mlx" => {
                 let path = parakeet_dir.join(&model.id);
                 let native_ready =
@@ -335,7 +365,7 @@ pub fn delete_managed_model(models_dir: &Path, model_id: &str) -> crate::error::
             }
             Ok(())
         }
-        "sensevoice" | "paraformer" | "qwen3-asr" | "firered-asr" => {
+        "parakeet-v3" | "sensevoice" | "paraformer" | "qwen3-asr" | "firered-asr" => {
             let path = models_dir.join(&normalized);
             if !path.exists() {
                 return Err(crate::error::FinalSubError::Validation(format!(
@@ -365,8 +395,8 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn catalog_has_eleven_models() {
-        assert_eq!(builtin_model_catalog().len(), 11);
+    fn catalog_has_twelve_models() {
+        assert_eq!(builtin_model_catalog().len(), 12);
     }
 
     #[test]

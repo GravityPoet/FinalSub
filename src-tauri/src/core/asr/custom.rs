@@ -79,11 +79,14 @@ impl AsrEngine for CustomCommandEngine {
         &self,
         job: TranscribeJob,
         progress: ProgressSink,
-        _cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
+        mut cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
     ) -> Result<SubtitleTrack> {
         let raw_cmd = self.whisper_command.trim();
         if raw_cmd.is_empty() {
             return Err(FinalSubError::Validation("自定义命令为空".into()));
+        }
+        if cancel_rx.as_ref().is_some_and(|rx| *rx.borrow()) {
+            return Err(FinalSubError::Validation("任务已取消".into()));
         }
 
         progress
@@ -135,11 +138,41 @@ impl AsrEngine for CustomCommandEngine {
         if processed_args.len() > 1 {
             cmd.args(&processed_args[1..]);
         }
+        cmd.stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
 
-        let output = cmd
-            .output()
-            .await
+        let child = cmd
+            .spawn()
             .map_err(|e| FinalSubError::Validation(format!("执行自定义命令失败: {}", e)))?;
+
+        let output = if let Some(ref mut rx) = cancel_rx {
+            let mut wait_future = Box::pin(child.wait_with_output());
+            tokio::select! {
+                res = &mut wait_future => {
+                    res.map_err(|e| FinalSubError::Validation(format!("等待自定义命令失败: {}", e)))?
+                }
+                _ = async {
+                    loop {
+                        if *rx.borrow() {
+                            break;
+                        }
+                        if rx.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                } => {
+                    // Dropping wait_future drops Child, which triggers kill_on_drop(true).
+                    drop(wait_future);
+                    return Err(FinalSubError::Validation("任务已取消".into()));
+                }
+            }
+        } else {
+            child
+                .wait_with_output()
+                .await
+                .map_err(|e| FinalSubError::Validation(format!("等待自定义命令失败: {}", e)))?
+        };
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);

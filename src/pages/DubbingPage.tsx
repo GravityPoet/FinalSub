@@ -13,6 +13,7 @@ import {
   FolderOpen,
   Gauge,
   HardDrive,
+  History,
   LoaderCircle,
   Pause,
   Pencil,
@@ -21,6 +22,7 @@ import {
   Save,
   ShieldCheck,
   Sparkles,
+  Trash2,
   Video,
   Volume2,
   WandSparkles,
@@ -31,16 +33,20 @@ import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { Input, Select, Textarea } from "../components/ui/Input";
+import { Modal } from "../components/ui/Modal";
 import { Progress } from "../components/ui/Progress";
 import { useI18n } from "../lib/i18n";
+import { formatBytes } from "../lib/languages";
 import {
   acceptDubbingOverflow,
   cancelLocalTts,
   createDubbingSession,
+  deleteDubbingSession,
   exportDubbingAudio,
   exportDubbingSubtitle,
   fileAssetUrl,
   getDubbingSession,
+  listDubbingSessions,
   listTtsModels,
   listTtsProviders,
   listVoiceProfiles,
@@ -54,6 +60,7 @@ import {
   type DubbingCue,
   type DubbingEngineSelection,
   type DubbingSession,
+  type DubbingSessionSummary,
   type TtsModelInfo,
   type TtsProviderProfile,
   type TtsVoice,
@@ -119,10 +126,74 @@ export default function DubbingPage() {
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [videoPlaying, setVideoPlaying] = useState(false);
   const [message, setMessage] = useState<{ type: "ok" | "err" | "warn"; text: string } | null>(null);
+  const [cueFilter, setCueFilter] = useState<"all" | "pending" | "overlong" | "failed" | "ready">("all");
+  const [cueVisibleLimit, setCueVisibleLimit] = useState(150);
+  const [historySessions, setHistorySessions] = useState<DubbingSessionSummary[]>([]);
+  const [playingCueIndex, setPlayingCueIndex] = useState<number | null>(null);
+  const sharedAudioRef = useRef<HTMLAudioElement | null>(null);
   const cancelRequested = useRef(false);
   const activeGenerationIdsRef = useRef(new Set<string>());
   const videoRef = useRef<HTMLVideoElement>(null);
   const cueElements = useRef(new Map<number, HTMLDivElement>());
+
+  const refreshHistory = () => {
+    listDubbingSessions().then(setHistorySessions).catch(() => undefined);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (sharedAudioRef.current) {
+        sharedAudioRef.current.pause();
+        sharedAudioRef.current.src = "";
+      }
+    };
+  }, []);
+
+  const toggleCueAudio = (cue: DubbingCue) => {
+    if (!cue.wav_path) return;
+    if (playingCueIndex === cue.index && sharedAudioRef.current && !sharedAudioRef.current.paused) {
+      sharedAudioRef.current.pause();
+      setPlayingCueIndex(null);
+      return;
+    }
+    if (!sharedAudioRef.current) {
+      sharedAudioRef.current = new Audio();
+      sharedAudioRef.current.addEventListener("ended", () => setPlayingCueIndex(null));
+      sharedAudioRef.current.addEventListener("error", () => setPlayingCueIndex(null));
+    }
+    const audio = sharedAudioRef.current;
+    audio.pause();
+    audio.src = fileAssetUrl(cue.wav_path);
+    setPlayingCueIndex(cue.index);
+    void audio.play().catch(() => setPlayingCueIndex(null));
+  };
+
+  const openHistorySession = async (sessionId: string) => {
+    setMessage(null);
+    try {
+      const loaded = await getDubbingSession(sessionId);
+      setSession(loaded);
+      setSubtitlePath(loaded.subtitle_path);
+      setVideoPath(loaded.video_path ?? "");
+      setCueFilter("all");
+      setCueVisibleLimit(150);
+      localStorage.setItem(LAST_SESSION_KEY, loaded.id);
+    } catch (error) {
+      setMessage({ type: "err", text: String(error) });
+    }
+  };
+
+  const removeHistorySession = async (sessionId: string) => {
+    try {
+      await deleteDubbingSession(sessionId);
+      setHistorySessions((current) => current.filter((item) => item.id !== sessionId));
+      if (localStorage.getItem(LAST_SESSION_KEY) === sessionId) {
+        localStorage.removeItem(LAST_SESSION_KEY);
+      }
+    } catch (error) {
+      setMessage({ type: "err", text: String(error) });
+    }
+  };
 
   const readyModels = useMemo(() => models.filter((model) => model.status === "ready"), [models]);
   const selectedLocalModel = useMemo(() => {
@@ -180,6 +251,7 @@ export default function DubbingPage() {
   };
 
   useEffect(() => {
+    refreshHistory();
     Promise.all([listTtsModels(), listTtsProviders(), listVoiceProfiles()])
       .then(async ([loadedModels, loadedProviders, loadedVoiceProfiles]) => {
         setModels(loadedModels);
@@ -366,6 +438,11 @@ export default function DubbingPage() {
 
   const resetSession = () => {
     localStorage.removeItem(LAST_SESSION_KEY);
+    if (sharedAudioRef.current) {
+      sharedAudioRef.current.pause();
+      sharedAudioRef.current.src = "";
+    }
+    setPlayingCueIndex(null);
     setSession(null);
     setSubtitlePath("");
     setVideoPath("");
@@ -373,6 +450,9 @@ export default function DubbingPage() {
     setVideoPlaying(false);
     setSubtitleArtifact(null);
     setMessage(null);
+    setCueFilter("all");
+    setCueVisibleLimit(150);
+    refreshHistory();
   };
 
   const engineSelection = (): DubbingEngineSelection | null => {
@@ -657,31 +737,77 @@ export default function DubbingPage() {
       )}
 
       {!session ? (
-        <Card className="p-6">
-          <div className="mx-auto max-w-3xl space-y-5">
-            <div className="text-center">
-              <span className="liquid-icon mx-auto grid h-14 w-14 place-items-center rounded-2xl text-brand"><AudioLines size={24} /></span>
-              <h3 className="mt-4 font-display text-h2 font-semibold text-text-primary">{t("dubbing.startTitle")}</h3>
-              <p className="mt-2 text-sm leading-6 text-text-tertiary">{t("dubbing.startDesc")}</p>
+        <div className="space-y-6">
+          <Card className="p-6">
+            <div className="mx-auto max-w-3xl space-y-5">
+              <div className="text-center">
+                <span className="liquid-icon mx-auto grid h-14 w-14 place-items-center rounded-2xl text-brand"><AudioLines size={24} /></span>
+                <h3 className="mt-4 font-display text-h2 font-semibold text-text-primary">{t("dubbing.startTitle")}</h3>
+                <p className="mt-2 text-sm leading-6 text-text-tertiary">{t("dubbing.startDesc")}</p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <button type="button" onClick={chooseSubtitle} className="rounded-2xl border border-border-default bg-surface-card p-4 text-left transition hover:border-brand/25 hover:bg-surface-overlay">
+                  <span className="flex items-center gap-2 text-sm font-semibold text-text-primary"><FileText size={17} className="text-brand" /> {t("dubbing.chooseSubtitle")}</span>
+                  <span className="mt-2 block break-all text-xs leading-5 text-text-tertiary">{subtitlePath || t("dubbing.subtitleRequired")}</span>
+                </button>
+                <button type="button" onClick={chooseVideo} className="rounded-2xl border border-border-default bg-surface-card p-4 text-left transition hover:border-brand/25 hover:bg-surface-overlay">
+                  <span className="flex items-center gap-2 text-sm font-semibold text-text-primary"><Video size={17} className="text-brand" /> {t("dubbing.chooseVideo")}</span>
+                  <span className="mt-2 block break-all text-xs leading-5 text-text-tertiary">{videoPath || t("dubbing.videoOptional")}</span>
+                </button>
+              </div>
+              <div className="flex justify-center">
+                <Button type="button" variant="primary" size="lg" onClick={createSession} disabled={!subtitlePath || creating}>
+                  {creating ? <LoaderCircle size={16} className="animate-spin" /> : <Sparkles size={16} />}
+                  {creating ? t("dubbing.creating") : t("dubbing.createSession")}
+                </Button>
+              </div>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <button type="button" onClick={chooseSubtitle} className="rounded-2xl border border-border-default bg-surface-card p-4 text-left transition hover:border-brand/25 hover:bg-surface-overlay">
-                <span className="flex items-center gap-2 text-sm font-semibold text-text-primary"><FileText size={17} className="text-brand" /> {t("dubbing.chooseSubtitle")}</span>
-                <span className="mt-2 block break-all text-xs leading-5 text-text-tertiary">{subtitlePath || t("dubbing.subtitleRequired")}</span>
-              </button>
-              <button type="button" onClick={chooseVideo} className="rounded-2xl border border-border-default bg-surface-card p-4 text-left transition hover:border-brand/25 hover:bg-surface-overlay">
-                <span className="flex items-center gap-2 text-sm font-semibold text-text-primary"><Video size={17} className="text-brand" /> {t("dubbing.chooseVideo")}</span>
-                <span className="mt-2 block break-all text-xs leading-5 text-text-tertiary">{videoPath || t("dubbing.videoOptional")}</span>
-              </button>
-            </div>
-            <div className="flex justify-center">
-              <Button type="button" variant="primary" size="lg" onClick={createSession} disabled={!subtitlePath || creating}>
-                {creating ? <LoaderCircle size={16} className="animate-spin" /> : <Sparkles size={16} />}
-                {creating ? t("dubbing.creating") : t("dubbing.createSession")}
+          </Card>
+
+          <Card className="p-5">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <History size={16} className="text-brand" />
+                <h3 className="font-display text-base font-semibold text-text-primary">{t("dubbing.historyTitle")}</h3>
+              </div>
+              <Button type="button" variant="ghost" size="sm" onClick={refreshHistory}>
+                <RefreshCw size={13} />
               </Button>
             </div>
-          </div>
-        </Card>
+            {historySessions.length === 0 ? (
+              <p className="text-xs text-text-tertiary">{t("dubbing.historyEmpty")}</p>
+            ) : (
+              <div className="space-y-2">
+                {historySessions.slice(0, 12).map((item) => (
+                  <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-surface-overlay/50 px-3.5 py-2.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-mono text-xs font-semibold text-text-primary" title={item.subtitle_path}>
+                        {item.subtitle_path.split(/[\\/]/).pop() || item.subtitle_path}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-text-tertiary">
+                        {item.ready_cues}/{item.total_cues} · {formatBytes(item.disk_bytes)} · {new Date(item.updated_at).toLocaleString()}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button type="button" variant="secondary" size="sm" onClick={() => void openHistorySession(item.id)}>
+                        {t("dubbing.historyOpen")}
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => void removeHistorySession(item.id)}
+                        className="rounded-lg p-1.5 text-text-tertiary transition hover:bg-danger/10 hover:text-danger"
+                        title={t("common.delete")}
+                        aria-label={t("common.delete")}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
       ) : (
         <>
           {session.source_changed && (
@@ -732,6 +858,12 @@ export default function DubbingPage() {
                   <button type="button" onClick={() => navigate("/models")} className="text-sm font-semibold text-brand underline underline-offset-4">
                     {t("dubbing.configureEngine")}
                   </button>
+                )}
+
+                {selectedProvider && selectedProvider.protocol === "edge-tts" && (
+                  <div className="rounded-xl border border-info/25 bg-info/10 px-3.5 py-2.5 text-xs leading-5 text-text-secondary">
+                    {t("dubbing.edgeFallbackTip")}
+                  </div>
                 )}
 
                 {selectedLocalModel && !selectedLocalModel.clone_only ? (
@@ -879,6 +1011,31 @@ export default function DubbingPage() {
               </div>
             </div>
             {batchRunning && <div className="mt-3"><Progress value={batchProgress} /></div>}
+            <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-border-subtle pt-2.5" role="tablist">
+              {([
+                ["all", "dubbing.filterAll", session.cues.length],
+                ["pending", "dubbing.filterPending", session.cues.filter((c) => c.status === "pending" || c.status === "synthesizing").length],
+                ["overlong", "dubbing.filterOverlong", overlongCount],
+                ["failed", "dubbing.filterFailed", failedCount],
+                ["ready", "dubbing.filterReady", doneCount],
+              ] as const).map(([key, labelKey, count]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={cueFilter === key}
+                  onClick={() => { setCueFilter(key); setCueVisibleLimit(150); }}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition ${
+                    cueFilter === key
+                      ? "border-brand/35 bg-brand/12 text-brand"
+                      : "border-border-subtle bg-surface-overlay/50 text-text-secondary hover:text-text-primary"
+                  }`}
+                >
+                  <span>{t(labelKey)}</span>
+                  <span className="font-mono text-[11px] opacity-80">{count}</span>
+                </button>
+              ))}
+            </div>
           </div>
 
           {subtitleArtifact && (
@@ -911,29 +1068,57 @@ export default function DubbingPage() {
               </div>
             )}
             <div className="min-w-0 space-y-3">
-              {session.cues.map((cue) => (
-                <div
-                  key={cue.index}
-                  ref={(element) => {
-                    if (element) cueElements.current.set(cue.index, element);
-                    else cueElements.current.delete(cue.index);
-                  }}
-                >
-                  <CueCard
-                    cue={cue}
-                    generating={activeCueIndices.includes(cue.index)}
-                    playbackActive={playbackCue?.index === cue.index}
-                    disabled={batchRunning || exporting || subtitleSaving !== null || activeGenerationIds.length > 0}
-                    onGenerate={() => generateSingle(cue.index)}
-                    onAccept={() => acceptOverflow(cue.index)}
-                    onUpdate={editCue}
-                    onSeek={session.video_path ? () => seekToCue(cue) : undefined}
-                    globalVoice={voice}
-                    voiceOptions={selectedLocalModel && !selectedLocalModel.clone_only ? selectedLocalModel.voices : []}
-                    t={t}
-                  />
-                </div>
-              ))}
+              {(() => {
+                const filteredCues = session.cues.filter((cue) => {
+                  if (cueFilter === "pending") return cue.status === "pending" || cue.status === "synthesizing";
+                  if (cueFilter === "overlong") return cue.status === "overlong";
+                  if (cueFilter === "failed") return cue.status === "failed";
+                  if (cueFilter === "ready") return cue.status === "ready" || cue.status === "accepted";
+                  return true;
+                });
+                const visibleCues = filteredCues.slice(0, cueVisibleLimit);
+                return (
+                  <>
+                    {visibleCues.map((cue) => (
+                      <div
+                        key={cue.index}
+                        ref={(element) => {
+                          if (element) cueElements.current.set(cue.index, element);
+                          else cueElements.current.delete(cue.index);
+                        }}
+                      >
+                        <CueCard
+                          cue={cue}
+                          generating={activeCueIndices.includes(cue.index)}
+                          playbackActive={playbackCue?.index === cue.index}
+                          audioPlaying={playingCueIndex === cue.index}
+                          onToggleAudio={() => toggleCueAudio(cue)}
+                          disabled={batchRunning || exporting || subtitleSaving !== null || activeGenerationIds.length > 0}
+                          onGenerate={() => generateSingle(cue.index)}
+                          onAccept={() => acceptOverflow(cue.index)}
+                          onUpdate={editCue}
+                          onSeek={session.video_path ? () => seekToCue(cue) : undefined}
+                          globalVoice={voice}
+                          voiceOptions={selectedLocalModel && !selectedLocalModel.clone_only ? selectedLocalModel.voices : []}
+                          t={t}
+                        />
+                      </div>
+                    ))}
+                    {filteredCues.length > visibleCues.length && (
+                      <div className="pt-2 text-center">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setCueVisibleLimit((current) => current + 150)}
+                        >
+                          {t("translation.loadMore")} ({filteredCues.length - visibleCues.length})
+                        </Button>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           </div>
 
@@ -944,42 +1129,39 @@ export default function DubbingPage() {
             </Card>
           )}
 
-          {writeBackOpen && (
-            <div
-              className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="dubbing-writeback-title"
-              onMouseDown={(event) => {
-                if (event.target === event.currentTarget && subtitleSaving !== "source") setWriteBackOpen(false);
-              }}
-            >
-              <Card className="w-full max-w-lg border border-border-default bg-surface-overlay p-6 shadow-2xl">
-                <div className="flex items-start gap-3">
-                  <span className="rounded-full bg-brand/10 p-2 text-brand"><ShieldCheck size={20} /></span>
-                  <div className="min-w-0">
-                    <h3 id="dubbing-writeback-title" className="font-display text-h2 font-bold text-text-primary">{t("dubbing.writeBackModalTitle")}</h3>
-                    <p className="mt-2 text-sm leading-6 text-text-secondary">{t("dubbing.writeBackModalDesc")}</p>
-                  </div>
+          <Modal
+            open={writeBackOpen}
+            onClose={() => { if (subtitleSaving !== "source") setWriteBackOpen(false); }}
+            titleId="dubbing-writeback-title"
+            maxWidthClass="max-w-lg"
+            closeOnBackdrop={subtitleSaving !== "source"}
+            closeOnEscape={subtitleSaving !== "source"}
+          >
+            <div className="p-6">
+              <div className="flex items-start gap-3">
+                <span className="rounded-full bg-brand/10 p-2 text-brand"><ShieldCheck size={20} /></span>
+                <div className="min-w-0">
+                  <h3 id="dubbing-writeback-title" className="font-display text-h2 font-bold text-text-primary">{t("dubbing.writeBackModalTitle")}</h3>
+                  <p className="mt-2 text-sm leading-6 text-text-secondary">{t("dubbing.writeBackModalDesc")}</p>
                 </div>
-                <div className="mt-5 space-y-2 rounded-2xl border border-border-subtle bg-surface-card p-4 text-xs leading-5 text-text-secondary">
-                  <p className="flex gap-2"><CheckCircle2 size={15} className="mt-0.5 shrink-0 text-success" /> {t("dubbing.writeBackGuardChanged")}</p>
-                  <p className="flex gap-2"><CheckCircle2 size={15} className="mt-0.5 shrink-0 text-success" /> {t("dubbing.writeBackGuardBackup")}</p>
-                  <p className="flex gap-2 text-warning"><AlertTriangle size={15} className="mt-0.5 shrink-0" /> {t("dubbing.writeBackFormatNotice")}</p>
-                </div>
-                <p className="mt-4 break-all font-mono text-xs leading-5 text-text-tertiary">{session.subtitle_path}</p>
-                <div className="mt-6 flex justify-end gap-2.5">
-                  <Button type="button" variant="secondary" size="sm" onClick={() => setWriteBackOpen(false)} disabled={subtitleSaving === "source"}>
-                    {t("common.cancel")}
-                  </Button>
-                  <Button type="button" variant="primary" size="sm" onClick={writeBackSubtitle} disabled={subtitleSaving === "source"}>
-                    {subtitleSaving === "source" ? <LoaderCircle size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
-                    {subtitleSaving === "source" ? t("dubbing.subtitleSaving") : t("dubbing.writeBackConfirm")}
-                  </Button>
-                </div>
-              </Card>
+              </div>
+              <div className="mt-5 space-y-2 rounded-2xl border border-border-subtle bg-surface-card p-4 text-xs leading-5 text-text-secondary">
+                <p className="flex gap-2"><CheckCircle2 size={15} className="mt-0.5 shrink-0 text-success" /> {t("dubbing.writeBackGuardChanged")}</p>
+                <p className="flex gap-2"><CheckCircle2 size={15} className="mt-0.5 shrink-0 text-success" /> {t("dubbing.writeBackGuardBackup")}</p>
+                <p className="flex gap-2 text-warning"><AlertTriangle size={15} className="mt-0.5 shrink-0" /> {t("dubbing.writeBackFormatNotice")}</p>
+              </div>
+              <p className="mt-4 break-all font-mono text-xs leading-5 text-text-tertiary">{session.subtitle_path}</p>
+              <div className="mt-6 flex justify-end gap-2.5">
+                <Button type="button" variant="secondary" size="sm" onClick={() => setWriteBackOpen(false)} disabled={subtitleSaving === "source"}>
+                  {t("common.cancel")}
+                </Button>
+                <Button type="button" variant="primary" size="sm" onClick={writeBackSubtitle} disabled={subtitleSaving === "source"}>
+                  {subtitleSaving === "source" ? <LoaderCircle size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
+                  {subtitleSaving === "source" ? t("dubbing.subtitleSaving") : t("dubbing.writeBackConfirm")}
+                </Button>
+              </div>
             </div>
-          )}
+          </Modal>
         </>
       )}
     </div>
@@ -1062,6 +1244,8 @@ function CueCard({
   cue,
   generating,
   playbackActive,
+  audioPlaying,
+  onToggleAudio,
   disabled,
   onGenerate,
   onAccept,
@@ -1074,6 +1258,8 @@ function CueCard({
   cue: DubbingCue;
   generating: boolean;
   playbackActive: boolean;
+  audioPlaying: boolean;
+  onToggleAudio: () => void;
   disabled: boolean;
   onGenerate: () => void;
   onAccept: () => void;
@@ -1172,8 +1358,13 @@ function CueCard({
           {cue.error && <p className="mt-2 text-xs leading-5 text-danger">{cue.error}</p>}
         </div>
         <div className="flex flex-col items-stretch gap-2 sm:col-start-2 2xl:col-start-auto 2xl:items-end">
-          {audioUrl && <audio controls preload="none" src={audioUrl} className="h-9 w-full max-w-[17rem]" />}
           <div className="flex flex-wrap justify-end gap-2">
+            {audioUrl && (
+              <Button type="button" variant={audioPlaying ? "primary" : "secondary"} size="sm" onClick={onToggleAudio}>
+                {audioPlaying ? <Pause size={14} /> : <Play size={14} />}
+                {audioPlaying ? t("dubbing.pauseCue") : t("dubbing.playCue")}
+              </Button>
+            )}
             <Button type="button" variant="secondary" size="sm" onClick={() => setEditing((current) => !current)} disabled={disabled || saving}>
               {editing ? <X size={14} /> : <Pencil size={14} />}
               {editing ? t("common.cancel") : t("dubbing.editCue")}

@@ -133,6 +133,15 @@ function trimEndpoint(value: string): string {
   return value.trim().replace(/\/+$/, "");
 }
 
+function secretScopeForProfile(profileId: string, endpoint: string): string {
+  const id = profileId.trim();
+  const normalized = endpoint.trim();
+  if (!id || id === LEGACY_PROFILE_ID) {
+    return normalized;
+  }
+  return `profile:${id}|${normalized}`;
+}
+
 function detectPreset(
   protocol: CloudAsrProtocol,
   endpoint: string,
@@ -247,9 +256,16 @@ export function CloudAsrPanel({ onSaved }: CloudAsrPanelProps) {
     let active = true;
     setCheckingKey(true);
     const timer = window.setTimeout(() => {
-      Promise.all(credentialFieldsForProtocol(protocol).map((field) => (
-        hasProviderSecret(secretProviderForProtocol(protocol), currentEndpoint, field)
-      )))
+      const secretProvider = secretProviderForProtocol(protocol);
+      const scoped = secretScopeForProfile(activeProfileId, currentEndpoint);
+      Promise.all(credentialFieldsForProtocol(protocol).map(async (field) => {
+        if (await hasProviderSecret(secretProvider, scoped, field)) {
+          return true;
+        }
+        return scoped !== currentEndpoint
+          ? hasProviderSecret(secretProvider, currentEndpoint, field)
+          : false;
+      }))
         .then((configuredFields) => {
           if (!active) return;
           setKeyConfigured(configuredFields.every(Boolean));
@@ -268,7 +284,7 @@ export function CloudAsrPanel({ onSaved }: CloudAsrPanelProps) {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [endpoint, protocol]);
+  }, [activeProfileId, endpoint, protocol]);
 
   const currentProfile = (id = activeProfileId, name = profileName): CloudAsrProfile => ({
     id,
@@ -315,11 +331,34 @@ export function CloudAsrPanel({ onSaved }: CloudAsrPanelProps) {
     applyProfile(profile);
   };
 
-  const handleDeleteProfile = () => {
+  const handleDeleteProfile = async () => {
     if (profiles.length <= 1) return;
     const remaining = profiles.filter((profile) => profile.id !== activeProfileId);
+    const nextActive = remaining[0];
     setProfiles(remaining);
-    applyProfile(remaining[0]);
+    applyProfile(nextActive);
+    if (!settings) return;
+    try {
+      const updated: Settings = {
+        ...settings,
+        cloud_asr_protocol: nextActive.protocol,
+        cloud_asr_endpoint: nextActive.endpoint,
+        cloud_asr_model: nextActive.model,
+        cloud_asr_upload_consent: nextActive.upload_consent,
+        cloud_asr_timeout_seconds: nextActive.timeout_seconds,
+        cloud_asr_retry_times: nextActive.retry_times,
+        cloud_asr_request_concurrency: nextActive.request_concurrency,
+        cloud_asr_request_interval_ms: nextActive.request_interval_ms,
+        cloud_asr_active_profile_id: nextActive.id,
+        cloud_asr_profiles: remaining,
+      };
+      const savedSettings = await saveSettingsCmd(updated);
+      setSettings(savedSettings);
+      setProfiles(savedSettings.cloud_asr_profiles);
+      onSaved();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : String(reason));
+    }
   };
 
   const handlePresetChange = (nextPreset: CloudPreset) => {
@@ -366,38 +405,41 @@ export function CloudAsrPanel({ onSaved }: CloudAsrPanelProps) {
       const savedSettings = await saveSettingsCmd(updated);
       setSettings(savedSettings);
       setProfiles(savedSettings.cloud_asr_profiles);
+      const secretProvider = secretProviderForProtocol(protocol);
+      const secretScope = secretScopeForProfile(activeProfileId, normalizedEndpoint);
       if (apiKey.trim()) {
         await setProviderSecret(
-          secretProviderForProtocol(protocol),
-          normalizedEndpoint,
+          secretProvider,
+          secretScope,
           "apiKey",
           apiKey.trim(),
         );
       }
       if (apiSecret.trim()) {
         await setProviderSecret(
-          secretProviderForProtocol(protocol),
-          normalizedEndpoint,
+          secretProvider,
+          secretScope,
           "apiSecret",
           apiSecret.trim(),
         );
       }
       if (accountId.trim()) {
         await setProviderSecret(
-          secretProviderForProtocol(protocol),
-          normalizedEndpoint,
+          secretProvider,
+          secretScope,
           "accountId",
           accountId.trim(),
         );
       }
       const configuredFields = await Promise.all(
-        credentialFieldsForProtocol(protocol).map((field) => (
-          hasProviderSecret(
-            secretProviderForProtocol(protocol),
-            normalizedEndpoint,
-            field,
-          )
-        )),
+        credentialFieldsForProtocol(protocol).map(async (field) => {
+          if (await hasProviderSecret(secretProvider, secretScope, field)) {
+            return true;
+          }
+          return secretScope !== normalizedEndpoint
+            ? hasProviderSecret(secretProvider, normalizedEndpoint, field)
+            : false;
+        }),
       );
       setKeyConfigured(configuredFields.every(Boolean));
       setApiKey("");

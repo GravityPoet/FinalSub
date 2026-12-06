@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Sparkles,
   Loader2,
@@ -9,13 +9,15 @@ import {
   Play,
   RotateCcw,
   Check,
+  Square,
 } from 'lucide-react';
 import { Subtitle } from '../useStandaloneSubtitles';
-import { listTranslationProviders, testTranslation } from '../../../lib/tauri';
+import { getSettings, listTranslationProviders, optimizeSubtitlePrompt } from '../../../lib/tauri';
 import { useToast } from '../Toast';
 import { useI18n } from '../../../lib/i18n';
 import { Button } from '../../../components/ui/Button';
 import { Input, Select, Textarea } from '../../../components/ui/Input';
+import { Modal } from '../../../components/ui/Modal';
 
 interface OptimizationResult {
   id: string;
@@ -59,6 +61,8 @@ export default function BatchAiOptimizeDialog({
   const [currentBatch, setCurrentBatch] = useState(0);
   const [totalBatches, setTotalBatches] = useState(0);
   const [processedCount, setProcessedCount] = useState(0);
+  const cancelledRef = useRef(false);
+  const [cancelling, setCancelling] = useState(false);
 
   // 结果状态
   const [results, setResults] = useState<OptimizationResult[]>([]);
@@ -91,14 +95,20 @@ Output JSON format:
 
 IMPORTANT: Return ONLY a valid JSON object. Do not include any markdown format tags like \`\`\`json.`;
 
-  // 加载 AI 服务商
+  // 加载 AI 服务商（默认选中翻译设置中的 AI 服务商）
   const loadAiProviders = useCallback(async () => {
     try {
-      const providers = await listTranslationProviders();
-      const aiOnly = providers.filter((p: any) => p.is_ai);
+      const [providers, settings] = await Promise.all([
+        listTranslationProviders(),
+        getSettings().catch(() => null),
+      ]);
+      const aiOnly = providers.filter((p) => p.is_ai);
       setAiProviders(aiOnly);
       if (aiOnly.length > 0 && !selectedProviderId) {
-        setSelectedProviderId(aiOnly[0].id);
+        const preferred = settings?.translate_provider
+          ? aiOnly.find((p) => p.id === settings.translate_provider)
+          : undefined;
+        setSelectedProviderId(preferred?.id ?? aiOnly[0].id);
       }
     } catch (error) {
       console.error('Failed to load AI providers:', error);
@@ -175,6 +185,8 @@ IMPORTANT: Return ONLY a valid JSON object. Do not include any markdown format t
       return;
     }
 
+    cancelledRef.current = false;
+    setCancelling(false);
     setStep('running');
     setProgress(0);
     setProcessedCount(0);
@@ -196,10 +208,10 @@ IMPORTANT: Return ONLY a valid JSON object. Do not include any markdown format t
     let skippedCount = 0;
 
     for (let b = 0; b < batches.length; b++) {
+      if (cancelledRef.current) break;
       setCurrentBatch(b + 1);
       const currentBatchItems = batches[b];
 
-      // 拼装该批次的 JSON 结构
       const batchInputMap: Record<string, { source: string; translation: string }> = {};
       currentBatchItems.forEach(item => {
         batchInputMap[item.id] = {
@@ -211,18 +223,16 @@ IMPORTANT: Return ONLY a valid JSON object. Do not include any markdown format t
       const promptText = `${customPrompt}\n\nInput JSON:\n${JSON.stringify(batchInputMap, null, 2)}`;
 
       let batchSuccess = false;
-      let batchOutputs: Record<string, string> = {};
+      let batchOutputs: Record<string, unknown> = {};
 
       try {
-        const res = await testTranslation({
-          text: promptText,
-          source_language: 'auto',
-          target_language: 'auto',
-          provider: selectedProviderId
+        const res = await optimizeSubtitlePrompt({
+          provider: selectedProviderId,
+          prompt: promptText,
+          expect_json: true,
         });
 
         if (res.success && res.translated_text) {
-          // 移除可能存在的 Markdown 围栏
           let cleanJson = res.translated_text.trim();
           if (cleanJson.startsWith('```')) {
             cleanJson = cleanJson.replace(/^```[a-zA-Z]*\n/, '').replace(/\n```$/, '');
@@ -230,8 +240,11 @@ IMPORTANT: Return ONLY a valid JSON object. Do not include any markdown format t
           cleanJson = cleanJson.trim();
 
           try {
-            batchOutputs = JSON.parse(cleanJson);
-            batchSuccess = true;
+            const parsed: unknown = JSON.parse(cleanJson);
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              batchOutputs = parsed as Record<string, unknown>;
+              batchSuccess = true;
+            }
           } catch (e) {
             console.error('Failed to parse batch JSON response:', cleanJson, e);
           }
@@ -240,9 +253,11 @@ IMPORTANT: Return ONLY a valid JSON object. Do not include any markdown format t
         console.error('Batch request failed:', e);
       }
 
-      // If the whole batch fails, fall back to per-line optimization with backoff to guarantee completion.
+      if (cancelledRef.current) break;
+
       if (!batchSuccess) {
         for (const item of currentBatchItems) {
+          if (cancelledRef.current) break;
           try {
             const singlePrompt = `You are a professional subtitle translator and proofreader.
 Optimize the following translation based on the original text:
@@ -251,11 +266,10 @@ Current Translation: ${item.targetContent}
 
 Only output the optimized translation, nothing else.`;
 
-            const singleRes = await testTranslation({
-              text: singlePrompt,
-              source_language: 'auto',
-              target_language: 'auto',
-              provider: selectedProviderId
+            const singleRes = await optimizeSubtitlePrompt({
+              provider: selectedProviderId,
+              prompt: singlePrompt,
+              expect_json: false,
             });
 
             if (singleRes.success && singleRes.translated_text) {
@@ -300,9 +314,12 @@ Only output the optimized translation, nothing else.`;
           setProgress((((b * batchSize) + currentBatchItems.indexOf(item) + 1) / total) * 100);
         }
       } else {
-        // 整批提取成功
         currentBatchItems.forEach((item) => {
-          const optimizedVal = (batchOutputs[item.id] || item.targetContent).trim();
+          const rawVal = batchOutputs[item.id];
+          const optimizedVal =
+            typeof rawVal === 'string' && rawVal.trim().length > 0
+              ? rawVal.trim()
+              : item.targetContent.trim();
           optimizationResults.push({
             id: item.id,
             index: item.index,
@@ -318,6 +335,11 @@ Only output the optimized translation, nothing else.`;
         setProgress(((b + 1) / batches.length) * 100);
       }
     }
+
+    if (cancelledRef.current) {
+      skippedCount = Math.max(0, total - optimizationResults.length);
+    }
+    setCancelling(false);
 
     if (retryOnly) {
       const mergedResults = results.map((r) => {
@@ -383,30 +405,104 @@ Only output the optimized translation, nothing else.`;
     (r) => r.status === 'success' && r.optimizedTarget !== r.originalTarget,
   ).length;
 
-  if (!open) return null;
+  const modalTitle =
+    step === 'config'
+      ? t('proofread.batchAi.titleConfig')
+      : step === 'running'
+        ? t('proofread.batchAi.titleRunning')
+        : t('proofread.batchAi.titleReview');
+
+  const modalSubtitle =
+    step === 'config'
+      ? t('proofread.batchAi.descConfig')
+      : step === 'running'
+        ? t('proofread.batchAi.descRunning')
+        : t('proofread.batchAi.descReview');
+
+  const modalFooter = (
+    <>
+      {step === 'config' && (
+        <>
+          <Button variant="ghost" onClick={() => onOpenChange(false)}>
+            {t('proofread.batchAi.cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => handleStartOptimization(false)}
+            disabled={
+              aiProviders.length === 0 ||
+              subtitles.filter((s) => s.sourceContent?.trim()).length === 0
+            }
+          >
+            <Play className="h-4 w-4 mr-1.5" />
+            {t('proofread.batchAi.start')}
+          </Button>
+        </>
+      )}
+
+      {step === 'running' && (
+        <>
+          <Button
+            variant="danger"
+            onClick={() => {
+              cancelledRef.current = true;
+              setCancelling(true);
+            }}
+            disabled={cancelling}
+          >
+            <Square className="h-3.5 w-3.5 mr-1.5" />
+            {t('common.cancel')}
+          </Button>
+          <Button variant="secondary" disabled>
+            <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+            {t('proofread.batchAi.processing')}
+          </Button>
+        </>
+      )}
+
+      {step === 'review' && (
+        <>
+          {summary && summary.error > 0 && (
+            <Button
+              variant="danger"
+              onClick={() => handleStartOptimization(true)}
+              className="mr-auto"
+            >
+              <RotateCcw className="h-4 w-4 mr-1.5" />
+              {t('proofread.batchAi.retryFailed').replace('{count}', String(summary.error))}
+            </Button>
+          )}
+          <Button variant="secondary" onClick={() => setStep('config')}>
+            <RotateCcw className="h-4 w-4 mr-1.5" />
+            {t('proofread.batchAi.reconfigure')}
+          </Button>
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>
+            {t('proofread.batchAi.cancelClose')}
+          </Button>
+          <Button variant="primary" onClick={handleApply} disabled={selectedCount === 0}>
+            <Check className="h-4 w-4 mr-1.5" />
+            {t('proofread.batchAi.applySelected').replace('{count}', String(selectedCount))}
+          </Button>
+        </>
+      )}
+    </>
+  );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="bg-surface border border-border-default rounded-xl w-full max-w-4xl max-h-[85vh] flex flex-col shadow-lg overflow-hidden text-text-primary">
-        {/* Header */}
-        <div className="px-6 py-5 border-b border-border-subtle flex items-center gap-2.5 flex-shrink-0">
-          <Sparkles className="h-5.5 w-5.5 text-brand animate-pulse" />
-          <div>
-            <h3 className="text-lg font-bold text-text-primary">
-              {step === 'config' && t('proofread.batchAi.titleConfig')}
-              {step === 'running' && t('proofread.batchAi.titleRunning')}
-              {step === 'review' && t('proofread.batchAi.titleReview')}
-            </h3>
-            <p className="text-xs text-text-secondary mt-1">
-              {step === 'config' && t('proofread.batchAi.descConfig')}
-              {step === 'running' && t('proofread.batchAi.descRunning')}
-              {step === 'review' && t('proofread.batchAi.descReview')}
-            </p>
-          </div>
-        </div>
-
-        {/* Content Body */}
-        <div className="flex-1 overflow-y-auto p-6 min-h-0 bg-app-bg/30">
+    <Modal
+      open={open}
+      onClose={() => {
+        if (step !== 'running') onOpenChange(false);
+      }}
+      disableClose={step === 'running'}
+      size="4xl"
+      title={modalTitle}
+      subtitle={modalSubtitle}
+      icon={<Sparkles className="mt-0.5 h-5 w-5 text-brand" />}
+      closeLabel={t('common.close')}
+      footer={modalFooter}
+      bodyClassName="bg-app-bg/30 p-6"
+    >
           {step === 'config' && (
             <div className="space-y-5">
               <div className="space-y-2">
@@ -619,79 +715,6 @@ Only output the optimized translation, nothing else.`;
               </div>
             </div>
           )}
-        </div>
-
-        {/* Footer */}
-        <div className="px-6 py-4.5 border-t border-border-subtle flex justify-end gap-2.5 flex-shrink-0 bg-surface">
-          {step === 'config' && (
-            <>
-              <Button
-                variant="ghost"
-                onClick={() => onOpenChange(false)}
-              >
-                {t('proofread.batchAi.cancel')}
-              </Button>
-              <Button
-                variant="primary"
-                onClick={() => handleStartOptimization(false)}
-                disabled={
-                  aiProviders.length === 0 ||
-                  subtitles.filter((s) => s.sourceContent?.trim()).length === 0
-                }
-              >
-                <Play className="h-4 w-4 mr-1.5" />
-                {t('proofread.batchAi.start')}
-              </Button>
-            </>
-          )}
-
-          {step === 'running' && (
-            <Button
-              variant="secondary"
-              disabled
-            >
-              <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
-              {t('proofread.batchAi.processing')}
-            </Button>
-          )}
-
-          {step === 'review' && (
-            <>
-              {summary && summary.error > 0 && (
-                <Button
-                  variant="danger"
-                  onClick={() => handleStartOptimization(true)}
-                  className="mr-auto"
-                >
-                  <RotateCcw className="h-4 w-4 mr-1.5" />
-                  {t('proofread.batchAi.retryFailed').replace('{count}', String(summary.error))}
-                </Button>
-              )}
-              <Button
-                variant="secondary"
-                onClick={() => setStep('config')}
-              >
-                <RotateCcw className="h-4 w-4 mr-1.5" />
-                {t('proofread.batchAi.reconfigure')}
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={() => onOpenChange(false)}
-              >
-                {t('proofread.batchAi.cancelClose')}
-              </Button>
-              <Button
-                variant="primary"
-                onClick={handleApply}
-                disabled={selectedCount === 0}
-              >
-                <Check className="h-4 w-4 mr-1.5" />
-                {t('proofread.batchAi.applySelected').replace('{count}', String(selectedCount))}
-              </Button>
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

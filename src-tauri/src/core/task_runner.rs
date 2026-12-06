@@ -477,7 +477,15 @@ async fn run_task_impl(
             .await;
         }
     } else if task.task_type != TaskType::TranslateOnly {
-        let audio_output_path = work_dir.join("audio.wav");
+        let audio_output_path = crate::core::settings::resolved_temp_dir(&app_config_dir)
+            .map(|dir| dir.join(format!("task-{task_id}-audio.wav")))
+            .unwrap_or_else(|_| work_dir.join("audio.wav"));
+        let legacy_audio_path = work_dir.join("audio.wav");
+        let audio_output_path = if !audio_output_path.exists() && legacy_audio_path.exists() {
+            legacy_audio_path
+        } else {
+            audio_output_path
+        };
         let asr_output_path = work_dir.join("asr.srt");
 
         // Check if ASR is already completed
@@ -701,6 +709,13 @@ async fn run_task_impl(
 
                     Box::new(WhisperCppEngine::new(whisper_bin, models_dir, options))
                 }
+                "parakeet-v3" => {
+                    let models_dir = parakeet_models_dir(&app_config_dir)?;
+                    Box::new(crate::core::asr::parakeet::ParakeetNativeEngine::new_v3(
+                        models_dir,
+                        sherpa_vad_model_path(app)?,
+                    ))
+                }
                 "parakeet-mlx" => {
                     let models_dir = parakeet_models_dir(&app_config_dir)?;
                     Box::new(ParakeetEngine::preferred(
@@ -744,28 +759,68 @@ async fn run_task_impl(
                 "cloud-asr" => {
                     let settings = crate::core::settings::load_settings(&app_config_dir)
                         .map_err(|e| format!("加载云端 ASR 设置失败：{e}"))?;
-                    if !settings.cloud_asr_upload_consent {
+                    let active_profile = settings
+                        .cloud_asr_profiles
+                        .iter()
+                        .find(|p| p.id == settings.cloud_asr_active_profile_id)
+                        .or_else(|| settings.cloud_asr_profiles.first());
+                    let (
+                        profile_id,
+                        protocol_raw,
+                        endpoint,
+                        model,
+                        upload_consent,
+                        timeout_seconds,
+                        retry_times,
+                        request_concurrency,
+                        request_interval_ms,
+                    ) = if let Some(profile) = active_profile {
+                        (
+                            profile.id.as_str(),
+                            profile.protocol.as_str(),
+                            profile.endpoint.clone(),
+                            profile.model.clone(),
+                            profile.upload_consent,
+                            profile.timeout_seconds,
+                            profile.retry_times,
+                            profile.request_concurrency,
+                            profile.request_interval_ms,
+                        )
+                    } else {
+                        (
+                            "legacy-default",
+                            settings.cloud_asr_protocol.as_str(),
+                            settings.cloud_asr_endpoint.clone(),
+                            settings.cloud_asr_model.clone(),
+                            settings.cloud_asr_upload_consent,
+                            settings.cloud_asr_timeout_seconds,
+                            settings.cloud_asr_retry_times,
+                            settings.cloud_asr_request_concurrency,
+                            settings.cloud_asr_request_interval_ms,
+                        )
+                    };
+                    if !upload_consent {
                         return Err("云端 ASR 未获得音频上传授权，请先在模型管理中明确启用".into());
                     }
-                    let protocol = parse_protocol(&settings.cloud_asr_protocol)
-                        .map_err(|error| error.to_string())?;
-                    let provider_key = crate::core::secrets::get_provider_secret(
-                        protocol.secret_provider(),
-                        &settings.cloud_asr_endpoint,
-                        "apiKey",
+                    let protocol =
+                        parse_protocol(protocol_raw).map_err(|error| error.to_string())?;
+                    let provider_key = crate::core::asr::cloud::resolve_profile_secret(
+                        protocol, profile_id, &endpoint, "apiKey",
                     )?
                     .filter(|secret| !secret.trim().is_empty())
                     .ok_or_else(|| {
-                        "当前云端 ASR endpoint 未保存 API Key，请先在模型管理中配置".to_string()
+                        "当前云端 ASR 配置尚未保存 API Key，请先在模型管理中配置".to_string()
                     })?;
-                    let api_secret = crate::core::secrets::get_provider_secret(
-                        protocol.secret_provider(),
-                        &settings.cloud_asr_endpoint,
+                    let api_secret = crate::core::asr::cloud::resolve_profile_secret(
+                        protocol,
+                        profile_id,
+                        &endpoint,
                         "apiSecret",
                     )?;
-                    let account_id = crate::core::secrets::get_provider_secret(
-                        protocol.secret_provider(),
-                        &settings.cloud_asr_endpoint,
+                    let account_id = crate::core::asr::cloud::resolve_profile_secret(
+                        protocol,
+                        profile_id,
+                        &endpoint,
                         "accountId",
                     )?;
                     let proxy_url = settings
@@ -776,15 +831,15 @@ async fn run_task_impl(
                         CloudAsrEngine::new(
                             CloudAsrConfig {
                                 protocol,
-                                endpoint: settings.cloud_asr_endpoint,
-                                model: settings.cloud_asr_model,
+                                endpoint,
+                                model,
                                 api_key: provider_key,
                                 api_secret,
                                 account_id,
-                                timeout_seconds: settings.cloud_asr_timeout_seconds,
-                                retry_times: settings.cloud_asr_retry_times,
-                                request_concurrency: settings.cloud_asr_request_concurrency,
-                                request_interval_ms: settings.cloud_asr_request_interval_ms,
+                                timeout_seconds,
+                                retry_times,
+                                request_concurrency,
+                                request_interval_ms,
                                 proxy_url,
                                 state_dir: Some(work_dir.join("cloud-asr-state")),
                             },
@@ -1765,6 +1820,9 @@ async fn run_task_impl(
         t.updated_at = chrono::Utc::now().to_rfc3339();
         let task_clone = t.clone();
         drop(task_map);
+        if !task_clone.review_required {
+            cleanup_task_temp_audio(&app_config_dir, task_id);
+        }
         emit_task_update_internal(app, &task_clone);
     }
 
@@ -1971,9 +2029,17 @@ async fn set_task_review_state(
     }
 }
 
+fn cleanup_task_temp_audio(app_config_dir: &Path, task_id: &str) {
+    let _ = std::fs::remove_file(app_config_dir.join("tasks").join(task_id).join("audio.wav"));
+    if let Ok(temp_dir) = crate::core::settings::resolved_temp_dir(app_config_dir) {
+        let _ = std::fs::remove_file(temp_dir.join(format!("task-{task_id}-audio.wav")));
+    }
+}
+
 async fn set_task_done(
     app: &AppHandle,
     tasks: Arc<RwLock<HashMap<String, Task>>>,
+    app_config_dir: &Path,
     task_id: &str,
     message: &str,
     stale: &AtomicBool,
@@ -1992,6 +2058,7 @@ async fn set_task_done(
         task.updated_at = chrono::Utc::now().to_rfc3339();
         let task_clone = task.clone();
         drop(task_map);
+        cleanup_task_temp_audio(app_config_dir, task_id);
         emit_task_update_internal(app, &task_clone);
     }
 }
@@ -2120,10 +2187,12 @@ async fn run_dubbing_stage(
     let session_id = match session_id {
         Some(id) => id,
         None => {
+            let video_for_session = (task.task_type != TaskType::TranslateOnly)
+                .then(|| media_path.to_string_lossy().to_string());
             let session = create_dubbing_session(
                 app_config_dir,
                 &subtitle_path.to_string_lossy(),
-                Some(&media_path.to_string_lossy()),
+                video_for_session.as_deref(),
             )
             .map_err(|error| error.to_string())?;
             set_pipeline_session_id(app, tasks.clone(), task_id, &session.id).await;
@@ -2695,7 +2764,15 @@ async fn continue_pipeline_downstream(
         (false, true) => "已完成：字幕与成片均已就绪",
         (false, false) => "已完成：字幕已就绪",
     };
-    set_task_done(app, tasks, task_id, done_message, stale).await;
+    set_task_done(
+        app,
+        tasks,
+        context.app_config_dir,
+        task_id,
+        done_message,
+        stale,
+    )
+    .await;
     Ok(PipelineRunOutcome::Complete)
 }
 

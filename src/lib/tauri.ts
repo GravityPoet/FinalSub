@@ -944,8 +944,30 @@ export async function createDubbingSession(
   return invoke("create_dubbing_session", { subtitlePath, videoPath });
 }
 
+export interface DubbingSessionSummary {
+  id: string;
+  subtitle_path: string;
+  video_path: string | null;
+  total_cues: number;
+  ready_cues: number;
+  overlong_cues: number;
+  failed_cues: number;
+  output_path: string | null;
+  created_at: string;
+  updated_at: string;
+  disk_bytes: number;
+}
+
 export async function getDubbingSession(sessionId: string): Promise<DubbingSession> {
   return invoke("get_dubbing_session", { sessionId });
+}
+
+export async function listDubbingSessions(): Promise<DubbingSessionSummary[]> {
+  return invoke("list_dubbing_sessions");
+}
+
+export async function deleteDubbingSession(sessionId: string): Promise<void> {
+  return invoke("delete_dubbing_session", { sessionId });
 }
 
 export async function updateDubbingCue(
@@ -1393,8 +1415,29 @@ export async function listTranslationModels(
   providerId: string,
   endpoint: string,
   customHeaders?: Record<string, string>,
+  apiKey?: string,
+  secretFieldsOverride?: Record<string, string>,
 ): Promise<string[]> {
-  return invoke("list_translation_models", { providerId, endpoint, customHeaders });
+  return invoke("list_translation_models", {
+    providerId,
+    endpoint,
+    customHeaders,
+    apiKey: apiKey?.trim() || undefined,
+    secretFieldsOverride,
+  });
+}
+
+export interface OptimizeSubtitlePromptRequest {
+  provider: string;
+  prompt: string;
+  system_prompt?: string;
+  expect_json?: boolean;
+}
+
+export async function optimizeSubtitlePrompt(
+  req: OptimizeSubtitlePromptRequest,
+): Promise<TranslateResponse> {
+  return invoke("optimize_subtitle_prompt", { req });
 }
 
 export async function testTranslation(req: TranslateRequest): Promise<TranslateResponse> {
@@ -1532,8 +1575,31 @@ export async function getSettings(): Promise<Settings> {
   return invoke("get_settings");
 }
 
+export interface StorageUsageReport {
+  temp_audio_bytes: number;
+  temp_audio_files: number;
+  backup_bytes: number;
+  backup_dirs: number;
+  dubbing_sessions_bytes: number;
+  dubbing_sessions_count: number;
+  total_reclaimable_bytes: number;
+}
+
+export interface CleanupResult {
+  freed_bytes: number;
+  removed_files: number;
+}
+
 export async function getStorageLayout(): Promise<StorageLayout> {
   return invoke("get_storage_layout");
+}
+
+export async function inspectStorageUsage(): Promise<StorageUsageReport> {
+  return invoke("inspect_storage_usage");
+}
+
+export async function cleanupTempFiles(): Promise<CleanupResult> {
+  return invoke("cleanup_temp_files");
 }
 
 export async function getPowerSaveStatus(): Promise<PowerSaveStatus> {

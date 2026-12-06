@@ -23,6 +23,7 @@ import {
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
+import { Modal } from "../components/ui/Modal";
 
 type LevelFilter = "all" | "error" | "warn";
 
@@ -317,17 +318,17 @@ export default function LogsPage() {
         </div>
       </Card>
 
-      {clearTarget && (
-        <div
-          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="clear-logs-title"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !busy) setClearTarget(null);
-          }}
-        >
-          <Card className="w-full max-w-md border border-border-default bg-surface-raised p-5 shadow-2xl">
+      <Modal
+        open={Boolean(clearTarget)}
+        onClose={() => { if (!busy) setClearTarget(null); }}
+        titleId="clear-logs-title"
+        maxWidthClass="max-w-md"
+        zIndexClass="z-[75]"
+        closeOnBackdrop={!busy}
+        closeOnEscape={!busy}
+      >
+        {clearTarget && (
+          <div className="p-5">
             <span className="grid h-10 w-10 place-items-center rounded-full bg-danger/10 text-danger">
               <Trash2 size={18} aria-hidden="true" />
             </span>
@@ -346,9 +347,9 @@ export default function LogsPage() {
                 {clearTarget.taskId ? t("logs.clearTask") : t("logs.clearAll")}
               </Button>
             </div>
-          </Card>
-        </div>
-      )}
+          </div>
+        )}
+      </Modal>
     </section>
   );
 }

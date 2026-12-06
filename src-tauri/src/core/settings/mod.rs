@@ -175,7 +175,7 @@ impl Default for Settings {
         Self {
             language: "zh".into(),
             language_auto: false,
-            asr_engine: "parakeet-mlx".into(),
+            asr_engine: "whisper-cpp".into(),
             cloud_asr_protocol: "openai-compatible".into(),
             cloud_asr_endpoint: "https://api.openai.com/v1".into(),
             cloud_asr_model: "gpt-4o-transcribe".into(),
@@ -229,35 +229,54 @@ impl Default for Settings {
     }
 }
 
+fn default_root_dir() -> PathBuf {
+    let home = home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let legacy = home.join("Tools/Local-LLM");
+    if legacy.is_dir() {
+        legacy
+    } else {
+        home.join("FinalSub").join("models")
+    }
+}
+
 fn default_models_path() -> String {
-    home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Tools/Local-LLM/whisper-models")
+    default_root_dir()
+        .join("whisper-models")
         .to_string_lossy()
         .to_string()
 }
 
 pub fn default_storage_root() -> String {
-    home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Tools/Local-LLM")
-        .to_string_lossy()
-        .to_string()
+    default_root_dir().to_string_lossy().to_string()
 }
 
 fn default_parakeet_models_path() -> String {
-    home_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Tools/Local-LLM/parakeet-models")
+    default_root_dir()
+        .join("parakeet-models")
         .to_string_lossy()
         .to_string()
 }
 
-fn home_dir() -> Option<PathBuf> {
-    std::env::var("HOME")
-        .ok()
-        .map(PathBuf::from)
-        .filter(|p| p.is_dir())
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        if home.is_dir() {
+            return Some(home);
+        }
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE").map(PathBuf::from) {
+        if profile.is_dir() {
+            return Some(profile);
+        }
+    }
+    if let (Some(drive), Some(path)) = (std::env::var_os("HOMEDRIVE"), std::env::var_os("HOMEPATH"))
+    {
+        let mut combined = PathBuf::from(drive);
+        combined.push(path);
+        if combined.is_dir() {
+            return Some(combined);
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -940,7 +959,7 @@ mod tests {
         save_settings(&dir, &settings).unwrap();
         let loaded = load_settings(&dir).unwrap();
         assert_eq!(loaded.language, "zh");
-        assert_eq!(loaded.asr_engine, "parakeet-mlx");
+        assert_eq!(loaded.asr_engine, "whisper-cpp");
         assert_eq!(loaded.max_concurrent_tasks, 1);
         assert_eq!(loaded.subtitle_output_format, "srt");
         assert!(loaded.use_vad);

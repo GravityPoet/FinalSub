@@ -1,5 +1,5 @@
 import { useComposeActivity } from "../lib/composeActivity";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
@@ -19,10 +19,14 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { TASK_DELETED_EVENT, TASK_UPDATED_EVENT, listen, listTasks, type Task } from "../lib/tauri";
+import { TASK_DELETED_EVENT, TASK_UPDATED_EVENT, listTasks, type Task } from "../lib/tauri";
+import { useTauriEvent } from "../lib/useTauriEvent";
 import { type TranslationKey, useI18n } from "../lib/i18n";
 import { Button } from "./ui/Button";
 import { Card } from "./ui/Card";
+
+const IS_MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+const MOD_KEY = IS_MAC ? "⌘" : "Ctrl+";
 
 const commands: Array<{
   path: string;
@@ -47,7 +51,9 @@ function CommandPalette({ compact = false }: { compact?: boolean }) {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+
   const visibleCommands = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     if (!normalized) return commands;
@@ -55,6 +61,10 @@ function CommandPalette({ compact = false }: { compact?: boolean }) {
       `${t(command.label)} ${t(command.hint)}`.toLowerCase().includes(normalized),
     );
   }, [query, t]);
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [query, open]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -67,6 +77,7 @@ function CommandPalette({ compact = false }: { compact?: boolean }) {
         event.preventDefault();
         navigate(commands[Number(event.key) - 1].path);
         setOpen(false);
+        return;
       }
       if (event.key === "Escape") setOpen(false);
     };
@@ -77,25 +88,34 @@ function CommandPalette({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     if (open) {
       setQuery("");
+      setSelectedIndex(0);
       requestAnimationFrame(() => inputRef.current?.focus());
     }
   }, [open]);
+
+  const runSelected = useCallback((index: number) => {
+    const chosen = visibleCommands[index];
+    if (!chosen) return;
+    navigate(chosen.path);
+    setOpen(false);
+  }, [navigate, visibleCommands]);
 
   return (
     <>
       <button
         type="button"
         onClick={() => setOpen(true)}
+        title={compact ? `${t("command.open")} (${MOD_KEY}K)` : undefined}
         className={`sidebar-command-trigger liquid-control flex items-center rounded-xl text-xs font-semibold text-text-secondary transition hover:text-text-primary ${compact ? "mx-auto h-11 w-11 justify-center p-0" : "h-10 w-full justify-between px-3"}`}
         aria-label={t("command.open")}
       >
         <span className="flex items-center gap-2"><Command size={14} />{!compact && t("command.open")}</span>
-        {!compact && <kbd className="rounded-md border border-border-subtle bg-surface-overlay px-1.5 py-0.5 font-mono text-[10px] text-text-tertiary">⌘K</kbd>}
+        {!compact && <kbd className="rounded-md border border-border-subtle bg-surface-overlay px-1.5 py-0.5 font-mono text-[10px] text-text-tertiary">{MOD_KEY}K</kbd>}
       </button>
       {open && createPortal(
-        <div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/45 px-2 pt-[8vh] backdrop-blur-md sm:px-4 sm:pt-[12vh]" role="presentation" onMouseDown={() => setOpen(false)}>
+        <div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/50 px-2 pt-[8vh] backdrop-blur-md sm:px-4 sm:pt-[12vh]" role="presentation" onMouseDown={() => setOpen(false)}>
           <Card
-            className="liquid-shell max-h-[84vh] w-full max-w-xl overflow-hidden border border-border-strong p-0 shadow-2xl"
+            className="max-h-[84vh] w-full max-w-xl overflow-hidden border border-border-strong bg-surface-raised p-0 shadow-2xl"
             role="dialog"
             aria-modal="true"
             aria-label={t("command.title")}
@@ -109,6 +129,18 @@ function CommandPalette({ compact = false }: { compact?: boolean }) {
                   value={query}
                   aria-label={t("command.search")}
                   onChange={(event) => setQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      setSelectedIndex((prev) => visibleCommands.length > 0 ? (prev + 1) % visibleCommands.length : 0);
+                    } else if (event.key === "ArrowUp") {
+                      event.preventDefault();
+                      setSelectedIndex((prev) => visibleCommands.length > 0 ? (prev - 1 + visibleCommands.length) % visibleCommands.length : 0);
+                    } else if (event.key === "Enter") {
+                      event.preventDefault();
+                      runSelected(selectedIndex);
+                    }
+                  }}
                   placeholder={t("command.search")}
                   className="command-search-input h-full min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 text-sm text-text-primary shadow-none outline-none ring-0 placeholder:text-text-tertiary focus:border-0 focus:outline-none focus:ring-0"
                 />
@@ -117,26 +149,29 @@ function CommandPalette({ compact = false }: { compact?: boolean }) {
                 <X size={16} />
               </button>
             </div>
-            <div className="max-h-[calc(84vh-4.75rem)] overscroll-contain overflow-y-auto p-2 sm:max-h-[55vh] sm:p-2.5">
-              {visibleCommands.map((command) => {
+            <div className="max-h-[calc(84vh-4.75rem)] overscroll-contain overflow-y-auto p-2 sm:max-h-[55vh] sm:p-2.5" role="listbox">
+              {visibleCommands.map((command, idx) => {
                 const Icon = command.icon;
                 const shortcut = commands.findIndex((item) => item.path === command.path) + 1;
+                const isSelected = idx === selectedIndex;
                 return (
                   <button
                     key={command.path}
                     type="button"
-                    onClick={() => {
-                      navigate(command.path);
-                      setOpen(false);
-                    }}
-                    className="grid w-full grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-2.5 rounded-xl px-2.5 py-3 text-left transition hover:bg-surface-overlay sm:gap-x-3 sm:px-3"
+                    role="option"
+                    aria-selected={isSelected}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    onClick={() => runSelected(idx)}
+                    className={`grid w-full grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-2.5 rounded-xl px-2.5 py-3 text-left transition sm:gap-x-3 sm:px-3 ${
+                      isSelected ? "liquid-selected text-text-primary" : "hover:bg-surface-overlay"
+                    }`}
                   >
-                    <span className="nav-icon"><Icon size={16} /></span>
+                    <span className={`nav-icon ${isSelected ? "nav-icon-active" : ""}`}><Icon size={16} /></span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate whitespace-nowrap text-sm font-semibold text-text-primary">{t(command.label)}</span>
                       <span className="mt-0.5 block truncate text-xs text-text-tertiary">{t(command.hint)}</span>
                     </span>
-                    {shortcut <= 9 && <kbd className="whitespace-nowrap font-mono text-[10px] text-text-tertiary">⌘{shortcut}</kbd>}
+                    {shortcut <= 9 && <kbd className="whitespace-nowrap font-mono text-[10px] text-text-tertiary">{MOD_KEY}{shortcut}</kbd>}
                   </button>
                 );
               })}
@@ -160,22 +195,18 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
 
   useEffect(() => {
     void listTasks().then(setTasks).catch(() => undefined);
-    let stopUpdated: (() => void) | undefined;
-    let stopDeleted: (() => void) | undefined;
-    void listen<Task>(TASK_UPDATED_EVENT, (event) => {
-      setTasks((current) => {
-        const next = current.filter((task) => task.id !== event.payload.id);
-        return [event.payload, ...next].slice(0, 50);
-      });
-    }).then((stop) => { stopUpdated = stop; });
-    void listen<{ task_id: string }>(TASK_DELETED_EVENT, (event) => {
-      setTasks((current) => current.filter((task) => task.id !== event.payload.task_id));
-    }).then((stop) => { stopDeleted = stop; });
-    return () => {
-      stopUpdated?.();
-      stopDeleted?.();
-    };
   }, []);
+
+  useTauriEvent<Task>(TASK_UPDATED_EVENT, (payload) => {
+    setTasks((current) => {
+      const next = current.filter((task) => task.id !== payload.id);
+      return [payload, ...next].slice(0, 50);
+    });
+  });
+
+  useTauriEvent<{ task_id: string }>(TASK_DELETED_EVENT, (payload) => {
+    setTasks((current) => current.filter((task) => task.id !== payload.task_id));
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -205,6 +236,7 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
+        title={compact ? `${t("activity.title")}${activeCount > 0 ? ` (${activeCount})` : ""}` : undefined}
         className={`sidebar-activity-trigger relative flex items-center rounded-xl text-xs font-semibold text-text-secondary transition hover:text-text-primary ${
           compact
             ? "mx-auto h-11 w-11 justify-center bg-surface-overlay"
@@ -218,8 +250,12 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
           <CircleGauge size={16} />
           {!compact && <span className="hidden sm:inline">{t("activity.title")}</span>}
         </span>
-        {!compact && activeCount > 0 && (
-          <span className="absolute -right-1 -top-1 inline-flex min-w-4 items-center justify-center rounded-full bg-brand px-1 text-center text-[10px] font-bold leading-4 text-white sm:static">
+        {activeCount > 0 && (
+          <span
+            className={`inline-flex min-w-4 items-center justify-center rounded-full bg-brand px-1 text-center text-[10px] font-bold leading-4 text-white ${
+              compact ? "absolute -right-0.5 -top-0.5" : "absolute -right-1 -top-1 sm:static"
+            }`}
+          >
             {activeCount}
           </span>
         )}
@@ -278,12 +314,15 @@ function Onboarding() {
     localStorage.setItem("finalsub:onboarding:v2", "done");
     setVisible(false);
     if (focusGoal) {
-      requestAnimationFrame(() => document.getElementById("task-goal")?.focus());
+      requestAnimationFrame(() => {
+        const target = document.getElementById("task-goal-trigger") ?? document.getElementById("task-goal");
+        target?.focus();
+      });
     }
   };
   return (
     <div className="pointer-events-none fixed inset-x-3 top-[5.25rem] z-[90] flex justify-center sm:inset-x-6 sm:top-2 sm:justify-end">
-      <Card className="pointer-events-auto liquid-shell relative w-full max-w-[28rem] overflow-hidden border border-brand/20 bg-surface-card/95 p-3.5 shadow-xl backdrop-blur-xl sm:p-4">
+      <Card className="pointer-events-auto relative w-full max-w-[28rem] overflow-hidden border border-brand/25 bg-surface-raised p-3.5 shadow-xl sm:p-4">
         <button type="button" onClick={() => finish()} className="absolute right-2.5 top-2.5 z-20 rounded-lg p-1.5 text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary" aria-label={t("onboarding.skip")}><X size={15} /></button>
         <div className="relative z-10 flex items-center gap-3 pr-6">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/12 text-brand"><Sparkles size={18} /></div>
@@ -299,11 +338,7 @@ function Onboarding() {
 }
 
 export function WorkspaceOverlays() {
-  return (
-    <>
-      <Onboarding />
-    </>
-  );
+  return <Onboarding />;
 }
 
 export { CommandPalette };

@@ -1,7 +1,8 @@
-import { useEffect, useState, useRef } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useState, useRef, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useI18n, type TranslationKey } from "../lib/i18n";
+import { useTauriEvent } from "../lib/useTauriEvent";
+import { formatEngineLabel } from "../lib/languages";
 import {
   approveTask,
   approveTasks,
@@ -36,11 +37,15 @@ import {
   CheckCircle,
   Link2,
   AudioLines,
+  Search,
+  FileEdit,
 } from "lucide-react";
 
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
 import { Badge } from "../components/ui/Badge";
+import { Input } from "../components/ui/Input";
+import { Modal } from "../components/ui/Modal";
 import { Progress } from "../components/ui/Progress";
 
 function StatusPill({ status }: { status: string }) {
@@ -158,9 +163,39 @@ export default function TasksPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [approvingTaskIds, setApprovingTaskIds] = useState<string[]>([]);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "review" | "done" | "error">("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const logContainerRef = useRef<HTMLPreElement>(null);
 
-  const deletableTasks = tasks.filter(canDeleteTask);
+  const filterCounts = useMemo(() => ({
+    all: tasks.length,
+    active: tasks.filter((item) => ["pending", "running", "paused"].includes(item.status)).length,
+    review: tasks.filter((item) => item.status === "review").length,
+    done: tasks.filter((item) => item.status === "done").length,
+    error: tasks.filter((item) => ["error", "cancelled"].includes(item.status)).length,
+  }), [tasks]);
+
+  const filteredTasks = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return tasks.filter((item) => {
+      if (statusFilter === "active" && !["pending", "running", "paused"].includes(item.status)) return false;
+      if (statusFilter === "review" && item.status !== "review") return false;
+      if (statusFilter === "done" && item.status !== "done") return false;
+      if (statusFilter === "error" && !["error", "cancelled"].includes(item.status)) return false;
+      if (query) {
+        const haystack = `${item.media_name} ${item.media_path} ${item.id}`.toLowerCase();
+        if (!haystack.includes(query)) return false;
+      }
+      return true;
+    });
+  }, [searchQuery, statusFilter, tasks]);
+
+  const completedTaskIds = useMemo(
+    () => tasks.filter((item) => item.status === "done").map((item) => item.id),
+    [tasks],
+  );
+
+  const deletableTasks = filteredTasks.filter(canDeleteTask);
   const selectedDeletableIds = selectedTaskIds.filter((taskId) =>
     deletableTasks.some((task) => task.id === taskId),
   );
@@ -252,27 +287,26 @@ export default function TasksPage() {
 
   useEffect(() => {
     if (!activeLogTaskId) return;
-
+    let active = true;
     setLogsText("");
     getTaskLogs(activeLogTaskId)
       .then((existingLogs) => {
-        setLogsText(existingLogs);
+        if (active) setLogsText(existingLogs);
       })
       .catch(console.error);
-
-    let unlistenLogs: (() => void) | undefined;
-    listen<{ task_id: string; message: string }>("task-log", (event) => {
-      if (event.payload.task_id === activeLogTaskId) {
-        setLogsText((prev) => prev + event.payload.message);
-      }
-    }).then((cleanup) => {
-      unlistenLogs = cleanup;
-    }).catch(console.error);
-
     return () => {
-      unlistenLogs?.();
+      active = false;
     };
   }, [activeLogTaskId]);
+
+  useTauriEvent<{ task_id: string; message: string }>(
+    activeLogTaskId ? "task-log" : null,
+    (payload) => {
+      if (activeLogTaskId && payload.task_id === activeLogTaskId) {
+        setLogsText((prev) => prev + payload.message);
+      }
+    },
+  );
 
   useEffect(() => {
     if (logContainerRef.current) {
@@ -436,6 +470,17 @@ export default function TasksPage() {
                 <Trash2 size={14} />
                 <span>{t("tasks.deleteSelected") + (selectedDeletableIds.length > 0 ? ` (${selectedDeletableIds.length})` : "")}</span>
               </Button>
+              {completedTaskIds.length > 0 && (
+                <Button
+                  type="button"
+                  onClick={() => openDeleteDialog(completedTaskIds)}
+                  size="sm"
+                  variant="ghost"
+                >
+                  <Trash2 size={14} />
+                  <span>{t("tasks.clearCompleted", { count: completedTaskIds.length })}</span>
+                </Button>
+              )}
             </>
           )}
           <Button
@@ -448,6 +493,45 @@ export default function TasksPage() {
           </Button>
         </div>
       </div>
+
+      {tasks.length > 0 && (
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t("tasks.title")}>
+            {([
+              ["all", "tasks.filterAll", filterCounts.all],
+              ["active", "tasks.filterActive", filterCounts.active],
+              ["review", "tasks.filterReview", filterCounts.review],
+              ["done", "tasks.filterDone", filterCounts.done],
+              ["error", "tasks.filterError", filterCounts.error],
+            ] as const).map(([key, labelKey, count]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={statusFilter === key}
+                onClick={() => setStatusFilter(key)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                  statusFilter === key
+                    ? "border-brand/35 bg-brand/12 text-brand"
+                    : "border-border-subtle bg-surface-overlay/50 text-text-secondary hover:border-border-default hover:text-text-primary"
+                }`}
+              >
+                <span>{t(labelKey)}</span>
+                <span className="font-mono text-[11px] opacity-80">{count}</span>
+              </button>
+            ))}
+          </div>
+          <div className="relative w-full sm:w-64">
+            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary" />
+            <Input
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder={t("tasks.searchPlaceholder")}
+              className="h-9 pl-8 text-xs"
+            />
+          </div>
+        </div>
+      )}
 
       {actionError && (
         <div className="rounded-xl border border-danger/20 bg-danger/10 px-3.5 py-3 text-sm text-danger" role="alert">
@@ -474,12 +558,18 @@ export default function TasksPage() {
             {t("tasks.noTasksDesc")}
           </p>
         </Card>
+      ) : filteredTasks.length === 0 ? (
+        <Card className="py-12 px-6 text-center border-dashed">
+          <p className="text-sm font-medium text-text-secondary">{t("tasks.noMatchingTasks")}</p>
+        </Card>
       ) : (
         <div className="space-y-4">
-          {tasks.map((task) => {
+          {filteredTasks.map((task) => {
             const isSelected = selectedTaskIds.includes(task.id);
             const reviewStage = task.pipeline?.current_stage;
             const needsAlignmentReview = reviewStage === "dub";
+            const isDubbingReview = needsAlignmentReview || reviewStage === "dubbing-review";
+            const isSubtitleReview = reviewStage === "subtitle-review" || !task.pipeline;
             const reviewTitle = needsAlignmentReview
               ? t("tasks.dubbingAlignmentReviewTitle")
               : reviewStage === "dubbing-review"
@@ -532,7 +622,7 @@ export default function TasksPage() {
                         </Badge>
                       ) : (
                         <span className="text-sm text-text-secondary">
-                          {task.engine_id} · {task.model_id}
+                          {formatEngineLabel(task.engine_id)} · {task.model_id}
                         </span>
                       )}
                       <span className="text-sm text-text-secondary">
@@ -540,6 +630,11 @@ export default function TasksPage() {
                         {task.target_language && ` → ${task.target_language}`}
                         {" · "}{task.output_format.toUpperCase()}
                       </span>
+                      {task.created_at && (
+                        <span className="text-xs text-text-tertiary">
+                          · {new Date(task.created_at).toLocaleString()}
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -660,7 +755,18 @@ export default function TasksPage() {
                           </div>
                         </div>
                         <div className="flex shrink-0 flex-wrap gap-2">
-                          {needsAlignmentReview && task.pipeline?.dubbing_session_id && (
+                          {isSubtitleReview && (
+                            <Button
+                              type="button"
+                              onClick={() => navigate(`/proofread?task=${encodeURIComponent(task.id)}`)}
+                              variant="secondary"
+                              size="sm"
+                            >
+                              <FileEdit size={14} />
+                              {t("tasks.openProofread")}
+                            </Button>
+                          )}
+                          {isDubbingReview && task.pipeline?.dubbing_session_id && (
                             <Button
                               type="button"
                               onClick={() => navigate(`/dubbing?session=${encodeURIComponent(task.pipeline!.dubbing_session_id!)}`)}
@@ -716,148 +822,145 @@ export default function TasksPage() {
       )}
 
       {/* Delete Confirmation Modal */}
-      {pendingDeleteTaskIds && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4" role="presentation">
-          <Card
-            className="w-full max-w-md bg-surface-overlay p-6 shadow-lg border border-border-default"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-task-title"
-          >
-            <div className="mb-5 flex items-start gap-3">
-              <div className="rounded-full bg-danger/10 p-2 text-danger">
-                <AlertCircle size={20} />
-              </div>
-              <div className="min-w-0">
-                <h3 id="delete-task-title" className="font-semibold text-text-primary text-h2 mb-1.5">
-                  {t("tasks.deleteModalTitle")}
-                </h3>
-                <p className="text-sm leading-6 text-text-secondary">
-                  {t("tasks.deleteModalDesc")}
+      <Modal
+        open={Boolean(pendingDeleteTaskIds)}
+        onClose={() => { if (deletingTaskIds.length === 0) setPendingDeleteTaskIds(null); }}
+        titleId="delete-task-title"
+        maxWidthClass="max-w-md"
+        closeOnBackdrop={deletingTaskIds.length === 0}
+        closeOnEscape={deletingTaskIds.length === 0}
+      >
+        <div className="p-6">
+          <div className="mb-5 flex items-start gap-3">
+            <div className="rounded-full bg-danger/10 p-2 text-danger">
+              <AlertCircle size={20} />
+            </div>
+            <div className="min-w-0">
+              <h3 id="delete-task-title" className="font-semibold text-text-primary text-h2 mb-1.5">
+                {t("tasks.deleteModalTitle")}
+              </h3>
+              <p className="text-sm leading-6 text-text-secondary">
+                {t("tasks.deleteModalDesc")}
+              </p>
+              {pendingDeleteTasks.length > 0 && pendingDeleteTaskIds && (
+                <p className="mt-3 truncate font-mono text-[11px] text-text-tertiary" title={pendingDeleteTasks[0].media_name}>
+                  {pendingDeleteTasks[0].media_name}
+                  {pendingDeleteTaskIds.length > 1 && ` (+${pendingDeleteTaskIds.length - 1})`}
                 </p>
-                {pendingDeleteTasks.length > 0 && (
-                  <p className="mt-3 truncate font-mono text-[11px] text-text-tertiary" title={pendingDeleteTasks[0].media_name}>
-                    {pendingDeleteTasks[0].media_name}
-                    {pendingDeleteTaskIds.length > 1 && ` (+${pendingDeleteTaskIds.length - 1})`}
-                  </p>
-                )}
-                {deleteError && (
-                  <p className="mt-3 rounded-xl border border-danger/20 bg-danger/10 px-3.5 py-2.5 text-sm text-danger">
-                    {deleteError}
-                  </p>
-                )}
-              </div>
-            </div>
-            <div className="flex justify-end gap-2.5">
-              <Button
-                type="button"
-                onClick={() => setPendingDeleteTaskIds(null)}
-                disabled={deletingTaskIds.length > 0}
-                variant="secondary"
-                size="sm"
-              >
-                {t("common.cancel")}
-              </Button>
-              <Button
-                type="button"
-                onClick={handleConfirmDelete}
-                disabled={deletingTaskIds.length > 0}
-                variant="danger"
-                size="sm"
-              >
-                {deletingTaskIds.length > 0 ? t("tasks.deleting") : t("tasks.deleteModalConfirm")}
-              </Button>
-            </div>
-          </Card>
-        </div>,
-        document.body,
-      )}
-
-      {/* Logs Modal */}
-      {activeLogTaskId && createPortal(
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" role="presentation">
-          <div
-            className="bg-surface-overlay rounded-2xl w-full max-w-3xl h-[80vh] flex flex-col shadow-2xl border border-border-default overflow-hidden"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="task-log-title"
-          >
-            {/* Modal Header */}
-            <div className="flex items-center justify-between px-6 py-4 border-b border-border-subtle bg-surface">
-              <div className="min-w-0">
-                <h3 id="task-log-title" className="text-base font-bold text-text-primary truncate">
-                  {t("tasks.modal.title")}
-                </h3>
-                <p className="text-[11px] text-text-tertiary font-mono truncate mt-0.5">
-                  ID: {activeLogTaskId}
+              )}
+              {deleteError && (
+                <p className="mt-3 rounded-xl border border-danger/20 bg-danger/10 px-3.5 py-2.5 text-sm text-danger">
+                  {deleteError}
                 </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  onClick={handleCopyLogs}
-                  disabled={!logsText}
-                  variant="secondary"
-                  size="sm"
-                >
-                  {copied ? (
-                    <>
-                      <CheckCircle size={12} className="text-success" />
-                      <span>{t("tasks.modal.copied")}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy size={12} />
-                      <span>{t("tasks.modal.copy")}</span>
-                    </>
-                  )}
-                </Button>
-                <button
-                  onClick={() => setActiveLogTaskId(null)}
-                  className="p-1.5 rounded-lg text-text-tertiary hover:text-text-primary hover:bg-surface transition"
-                >
-                  <X size={18} />
-                </button>
-              </div>
-            </div>
-
-            {/* Modal Body (Logs) */}
-            <div className="flex-1 p-6 overflow-hidden bg-black">
-              <pre
-                ref={logContainerRef}
-                className="h-full w-full overflow-y-auto whitespace-pre-wrap font-mono text-sm leading-relaxed text-green-400 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-gray-800"
-              >
-                {logsText || t("tasks.logModalNoLogs")}
-              </pre>
-            </div>
-
-            {/* Modal Footer */}
-            <div className="px-6 py-3 border-t border-border-subtle bg-surface flex justify-end text-[10px] text-text-tertiary font-mono">
-              {(() => {
-                const activeLogTask = tasks.find((t) => t.id === activeLogTaskId);
-                switch (activeLogTask?.status) {
-                  case "running":
-                    return t("tasks.log.streaming");
-                  case "pending":
-                    return t("tasks.log.pending");
-                  case "paused":
-                    return t("tasks.log.paused");
-                  case "review":
-                    return t("tasks.log.review");
-                  case "done":
-                    return t("tasks.log.done");
-                  case "error":
-                    return t("tasks.log.error");
-                  case "cancelled":
-                    return t("tasks.log.cancelled");
-                  default:
-                    return t("tasks.log.streaming");
-                }
-              })()}
+              )}
             </div>
           </div>
-        </div>,
-        document.body,
-      )}
+          <div className="flex justify-end gap-2.5">
+            <Button
+              type="button"
+              onClick={() => setPendingDeleteTaskIds(null)}
+              disabled={deletingTaskIds.length > 0}
+              variant="secondary"
+              size="sm"
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              onClick={handleConfirmDelete}
+              disabled={deletingTaskIds.length > 0}
+              variant="danger"
+              size="sm"
+            >
+              {deletingTaskIds.length > 0 ? t("tasks.deleting") : t("tasks.deleteModalConfirm")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Logs Modal */}
+      <Modal
+        open={Boolean(activeLogTaskId)}
+        onClose={() => setActiveLogTaskId(null)}
+        titleId="task-log-title"
+        maxWidthClass="max-w-3xl"
+        panelClassName="h-[80vh] flex flex-col overflow-hidden"
+      >
+        {/* Modal Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-border-subtle bg-surface">
+          <div className="min-w-0">
+            <h3 id="task-log-title" className="text-base font-bold text-text-primary truncate">
+              {t("tasks.modal.title")}
+            </h3>
+            <p className="text-[11px] text-text-tertiary font-mono truncate mt-0.5">
+              ID: {activeLogTaskId}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button
+              onClick={handleCopyLogs}
+              disabled={!logsText}
+              variant="secondary"
+              size="sm"
+            >
+              {copied ? (
+                <>
+                  <CheckCircle size={12} className="text-success" />
+                  <span>{t("tasks.modal.copied")}</span>
+                </>
+              ) : (
+                <>
+                  <Copy size={12} />
+                  <span>{t("tasks.modal.copy")}</span>
+                </>
+              )}
+            </Button>
+            <button
+              type="button"
+              onClick={() => setActiveLogTaskId(null)}
+              aria-label={t("common.close")}
+              className="p-1.5 rounded-lg text-text-tertiary hover:text-text-primary hover:bg-surface transition"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        {/* Modal Body (Logs) */}
+        <div className="flex-1 p-6 overflow-hidden bg-black">
+          <pre
+            ref={logContainerRef}
+            className="h-full w-full overflow-y-auto whitespace-pre-wrap font-mono text-sm leading-relaxed text-green-400 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-gray-800"
+          >
+            {logsText || t("tasks.logModalNoLogs")}
+          </pre>
+        </div>
+
+        {/* Modal Footer */}
+        <div className="px-6 py-3 border-t border-border-subtle bg-surface flex justify-end text-[10px] text-text-tertiary font-mono">
+          {(() => {
+            const activeLogTask = tasks.find((t) => t.id === activeLogTaskId);
+            switch (activeLogTask?.status) {
+              case "running":
+                return t("tasks.log.streaming");
+              case "pending":
+                return t("tasks.log.pending");
+              case "paused":
+                return t("tasks.log.paused");
+              case "review":
+                return t("tasks.log.review");
+              case "done":
+                return t("tasks.log.done");
+              case "error":
+                return t("tasks.log.error");
+              case "cancelled":
+                return t("tasks.log.cancelled");
+              default:
+                return t("tasks.log.streaming");
+            }
+          })()}
+        </div>
+      </Modal>
     </div>
   );
 }

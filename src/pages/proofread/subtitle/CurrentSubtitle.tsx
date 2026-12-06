@@ -28,34 +28,34 @@ const CurrentSubtitle: React.FC<CurrentSubtitleProps> = ({
       : null;
 
   return (
-    <div className="p-4 bg-surface-raised border border-border-default rounded-xl mb-4 shadow-lg">
-      <div className="flex justify-between items-center mb-3">
+    <div className="mb-4 rounded-xl border border-border-default bg-surface-raised p-4 shadow-sm">
+      <div className="mb-3 flex items-center justify-between">
         <div className="text-xs font-semibold text-text-secondary">{t('proofread.current.title')}</div>
-        <div className="text-xs font-medium text-text-secondary">
+        <div className="font-mono text-xs font-medium text-text-secondary">
           {formatTime(currentTime)} / {formatTime(duration)}
         </div>
       </div>
 
       {currentSubtitle ? (
         <div className="space-y-2">
-          <div className="text-xs text-text-tertiary font-mono">
+          <div className="font-mono text-xs text-text-tertiary">
             {currentSubtitle.startEndTime}
           </div>
           {currentSubtitle.sourceContent && (
-            <div className="p-2.5 bg-app-bg rounded-lg border-l-3 border-brand text-sm text-text-primary font-medium">
+            <div className="rounded-xl border border-brand/20 bg-brand/5 p-2.5 text-sm font-medium text-text-primary">
               {currentSubtitle.sourceContent}
             </div>
           )}
           {shouldShowTranslation &&
             hasTranslationFile &&
             currentSubtitle.targetContent && (
-              <div className="p-2.5 bg-app-bg rounded-lg border-l-3 border-success text-sm text-text-primary font-medium">
+              <div className="rounded-xl border border-success/20 bg-success/5 p-2.5 text-sm font-medium text-text-primary">
                 {currentSubtitle.targetContent}
               </div>
             )}
         </div>
       ) : (
-        <div className="text-sm text-text-tertiary p-2 italic text-center">
+        <div className="p-2 text-center text-sm italic text-text-tertiary">
           {t('proofread.current.empty')}
         </div>
       )}

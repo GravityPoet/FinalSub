@@ -1,8 +1,8 @@
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
 
-$upstreamCommit = "f049fff95a089aa9969deb009cdd4892b3e74916"
-$upstreamArchiveSha256 = "279af4ce60dbf397362868f3bacc75b56a4332ac2541cae155070093f6aaf0e3"
+$upstreamCommit = "96ec4d9823e9d0211944172da35f9f29134af990"
+$upstreamArchiveSha256 = "4d46e659151f31535b3947e322a58b0c604d3cbe93dfb284294e989a19d25ad7"
 $archiveUrl = "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/$upstreamCommit"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $binDir = Join-Path $repoRoot "src-tauri/binaries"

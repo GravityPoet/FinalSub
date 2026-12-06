@@ -171,7 +171,7 @@ fn load_engine(cache: &TtsEngineCache, model: &ReadyTtsModel) -> Result<Arc<Offl
     }
     let created = OfflineTts::create(&build_config(model)).ok_or_else(|| {
         FinalSubError::Validation(format!(
-            "无法加载 {}，请检查模型文件是否与 sherpa-onnx 1.13.3 兼容",
+            "无法加载 {}，请检查模型文件是否与 sherpa-onnx 2.0.3 兼容",
             model.spec.name
         ))
     })?;

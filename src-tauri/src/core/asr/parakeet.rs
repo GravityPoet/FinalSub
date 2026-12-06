@@ -9,8 +9,15 @@ use crate::core::subtitle::{Cue, SubtitleTrack};
 use crate::error::{FinalSubError, Result};
 
 pub const PARAKEET_MODEL_ID: &str = "parakeet-tdt-0.6b-v2";
+pub const PARAKEET_V3_ENGINE_ID: &str = "parakeet-v3";
+pub const PARAKEET_V3_MODEL_ID: &str = "parakeet-tdt-0.6b-v3";
 pub const PARAKEET_MLX_MODEL_ID: &str = "mlx-community/parakeet-tdt-0.6b-v2";
 pub const PARAKEET_ARCHIVE_DIR: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8";
+pub const PARAKEET_V3_ARCHIVE_DIR: &str = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
+pub const PARAKEET_V3_LANGUAGES: &[&str] = &[
+    "auto", "en", "de", "fr", "es", "it", "pt", "nl", "pl", "ru", "uk", "cs", "sk", "bg", "hr",
+    "da", "et", "fi", "el", "hu", "lv", "lt", "mt", "ro", "sl", "sv",
+];
 pub(super) const REQUIRED_MODEL_FILES: &[&str] = &[
     "encoder.int8.onnx",
     "decoder.int8.onnx",
@@ -717,10 +724,11 @@ impl AsrEngine for ParakeetEngine {
     }
 }
 
-/// In-process Parakeet fallback backed by the Rust sherpa-onnx binding.
+/// In-process Parakeet backend backed by the Rust sherpa-onnx binding (V2 English & V3 25-language).
 pub struct ParakeetNativeEngine {
     models_dir: PathBuf,
     vad_model_path: PathBuf,
+    is_v3: bool,
 }
 
 impl ParakeetNativeEngine {
@@ -728,6 +736,23 @@ impl ParakeetNativeEngine {
         Self {
             models_dir,
             vad_model_path,
+            is_v3: false,
+        }
+    }
+
+    pub fn new_v3(models_dir: PathBuf, vad_model_path: PathBuf) -> Self {
+        Self {
+            models_dir,
+            vad_model_path,
+            is_v3: true,
+        }
+    }
+
+    fn default_model_id(&self) -> &'static str {
+        if self.is_v3 {
+            PARAKEET_V3_MODEL_ID
+        } else {
+            PARAKEET_MODEL_ID
         }
     }
 
@@ -737,7 +762,7 @@ impl ParakeetNativeEngine {
             .as_deref()
             .filter(|path| !path.trim().is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| self.models_dir.join(PARAKEET_MODEL_ID))
+            .unwrap_or_else(|| self.models_dir.join(self.default_model_id()))
     }
 
     pub fn is_model_installed_at(model_dir: &Path) -> bool {
@@ -750,13 +775,21 @@ impl ParakeetNativeEngine {
 #[async_trait]
 impl AsrEngine for ParakeetNativeEngine {
     fn id(&self) -> &'static str {
-        "parakeet-mlx"
+        if self.is_v3 {
+            PARAKEET_V3_ENGINE_ID
+        } else {
+            "parakeet-mlx"
+        }
     }
 
     fn capabilities(&self) -> AsrCapabilities {
         AsrCapabilities {
             supports_streaming: false,
-            supported_languages: vec!["en".into(), "auto".into()],
+            supported_languages: if self.is_v3 {
+                PARAKEET_V3_LANGUAGES.iter().map(|s| (*s).into()).collect()
+            } else {
+                vec!["en".into(), "auto".into()]
+            },
             requires_model_download: true,
         }
     }
@@ -766,7 +799,7 @@ impl AsrEngine for ParakeetNativeEngine {
         if !Self::is_model_installed_at(&model_dir) {
             return Err(FinalSubError::Validation(format!(
                 "Parakeet 原生模型尚未安装。请先在模型管理下载 {}（目录应包含 encoder.int8.onnx、decoder.int8.onnx、joiner.int8.onnx 和 tokens.txt）：{}",
-                PARAKEET_MODEL_ID,
+                self.default_model_id(),
                 model_dir.display()
             )));
         }
@@ -780,7 +813,14 @@ impl AsrEngine for ParakeetNativeEngine {
         cancel_rx: Option<tokio::sync::watch::Receiver<bool>>,
     ) -> Result<SubtitleTrack> {
         let language = job.language.as_deref().unwrap_or("auto");
-        if !matches!(language, "auto" | "en" | "english") {
+        if self.is_v3 {
+            let normalized = language.trim().to_ascii_lowercase();
+            if !PARAKEET_V3_LANGUAGES.contains(&normalized.as_str()) && normalized != "english" {
+                return Err(FinalSubError::Validation(format!(
+                    "Parakeet V3 支持 25 种欧洲及英语语种，暂不支持：{language}（中文/日韩请使用 Whisper 或 Qwen3-ASR）"
+                )));
+            }
+        } else if !matches!(language, "auto" | "en" | "english") {
             return Err(FinalSubError::Validation(format!(
                 "Parakeet v2 仅支持英文转录，当前语言：{language}"
             )));

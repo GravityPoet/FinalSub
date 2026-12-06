@@ -12,7 +12,13 @@ import {
 } from 'lucide-react';
 import { Subtitle } from '../useStandaloneSubtitles';
 import BatchAiOptimizeDialog from './BatchAiOptimizeDialog';
-import { listTranslationProviders, testTranslation } from '../../../lib/tauri';
+import { getSettings, listTranslationProviders, optimizeSubtitlePrompt } from '../../../lib/tauri';
+import {
+  msToTime,
+  resolveInclusiveMergeRange,
+  shiftSubtitleRange,
+  timeToMs,
+} from '../../../lib/subtitleTime';
 import { useToast } from '../Toast';
 import { useI18n } from '../../../lib/i18n';
 import { Button } from '../../../components/ui/Button';
@@ -74,10 +80,10 @@ export default function SubtitleEditToolbar({
   const [timeOffset, setTimeOffset] = useState('0');
   const [offsetDirection, setOffsetDirection] = useState<'forward' | 'backward'>('forward');
 
-  // 合并状态
+  // 合并状态（1-based 闭区间字符串，避免清空变 NaN 及差一偏差）
   const [showMerge, setShowMerge] = useState(false);
-  const [mergeStart, setMergeStart] = useState(0);
-  const [mergeEnd, setMergeEnd] = useState(0);
+  const [mergeStartInput, setMergeStartInput] = useState('1');
+  const [mergeEndInput, setMergeEndInput] = useState('2');
 
   // AI 优化状态
   const [showAiOptimize, setShowAiOptimize] = useState(false);
@@ -163,38 +169,26 @@ Only respond with the translated/improved text, nothing else.`;
     setMatchCount(0);
   }, [searchText, replaceText, searchTarget, subtitles, matchCount, onSubtitlesChange, shouldShowTranslation, showToast]);
 
-  const timeToSeconds = (timeStr: string): number => {
-    const parts = timeStr.replace(',', '.').split(':');
-    if (parts.length !== 3) return 0;
-    const hours = parseInt(parts[0], 10);
-    const minutes = parseInt(parts[1], 10);
-    const seconds = parseFloat(parts[2]);
-    return hours * 3600 + minutes * 60 + seconds;
-  };
-
-  const secondsToTime = (seconds: number): string => {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = (seconds % 60).toFixed(3);
-    return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.padStart(6, '0').replace('.', ',')}`;
-  };
-
-  // 执行时间偏移
+  // 执行时间偏移（整型毫秒计算，杜绝 00:00:60,000 进位与零时长拒存）
   const handleTimeOffset = useCallback(() => {
+    const parsedOffset = parseFloat(timeOffset);
     const offsetSeconds =
-      parseFloat(timeOffset) * (offsetDirection === 'forward' ? 1 : -1);
-    if (isNaN(offsetSeconds) || offsetSeconds === 0) return;
+      parsedOffset * (offsetDirection === 'forward' ? 1 : -1);
+    if (!Number.isFinite(offsetSeconds) || offsetSeconds === 0) return;
+    const offsetMs = Math.round(offsetSeconds * 1000);
 
     const newSubtitles = subtitles.map((sub) => {
       const newSub = { ...sub };
       const times = sub.startEndTime.split(' --> ');
       if (times.length === 2) {
-        const startSeconds = Math.max(0, timeToSeconds(times[0]) + offsetSeconds);
-        const endSeconds = Math.max(0, timeToSeconds(times[1]) + offsetSeconds);
-
-        newSub.startEndTime = `${secondsToTime(startSeconds)} --> ${secondsToTime(endSeconds)}`;
-        newSub.startTimeInSeconds = startSeconds;
-        newSub.endTimeInSeconds = endSeconds;
+        const shifted = shiftSubtitleRange(
+          timeToMs(times[0]),
+          timeToMs(times[1]),
+          offsetMs,
+        );
+        newSub.startEndTime = `${msToTime(shifted.startMs)} --> ${msToTime(shifted.endMs)}`;
+        newSub.startTimeInSeconds = shifted.startMs / 1000;
+        newSub.endTimeInSeconds = shifted.endMs / 1000;
       }
       return newSub;
     });
@@ -202,32 +196,35 @@ Only respond with the translated/improved text, nothing else.`;
     onSubtitlesChange(newSubtitles);
     showToast('success', t('proofread.toolbar.timeOffsetDone'));
     setShowTimeOffset(false);
-  }, [timeOffset, offsetDirection, subtitles, onSubtitlesChange, showToast]);
+  }, [timeOffset, offsetDirection, subtitles, onSubtitlesChange, showToast, t]);
 
-  // 执行合并
+  // 执行合并（UI 为 1-based 闭区间 [start, end]，转换为 0-based [start, end)）
   const handleMerge = useCallback(() => {
-    if (
-      mergeStart >= mergeEnd ||
-      mergeStart < 0 ||
-      mergeEnd > subtitles.length
-    ) {
+    const start1 = Number.parseInt(mergeStartInput, 10);
+    const end1 = Number.parseInt(mergeEndInput, 10);
+    const range = resolveInclusiveMergeRange(start1, end1, subtitles.length);
+    if (!range) {
       showToast('error', t('proofread.toolbar.invalidMergeRange'));
       return;
     }
-    // 我们的 index 都是 0-based，UI 传入的可能需要微调。
-    // 在这里，onMergeSubtitles 接收的是 0-based 索引范围 [startIndex, endIndex)
-    onMergeSubtitles(mergeStart, mergeEnd);
+    onMergeSubtitles(range.start, range.end);
     setShowMerge(false);
-  }, [mergeStart, mergeEnd, subtitles.length, onMergeSubtitles]);
+  }, [mergeStartInput, mergeEndInput, subtitles.length, onMergeSubtitles, showToast, t]);
 
-  // 加载 AI 服务商列表
+  // 加载 AI 服务商列表（默认选中用户在翻译设置中配置的 AI 服务商）
   const loadAiProviders = useCallback(async () => {
     try {
-      const providers = await listTranslationProviders();
-      const aiOnly = providers.filter((p: any) => p.is_ai);
+      const [providers, settings] = await Promise.all([
+        listTranslationProviders(),
+        getSettings().catch(() => null),
+      ]);
+      const aiOnly = providers.filter((p) => p.is_ai);
       setAiProviders(aiOnly);
       if (aiOnly.length > 0 && !selectedProviderId) {
-        setSelectedProviderId(aiOnly[0].id);
+        const preferred = settings?.translate_provider
+          ? aiOnly.find((p) => p.id === settings.translate_provider)
+          : undefined;
+        setSelectedProviderId(preferred?.id ?? aiOnly[0].id);
       }
     } catch (error) {
       console.error('Failed to load AI providers:', error);
@@ -320,11 +317,10 @@ Only respond with the translated/improved text, nothing else.`;
         .replace('{{sourceText}}', sourceText)
         .replace('{{targetText}}', targetText);
 
-      const res = await testTranslation({
-        text: formattedPrompt,
-        source_language: 'auto',
-        target_language: 'auto',
-        provider: selectedProviderId
+      const res = await optimizeSubtitlePrompt({
+        provider: selectedProviderId,
+        prompt: formattedPrompt,
+        expect_json: false,
       });
 
       if (res.success && res.translated_text) {
@@ -370,8 +366,10 @@ Only respond with the translated/improved text, nothing else.`;
   );
 
   const handleOpenMergeDialog = () => {
-    setMergeStart(Math.max(0, currentSubtitleIndex));
-    setMergeEnd(Math.min(subtitles.length, currentSubtitleIndex + 2));
+    const start1 = Math.max(1, currentSubtitleIndex + 1);
+    const end1 = Math.min(subtitles.length, start1 + 1);
+    setMergeStartInput(String(start1));
+    setMergeEndInput(String(Math.max(start1 + 1, end1)));
     setShowMerge(true);
   };
 
@@ -588,9 +586,9 @@ Only respond with the translated/improved text, nothing else.`;
                 <Input
                   type="number"
                   min={1}
-                  max={subtitles.length}
-                  value={mergeStart + 1}
-                  onChange={(e) => setMergeStart(Math.max(0, parseInt(e.target.value) - 1))}
+                  max={Math.max(1, subtitles.length - 1)}
+                  value={mergeStartInput}
+                  onChange={(e) => setMergeStartInput(e.target.value)}
                   className="py-1 px-2.5 text-xs text-center font-mono"
                 />
               </div>
@@ -599,9 +597,9 @@ Only respond with the translated/improved text, nothing else.`;
                 <Input
                   type="number"
                   min={2}
-                  max={subtitles.length + 1}
-                  value={mergeEnd + 1}
-                  onChange={(e) => setMergeEnd(Math.max(1, parseInt(e.target.value) - 1))}
+                  max={Math.max(2, subtitles.length)}
+                  value={mergeEndInput}
+                  onChange={(e) => setMergeEndInput(e.target.value)}
                   className="py-1 px-2.5 text-xs text-center font-mono"
                 />
               </div>

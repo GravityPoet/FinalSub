@@ -23,7 +23,7 @@ const MAX_ERROR_BYTES: usize = 16 * 1024;
 const EDGE_PROVIDER_ENDPOINT: &str =
     "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud";
 const EDGE_OUTAGE_HINT: &str =
-    "Edge TTS 是免费试用通道，依赖非公开 Read Aloud 接口，可能随时断供；请切换本地模型或 OpenAI 兼容服务。";
+    "Edge TTS 是非官方免费试用通道，微软近期频繁调整校验与域名，易返回 403；建议在「模型管理 → 本地配音」下载免费的离线 Kokoro-82M 模型（零费用且永不断供），或切换官方在线 TTS 服务。";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]

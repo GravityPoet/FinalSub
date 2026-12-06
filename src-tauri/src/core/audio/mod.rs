@@ -1584,6 +1584,10 @@ fn escape_ass_path(path: &str) -> String {
     path.replace('\\', "\\\\")
         .replace(':', "\\:")
         .replace('\'', "\\'")
+        .replace(',', "\\,")
+        .replace(';', "\\;")
+        .replace('[', "\\[")
+        .replace(']', "\\]")
 }
 
 pub fn parse_duration_ms(stderr: &str) -> Option<u64> {
@@ -2409,5 +2413,15 @@ mod tests {
                 "hardware output must contain an H.264 video stream"
             );
         }
+    }
+
+    #[test]
+    fn escape_ass_path_escapes_ffmpeg_filtergraph_metacharacters() {
+        let raw = r"/media/clips/[1080p], clip; 'quote': sub\dir.srt";
+        let escaped = escape_ass_path(raw);
+        assert_eq!(
+            escaped,
+            r"/media/clips/\[1080p\]\, clip\; \'quote\'\: sub\\dir.srt"
+        );
     }
 }

@@ -15,6 +15,7 @@ import { useI18n } from '../../lib/i18n';
 
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
+import { Modal } from '../../components/ui/Modal';
 import { Badge } from '../../components/ui/Badge';
 import { Progress } from '../../components/ui/Progress';
 
@@ -176,41 +177,42 @@ export default function ProofreadTaskList({
         );
       })}
 
-      {pendingDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <Card className="w-full max-w-md bg-surface-overlay p-6 shadow-lg border border-border-default">
-            <div className="mb-5 flex items-start gap-3">
-              <div className="rounded-full bg-danger/10 p-2 text-danger">
-                <AlertCircle className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <h3 className="font-semibold text-text-primary text-h2 mb-1.5">{t('proofread.tasks.deleteModalTitle')}</h3>
-                <p className="text-xs text-text-secondary leading-5">
-                  {t('proofread.tasks.deleteModalDesc').replace('{name}', pendingDelete.name)}
-                </p>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2.5">
-              <Button
-                type="button"
-                onClick={() => setPendingDelete(null)}
-                variant="secondary"
-                size="sm"
-              >
-                {t('proofread.tasks.cancel')}
-              </Button>
-              <Button
-                type="button"
-                onClick={() => handleDeleteTask(pendingDelete.id)}
-                variant="danger"
-                size="sm"
-              >
-                {t('proofread.tasks.deleteConfirm')}
-              </Button>
-            </div>
-          </Card>
-        </div>
-      )}
+      <Modal
+        open={Boolean(pendingDelete)}
+        onClose={() => setPendingDelete(null)}
+        size="md"
+        title={t('proofread.tasks.deleteModalTitle')}
+        closeLabel={t('common.close')}
+        icon={
+          <div className="rounded-full bg-danger/10 p-2 text-danger">
+            <AlertCircle className="h-5 w-5" />
+          </div>
+        }
+        footer={
+          <>
+            <Button
+              type="button"
+              onClick={() => setPendingDelete(null)}
+              variant="secondary"
+              size="sm"
+            >
+              {t('proofread.tasks.cancel')}
+            </Button>
+            <Button
+              type="button"
+              onClick={() => pendingDelete && handleDeleteTask(pendingDelete.id)}
+              variant="danger"
+              size="sm"
+            >
+              {t('proofread.tasks.deleteConfirm')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm leading-6 text-text-secondary">
+          {pendingDelete ? t('proofread.tasks.deleteModalDesc').replace('{name}', pendingDelete.name) : ''}
+        </p>
+      </Modal>
     </div>
   );
 }

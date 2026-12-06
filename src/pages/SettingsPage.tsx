@@ -1,12 +1,15 @@
 import { recoverSettings } from "../lib/tauri";
 import { useEffect, useRef, useState } from "react";
-import { Settings as SettingsIcon, Save, RotateCcw, Download, Upload, FolderOpen, AlertCircle, LockKeyhole, Palette, Sun, Moon, Laptop, RefreshCw, BatteryCharging } from "lucide-react";
+import { Settings as SettingsIcon, Save, RotateCcw, Download, Upload, FolderOpen, AlertCircle, LockKeyhole, Palette, Sun, Moon, Laptop, RefreshCw, BatteryCharging, HardDrive, Trash2 } from "lucide-react";
 import { type TranslationKey, useI18n } from "../lib/i18n";
 import { type Theme, useTheme } from "../lib/theme";
+import { ASR_ENGINE_LABELS, TARGET_LANGUAGE_OPTIONS, formatBytes } from "../lib/languages";
 import {
   getSettings,
   getStorageLayout,
   getPowerSaveStatus,
+  inspectStorageUsage,
+  cleanupTempFiles,
   saveSettingsCmd,
   resetSettings,
   exportConfigToPath,
@@ -22,6 +25,7 @@ import {
   type Settings,
   type StorageLayout,
   type StoragePathSource,
+  type StorageUsageReport,
   type PowerSaveStatus,
   type UpdateInfo,
 } from "../lib/tauri";
@@ -29,6 +33,7 @@ import {
 import { Button } from "../components/ui/Button";
 import { Input, Select } from "../components/ui/Input";
 import { Card } from "../components/ui/Card";
+import { Modal } from "../components/ui/Modal";
 
 const languages = [
   { value: "system", label: "settings.languageSystem" },
@@ -124,7 +129,10 @@ export default function SettingsPage() {
   const { t } = useI18n();
   const { theme, setTheme } = useTheme();
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [savedSnapshot, setSavedSnapshot] = useState<string>("");
   const [storageLayout, setStorageLayout] = useState<StorageLayout | null>(null);
+  const [storageUsage, setStorageUsage] = useState<StorageUsageReport | null>(null);
+  const [cleaningTemp, setCleaningTemp] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
   const [cryptoDialog, setCryptoDialog] = useState<{ mode: "export" | "import"; path?: string } | null>(null);
@@ -140,9 +148,14 @@ export default function SettingsPage() {
   useEffect(() => {
     let active = true;
     setLoadError("");
-    Promise.all([getSettings(), getStorageLayout()])
-      .then(([nextSettings, nextStorageLayout]) => {
-        if (active) { setSettings(nextSettings); setStorageLayout(nextStorageLayout); }
+    Promise.all([getSettings(), getStorageLayout(), inspectStorageUsage().catch(() => null)])
+      .then(([nextSettings, nextStorageLayout, nextUsage]) => {
+        if (active) {
+          setSettings(nextSettings);
+          setSavedSnapshot(JSON.stringify(nextSettings));
+          setStorageLayout(nextStorageLayout);
+          if (nextUsage) setStorageUsage(nextUsage);
+        }
       })
       .catch((error) => { if (active) setLoadError(String(error)); });
     return () => { active = false; };
@@ -150,6 +163,23 @@ export default function SettingsPage() {
 
   const refreshStorageLayout = () => {
     getStorageLayout().then(setStorageLayout).catch(console.error);
+    inspectStorageUsage().then(setStorageUsage).catch(console.error);
+  };
+
+  const handleCleanupTemp = async () => {
+    setCleaningTemp(true);
+    try {
+      const result = await cleanupTempFiles();
+      showMsg("ok", t("settings.cleanupDone", {
+        count: result.removed_files,
+        size: formatBytes(result.freed_bytes),
+      }));
+      refreshStorageLayout();
+    } catch (err) {
+      showMsg("err", `${t("settings.saveFailed")}${err}`);
+    } finally {
+      setCleaningTemp(false);
+    }
   };
 
   useEffect(() => {
@@ -193,6 +223,7 @@ export default function SettingsPage() {
       const normalized = normalizeSettings(settings);
       const savedSettings = await saveSettingsCmd(normalized);
       setSettings(savedSettings);
+      setSavedSnapshot(JSON.stringify(savedSettings));
       refreshStorageLayout();
       showMsg("ok", t("settings.saved"));
       window.dispatchEvent(new CustomEvent("settings-changed"));
@@ -207,6 +238,7 @@ export default function SettingsPage() {
     try {
       const defaults = await resetSettings();
       setSettings(defaults);
+      setSavedSnapshot(JSON.stringify(defaults));
       refreshStorageLayout();
       setConfirmReset(false);
       showMsg("ok", t("settings.restored"));
@@ -240,6 +272,7 @@ export default function SettingsPage() {
       if (typeof selected === "string") {
         const imported = await importConfigFromPath(selected);
         setSettings(imported);
+        setSavedSnapshot(JSON.stringify(imported));
         refreshStorageLayout();
         showMsg("ok", t("settings.imported"));
         window.dispatchEvent(new CustomEvent("settings-changed"));
@@ -281,6 +314,7 @@ export default function SettingsPage() {
           configPassphrase,
         );
         setSettings(imported);
+        setSavedSnapshot(JSON.stringify(imported));
         refreshStorageLayout();
         showMsg("ok", t("settings.encryptedImported"));
         window.dispatchEvent(new CustomEvent("settings-changed"));
@@ -372,7 +406,7 @@ export default function SettingsPage() {
           <p>{t("settings.loadFailed")}</p><p className="break-words text-sm text-danger">{loadError}</p>
           <div className="flex flex-wrap gap-2"><Button disabled={saving} onClick={() => setLoadAttempt((value) => value + 1)}>{t("common.retry")}</Button><Button disabled={saving} onClick={async () => {
             setSaving(true);
-            try { const recovered = await recoverSettings(); setSettings(recovered.settings); setLoadError(''); refreshStorageLayout(); showMsg('ok', recovered.backup_path ? t('settings.recoveredBackup', { path: recovered.backup_path }) : t('settings.saved')); window.dispatchEvent(new CustomEvent('settings-changed')); }
+            try { const recovered = await recoverSettings(); setSettings(recovered.settings); setSavedSnapshot(JSON.stringify(recovered.settings)); setLoadError(''); refreshStorageLayout(); showMsg('ok', recovered.backup_path ? t('settings.recoveredBackup', { path: recovered.backup_path }) : t('settings.saved')); window.dispatchEvent(new CustomEvent('settings-changed')); }
             catch (error) { setLoadError(String(error)); }
             finally { setSaving(false); }
           }}>{t('settings.recoverDefaults')}</Button></div>
@@ -380,6 +414,8 @@ export default function SettingsPage() {
       </div>
     );
   }
+
+  const hasUnsavedChanges = Boolean(savedSnapshot && JSON.stringify(settings) !== savedSnapshot);
 
   return (
     <div className="page-shell space-y-7 pb-12">
@@ -539,12 +575,68 @@ export default function SettingsPage() {
                 </div>
               </SettingRow>
             </div>
+            <div className="border-t border-border-subtle pt-3 pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <HardDrive size={15} className="text-brand" />
+                  <div>
+                    <div className="text-sm font-semibold text-text-primary">{t("settings.storageUsageTitle")}</div>
+                    <p className="text-xs leading-5 text-text-tertiary">{t("settings.storageUsageDesc")}</p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={cleaningTemp}
+                  onClick={() => void handleCleanupTemp()}
+                >
+                  <Trash2 size={13} />
+                  <span>{t("settings.cleanupTempAction")}</span>
+                </Button>
+              </div>
+              {storageUsage && (
+                <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                  <div className="rounded-xl border border-border-subtle bg-surface-overlay px-3 py-2.5">
+                    <div className="text-xs text-text-tertiary">{t("settings.storageTempSize")}</div>
+                    <div className="mt-1 font-mono text-sm font-semibold text-text-primary">{formatBytes(storageUsage.temp_audio_bytes)} ({storageUsage.temp_audio_files})</div>
+                  </div>
+                  <div className="rounded-xl border border-border-subtle bg-surface-overlay px-3 py-2.5">
+                    <div className="text-xs text-text-tertiary">{t("settings.storageDubbingSize")}</div>
+                    <div className="mt-1 font-mono text-sm font-semibold text-text-primary">{formatBytes(storageUsage.dubbing_sessions_bytes)} ({storageUsage.dubbing_sessions_count})</div>
+                  </div>
+                  <div className="rounded-xl border border-border-subtle bg-surface-overlay px-3 py-2.5">
+                    <div className="text-xs text-text-tertiary">{t("settings.storageBackupsSize")}</div>
+                    <div className="mt-1 font-mono text-sm font-semibold text-text-primary">{formatBytes(storageUsage.backup_bytes)} ({storageUsage.backup_dirs})</div>
+                  </div>
+                  <div className="rounded-xl border border-border-subtle bg-surface-overlay px-3 py-2.5">
+                    <div className="text-xs text-text-tertiary">{t("settings.storageModelsSize")}</div>
+                    <div className="mt-1 font-mono text-sm font-semibold text-text-primary">{formatBytes(storageUsage.total_reclaimable_bytes)}</div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </SettingGroup>
 
         {/* 任务设置 */}
         <SettingGroup icon={SettingsIcon} title={t("settings.taskGroup")}>
           <div className="px-5">
+            <SettingRow
+              label={t("settings.defaultAsrEngine")}
+              description={t("settings.defaultAsrEngineDesc")}
+            >
+              <Select
+                aria-label={t("settings.defaultAsrEngine")}
+                value={settings.asr_engine}
+                onChange={(e) => update("asr_engine", e.target.value)}
+                className="w-60 h-9 py-1"
+              >
+                {Object.entries(ASR_ENGINE_LABELS).map(([id, label]) => (
+                  <option key={id} value={id}>{label}</option>
+                ))}
+              </Select>
+            </SettingRow>
             <SettingRow label={t("settings.concurrentLabel")} description={t("settings.concurrentDesc")}>
               <Input
                 aria-label={t("settings.concurrentLabel")}
@@ -615,20 +707,27 @@ export default function SettingsPage() {
               label={t("settings.defaultTargetLanguageLabel")}
               description={t("settings.defaultTargetLanguageDesc")}
             >
-              <Input
+              <Select
                 aria-label={t("settings.defaultTargetLanguageLabel")}
-                type="text"
                 value={settings.target_language}
                 onChange={(e) => update("target_language", e.target.value)}
-                className="w-32 h-9"
-              />
+                className="w-40 h-9 py-1"
+              >
+                {!TARGET_LANGUAGE_OPTIONS.some((item) => item.value === settings.target_language) && (
+                  <option value={settings.target_language}>{settings.target_language}</option>
+                )}
+                {TARGET_LANGUAGE_OPTIONS.map(({ value, labelKey }) => (
+                  <option key={value} value={value}>
+                    {t(labelKey)} ({value})
+                  </option>
+                ))}
+              </Select>
             </SettingRow>
           </div>
         </SettingGroup>
 
-        {/* VAD 设置（whisper-cpp 与自定义命令支持） */}
-        {(settings.asr_engine === "whisper-cpp" || settings.asr_engine === "custom-command") && (
-          <SettingGroup icon={SettingsIcon} title={t("settings.vadGroup")}>
+        {/* VAD 设置 */}
+        <SettingGroup icon={SettingsIcon} title={t("settings.vadGroup")}>
             <div className="px-5 py-2 space-y-1">
               <div className="my-3 rounded-xl border border-brand/10 bg-brand-subtle p-3.5 text-sm leading-6 text-brand-text">
                 {t("settings.vadGroupDesc")}
@@ -717,7 +816,6 @@ export default function SettingsPage() {
               )}
             </div>
           </SettingGroup>
-        )}
 
         {/* 通用与更新设置 */}
         <SettingGroup icon={SettingsIcon} title={t("settings.updateGroup")}>
@@ -887,55 +985,69 @@ export default function SettingsPage() {
         </SettingGroup>
       </div>
 
-      {confirmReset && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="settings-reset-title"
-        >
-          <Card className="w-full max-w-md bg-surface-overlay p-6 shadow-lg border border-border-default animate-fade-in">
-            <div className="mb-5 flex items-start gap-3">
-              <div className="rounded-full bg-danger/10 p-2 text-danger">
-                <AlertCircle size={20} />
-              </div>
-              <div className="min-w-0">
-                <h3 id="settings-reset-title" className="font-semibold text-text-primary text-h2 mb-1.5">{t("settings.resetConfirmTitle")}</h3>
-                <p className="text-sm leading-6 text-text-secondary">
-                  {t("settings.resetConfirmDesc")}
-                </p>
-              </div>
-            </div>
-            <div className="flex justify-end gap-2.5">
-              <Button
-                type="button"
-                onClick={() => setConfirmReset(false)}
-                variant="secondary"
-                size="sm"
-              >
-                {t("common.cancel")}
-              </Button>
-              <Button
-                type="button"
-                onClick={handleReset}
-                variant="danger"
-                size="sm"
-              >
-                {t("settings.reset")}
-              </Button>
-            </div>
-          </Card>
+      {hasUnsavedChanges && (
+        <div className="sticky bottom-3 z-30 flex items-center justify-between gap-3 rounded-2xl border border-brand/30 bg-surface-raised/95 px-4 py-3 shadow-lg backdrop-blur-md">
+          <span className="flex items-center gap-2 text-sm font-semibold text-text-primary">
+            <span className="h-2 w-2 rounded-full bg-warning" aria-hidden="true" />
+            {t("settings.unsavedChanges")}
+          </span>
+          <Button onClick={handleSave} disabled={saving} variant="primary" size="sm">
+            <Save size={14} />
+            <span>{saving ? t("settings.saving") : t("common.save")}</span>
+          </Button>
         </div>
       )}
 
-      {cryptoDialog && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="settings-crypto-title"
-        >
-          <Card className="w-full max-w-md border border-border-default bg-surface-overlay p-6 shadow-lg">
+      <Modal
+        open={confirmReset}
+        onClose={() => setConfirmReset(false)}
+        titleId="settings-reset-title"
+        maxWidthClass="max-w-md"
+      >
+        <div className="p-6">
+          <div className="mb-5 flex items-start gap-3">
+            <div className="rounded-full bg-danger/10 p-2 text-danger">
+              <AlertCircle size={20} />
+            </div>
+            <div className="min-w-0">
+              <h3 id="settings-reset-title" className="font-semibold text-text-primary text-h2 mb-1.5">{t("settings.resetConfirmTitle")}</h3>
+              <p className="text-sm leading-6 text-text-secondary">
+                {t("settings.resetConfirmDesc")}
+              </p>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2.5">
+            <Button
+              type="button"
+              onClick={() => setConfirmReset(false)}
+              variant="secondary"
+              size="sm"
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              onClick={handleReset}
+              variant="danger"
+              size="sm"
+            >
+              {t("settings.reset")}
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={Boolean(cryptoDialog)}
+        onClose={() => {
+          setCryptoDialog(null);
+          setConfigPassphrase("");
+        }}
+        titleId="settings-crypto-title"
+        maxWidthClass="max-w-md"
+      >
+        {cryptoDialog && (
+          <div className="p-6">
             <div className="mb-5 flex items-start gap-3">
               <div className="rounded-full bg-brand/10 p-2 text-brand">
                 <LockKeyhole size={20} />
@@ -990,9 +1102,9 @@ export default function SettingsPage() {
                 {cryptoDialog.mode === "export" ? t("settings.encryptedExport") : t("settings.encryptedImport")}
               </Button>
             </div>
-          </Card>
-        </div>
-      )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }
