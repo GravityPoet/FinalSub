@@ -11,7 +11,7 @@ via subprocess. It is **not linked** into the application code (mere aggregation
   release builds enable GPLv3 components and are distributed under **GPL-3.0-or-later**.
 - Every accepted build is configured with `--enable-gpl` and **without** `--enable-nonfree`.
 - 完整许可证全文见同目录 `ffmpeg-GPLv2.txt` 与 `ffmpeg-GPLv3.txt`。
-- The application's own source code remains under the **MIT License** (see project `LICENSE`).
+- The application's own source code is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** (see project `LICENSE`).
   GPL applies **only** to the FFmpeg executable, distributed unmodified alongside the app.
 
 ## Bundled Binaries / 随附二进制

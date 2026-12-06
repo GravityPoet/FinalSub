@@ -112,7 +112,7 @@ FinalSub 核心客户端免费下载、本地无时长限制。持续维护零�
 | :---: | :---: |
 | <img src="./docs/sponsors/paypal.jpg" width="210" alt="通过 PayPal 赞助 FinalSub" /> | <img src="./docs/sponsors/wechat_pay.jpg" width="210" alt="通过微信赞助 FinalSub" /> |
 
-**需要团队部署指导、定制工作流接入或优先技术支持？** 欢迎在 [GitHub Issues](https://github.com/GravityPoet/FinalSub/issues) 提交你的平台与使用场景，我们会尽快跟进。
+**需要闭源商业授权（免除 AGPL-3.0 传染义务）、团队部署或优先技术支持？** 请联系 gravitypoet&#64;icloud.com，或在 [GitHub Issues](https://github.com/GravityPoet/FinalSub/issues) 提交你的平台与使用场景。
 
 ---
 
@@ -120,7 +120,7 @@ FinalSub 核心客户端免费下载、本地无时长限制。持续维护零�
 
 - **清晰的数据边界：** 本地 ASR、Ollama 翻译与本地 TTS 全程在本机内存与磁盘完成，不上传音视频或字幕；使用云端 ASR/TTS 前必须由你主动开启上传授权（云端 ASR 会先在本地用 Silero VAD v5.1.2 切分语音段）；可选错误遥测默认关闭。
 - **免反复弹窗的本地加密凭据库：** macOS 将 API Key 存入仅当前用户可读的应用私有 `XChaCha20-Poly1305` 加密库（使用 `OsRng` 随机密钥与 Nonce），避免系统钥匙串反复弹窗；Windows 与 Linux 使用系统原生凭据服务；明文密钥永不回传前端、永不写入日志。
-- **开源许可与上游致敬：** FinalSub 应用源码遵循 **[MIT 协议](./LICENSE)**。随附的独立 FFmpeg 侧载程序未与主程序链接，以独立子进程形式原样分发并遵循 **GPL-2.0-or-later**（macOS）/ **GPL-3.0-or-later**（Windows/Linux），详见 [FFmpeg 许可与来源说明](./src-tauri/licenses/ffmpeg-NOTICE.md)。项目早期架构灵感源自开源项目 [SmartSub（妙幕）](https://github.com/buxuku/SmartSub)（MIT 协议，Copyright © 2024 Lin Xiaodong），完整第三方依赖声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
+- **开源许可与上游致敬：** FinalSub 公开源码基于 **[AGPL-3.0](./LICENSE)** 开源。如需闭源集成（免除 AGPL-3.0 传染义务），请联系 gravitypoet&#64;icloud.com。随附的独立 FFmpeg 侧载程序未与主程序链接，以独立子进程形式原样分发并遵循 **GPL-2.0-or-later**（macOS）/ **GPL-3.0-or-later**（Windows/Linux），详见 [FFmpeg 许可与来源说明](./src-tauri/licenses/ffmpeg-NOTICE.md)。项目早期架构灵感源自开源项目 [SmartSub（妙幕）](https://github.com/buxuku/SmartSub)（MIT 协议，Copyright © 2024 Lin Xiaodong），完整第三方依赖声明见 [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md)。
 
 ---
 
@@ -139,7 +139,7 @@ FinalSub 核心客户端免费下载、本地无时长限制。持续维护零�
 </details>
 
 <details>
-<summary><strong>从源码构建（macOS / Intel / Windows / Linux）</strong></summary>
+<summary><strong>从源码构建（AGPL-3.0 · macOS / Intel / Windows / Linux）</strong></summary>
 
 完整开发、侧载构建与验收说明见 [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) 与 [docs/tts-dubbing.md](./docs/tts-dubbing.md)。
 

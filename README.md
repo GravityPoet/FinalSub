@@ -112,7 +112,7 @@ If FinalSub saves you recurring SaaS bills or hours of manual editing every mont
 | :---: | :---: |
 | <img src="./docs/sponsors/paypal.jpg" width="210" alt="Sponsor FinalSub via PayPal" /> | <img src="./docs/sponsors/wechat_pay.jpg" width="210" alt="Sponsor FinalSub via WeChat Pay" /> |
 
-**Need team onboarding, custom workflow integration, or priority commercial support?** Open a request on [GitHub Issues](https://github.com/GravityPoet/FinalSub/issues) with your platform and workflow details.
+**Need closed-source commercial licensing (AGPL-3.0 exemption), team onboarding, or priority support?** Contact gravitypoet&#64;icloud.com or open a request on [GitHub Issues](https://github.com/GravityPoet/FinalSub/issues) with your platform and workflow details.
 
 ---
 
@@ -120,7 +120,7 @@ If FinalSub saves you recurring SaaS bills or hours of manual editing every mont
 
 - **Explicit Data Boundaries:** Local ASR, Ollama translation, and local TTS keep all media and text on your Mac. Cloud ASR/TTS require explicit upload consent; Cloud ASR chunks audio locally via bundled Silero VAD v5.1.2 before uploading speech segments. Optional crash telemetry is disabled by default.
 - **Prompt-Free Encrypted Secrets:** On macOS, API keys live in an app-private `XChaCha20-Poly1305` encrypted vault (`OsRng` CSPRNG, owner-only permissions) so you are not nagged by repeated system password popups. Windows and Linux use their native OS credential stores. Plaintext secrets are never returned to the frontend or logged.
-- **Licensing & Credits:** FinalSub's application source is licensed under the **[MIT License](./LICENSE)**. Bundled standalone FFmpeg sidecars are distributed unmodified via subprocess aggregation under **GPL-2.0-or-later** (macOS) / **GPL-3.0-or-later** (Windows/Linux)—see [FFmpeg License Notice](./src-tauri/licenses/ffmpeg-NOTICE.md). Early architectural inspiration came from [SmartSub](https://github.com/buxuku/SmartSub) (MIT License, Copyright © 2024 Lin Xiaodong); full dependency notices live in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+- **Licensing & Credits:** FinalSub's public application source code is open source under **[AGPL-3.0](./LICENSE)**. For closed-source integration without AGPL-3.0 copyleft obligations, contact gravitypoet&#64;icloud.com. Bundled standalone FFmpeg sidecars are distributed unmodified via subprocess aggregation under **GPL-2.0-or-later** (macOS) / **GPL-3.0-or-later** (Windows/Linux)—see [FFmpeg License Notice](./src-tauri/licenses/ffmpeg-NOTICE.md). Early architectural inspiration came from [SmartSub](https://github.com/buxuku/SmartSub) (MIT License, Copyright © 2024 Lin Xiaodong); full dependency notices live in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
 
 ---
 
@@ -139,7 +139,7 @@ If FinalSub saves you recurring SaaS bills or hours of manual editing every mont
 </details>
 
 <details>
-<summary><strong>Build from Source (macOS, Intel, Windows &amp; Linux)</strong></summary>
+<summary><strong>Build from Source (AGPL-3.0 · macOS, Intel, Windows &amp; Linux)</strong></summary>
 
 For full development, sidecar, and verification workflows see [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) and [docs/tts-dubbing.md](./docs/tts-dubbing.md).
 
