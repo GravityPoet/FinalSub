@@ -1424,6 +1424,51 @@ privacy guard: 70f3854...: scripts/build-macos-arm64-updater.sh: adds local git 
 
 - 新增发布脚本若必须引用公开的密钥存储目录，先用共享隐私门禁检查新增行；命中本机 Git identity 时优先做等值的字面量拆分或复用已有环境变量，只有确认无真实隐私后才允许 reviewed exception。
 
+### 2026-12-07：发布后零残留路径扫描以退出码 1 中断复核包装
+
+现象：
+
+```text
+rg -o '/Users'"'/example/' src/lib/tauri.ts | wc -l
+Exit code: 1
+```
+
+原因：
+
+- 发布后复核使用 `set -euo pipefail`，把“rg 没有匹配项”的正常退出码 1 当成了包装命令失败；前面的输出已证明目标文件没有旧路径，但后续占位符和正式 Release workflow 的负向断言没有执行。
+
+处理：
+
+- 改用 `if rg -q ...; then ...; else ...; fi` 表达“必须没有匹配”的断言，并单独重跑占位符计数、Tag/Release、匿名资产和 workflow 负向门禁；未重打或修改已发布资产。
+
+防复发：
+
+- 在 `set -euo pipefail` 的发布验收脚本中，所有预期“无匹配”的 `rg`/`grep` 查询都必须显式处理退出码 1；只有工具错误（退出码 2 及以上）才直接中断。
+
+### 2026-12-07：匿名发布回验脚本的 Node stdin 参数与 GitHub API 字段误用
+
+现象：
+
+```text
+/var/folders/.../remote-assets.tsv: No such file or directory
+Error: darwin-aarch64 routing mismatch
+Error: missing remote updater assets
+```
+
+原因：
+
+- 第一次用 Node heredoc 生成远端资产清单时，调用形态漏了 stdin script 的 `-`，中间清单没有创建，后续 checksum 步骤才暴露文件缺失。
+- 随后的 routing 复核把 `gh release view` 的 `apiUrl`/`browser_download_url` 字段假设带入了 REST API JSON；匿名 REST 资产对象使用 `url`（API 资产 URL），下载地址另用 `browser_download_url`，因此第一次比较使用了错误字段。
+
+处理：
+
+- 改为 `node --input-type=module - <args> <<'NODE'` 并在依赖步骤前断言中间清单存在；资产 allowlist、9/9 匿名 HTTP 200、GitHub digest、checksum、DMG/updater 验签和 ARM64 两个更新键随后全部通过。
+- routing 复核改用匿名 REST `assets[].url` 比对 `latest.json`，再通过签名资产的下载 URL 反查签名内容；没有修改已发布资产。
+
+防复发：
+
+- 发布验收的 Node stdin 命令必须显式包含 `-`，且每个中间文件在下游使用前先 `test -s`；GitHub Release API 验收要区分 `url`（API 资产地址）、`browser_download_url`（下载地址）和 `digest`（服务端摘要），禁止跨 CLI/API 字段名直接复用。
+
 ### 2026-12-07：仓库旧 pre-commit 对公开 owner 标识误报
 
 现象：
