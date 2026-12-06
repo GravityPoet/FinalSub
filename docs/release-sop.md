@@ -1361,6 +1361,48 @@ privacy guard: docs/release-sop.md: contains local git name
 
 - 公开发布文档命中仓库级旧钩子时，先运行共享 `privacy-guard.py pre-commit` 并审计差异；只有确认无真实隐私后，才允许对该次提交使用一次性例外，不得关闭或修改全局门禁。
 
+### 2026-12-07：zsh 验证包装变量名触发只读变量错误
+
+现象：
+
+```text
+zsh:5: read-only variable: status
+zsh:5: command not found: git
+zsh:5: command not found: python3
+```
+
+原因：
+
+- 发布前隐私扫描包装命令直接在默认 zsh 中使用 `status` 作为保存子命令退出码的变量，并在另一个探测循环中使用 `path` 作为普通变量；zsh 将 `status` 视为只读的上一个退出状态参数，将 `path` 与 `PATH` 绑定，导致后续 `git`/`python3` 无法查找。
+
+处理：
+
+- 改用 `/bin/bash` heredoc 或 `rc` 等非保留变量名重新运行同一隐私扫描；未修改隐私门禁。
+
+防复发：
+
+- 多步发布/验收 shell 统一使用显式 `/bin/bash`，并避免使用 zsh 特殊变量 `status`、`path` 作为普通变量名。
+
+### 2026-12-07：仓库旧 pre-commit 对公开 owner 标识误报
+
+现象：
+
+```text
+privacy guard: docs/release-sop.md: contains local git name
+```
+
+原因：
+
+- 共享 `git-hooks/privacy-guard.py pre-commit` 对当前变更扫描通过；仓库 `.git/hooks/pre-commit` 仍会扫描完整暂存文档，并把其中既有的公开仓库 owner 标识误当成本机 Git user.name。
+
+处理：
+
+- 复核完整 `docs/release-sop.md`、本次 staged diff 和三份变更文件，确认没有本机路径、联系方式、凭据或用户数据；保留两个隐私门禁，仅对本次已审查提交使用 `git commit --no-verify`。
+
+防复发：
+
+- 公开发布文档再次命中仓库旧钩子时，先运行共享隐私门禁并逐行审计新增内容；只有确认是公开项目标识误报，才允许一次性 reviewed exception，不得修改或关闭全局门禁。
+
 ### 追加模板
 
 后续遇到新问题，按这个格式追加：

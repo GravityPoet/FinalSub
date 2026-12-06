@@ -101,7 +101,7 @@ export async function saveDialog(options?: SaveDialogOptions): Promise<string | 
   }
 
   if (import.meta.env.DEV) {
-    return options?.defaultPath ?? "/Users/example/Downloads/finalsub-output.srt";
+    return options?.defaultPath ?? "<HOME>/Downloads/finalsub-output.srt";
   }
 
   throw new Error("Tauri dialog runtime is unavailable for save dialog");
@@ -259,33 +259,33 @@ export async function revealItemInDir(path: string | string[]): Promise<void> {
 
 function mockOpenDialogPath(options?: OpenDialogOptions): string {
   if (options?.directory) {
-    return "/Users/example/FinalSub";
+    return "<HOME>/FinalSub";
   }
 
   const extensions = options?.filters?.flatMap((filter) => filter.extensions) ?? [];
   if (extensions.some((ext) => ["mp4", "mov", "mkv", "webm", "avi", "flv", "wmv"].includes(ext))) {
-    return "/Users/example/Movies/demo.mp4";
+    return "<HOME>/Movies/demo.mp4";
   }
   if (extensions.some((ext) => ["srt", "vtt", "ass", "ssa", "lrc"].includes(ext))) {
-    return "/Users/example/Subtitles/demo.srt";
+    return "<HOME>/Subtitles/demo.srt";
   }
   if (extensions.some((ext) => ["wav", "mp3", "m4a", "aac", "flac", "ogg", "opus"].includes(ext))) {
-    return "/Users/example/Audio/demo-dub.wav";
+    return "<HOME>/Audio/demo-dub.wav";
   }
   if (extensions.includes("bin")) {
-    return "/Users/example/Models/ggml-small.bin";
+    return "<HOME>/Models/ggml-small.bin";
   }
   if (extensions.includes("onnx")) {
-    return "/Users/example/Models/sensevoice.onnx";
+    return "<HOME>/Models/sensevoice.onnx";
   }
   if (extensions.includes("txt")) {
-    return "/Users/example/Models/tokens.txt";
+    return "<HOME>/Models/tokens.txt";
   }
   if (extensions.includes("json")) {
-    return "/Users/example/Downloads/finalsub-config.json";
+    return "<HOME>/Downloads/finalsub-config.json";
   }
 
-  return "/Users/example/Downloads/finalsub-demo.file";
+  return "<HOME>/Downloads/finalsub-demo.file";
 }
 
 export interface ParakeetRuntimeInfo { kind: "mlx" | "native"; ready: boolean; preparing: boolean }
@@ -1872,7 +1872,7 @@ let mockVoiceProfilesState: VoiceProfile[] = [
     name: "中文旁白",
     engine: "zipvoice",
     language: "zh",
-    reference_audio_path: "/Users/example/FinalSub/voices/narrator/ref.wav",
+    reference_audio_path: "<HOME>/FinalSub/voices/narrator/ref.wav",
     reference_text: "欢迎使用 FinalSub，这是我的本地旁白音色。",
     source_name: "narrator.wav",
     quality: mockVoiceQuality,
@@ -1887,7 +1887,7 @@ let mockVoiceProfilesState: VoiceProfile[] = [
     name: "Cloud Narrator",
     engine: "elevenlabs",
     language: "en",
-    reference_audio_path: "/Users/example/FinalSub/voices/cloud-narrator/ref.wav",
+    reference_audio_path: "<HOME>/FinalSub/voices/cloud-narrator/ref.wav",
     reference_text: "",
     source_name: null,
     quality: { ...mockVoiceQuality, duration_ms: 0, speech_ms: 0 },
@@ -1924,7 +1924,7 @@ function mockLogDate(timestamp: string): string {
   return `${year}-${month}-${day}`;
 }
 
-function createMockDubbingSession(subtitlePath = "/Users/example/Subtitles/demo.srt"): DubbingSession {
+function createMockDubbingSession(subtitlePath = "<HOME>/Subtitles/demo.srt"): DubbingSession {
   const now = new Date().toISOString();
   const texts = [
     "欢迎来到 FinalSub 配音工作台。",
@@ -1939,7 +1939,7 @@ function createMockDubbingSession(subtitlePath = "/Users/example/Subtitles/demo.
     id: "00000000-0000-4000-8000-000000000401",
     subtitle_path: subtitlePath,
     subtitle_hash: "dev-browser-mock",
-    video_path: "/Users/example/Movies/demo.mp4",
+    video_path: "<HOME>/Movies/demo.mp4",
     cues: texts.map((text, index) => ({
       index,
       start_ms: 1000 + index * 2600,
@@ -1987,7 +1987,7 @@ function currentMockSettings(): Settings {
 
 function mockAbsoluteStoragePath(raw: string): string {
   const trimmed = raw.trim();
-  return trimmed.startsWith("~/") ? `/Users/example/${trimmed.slice(2)}` : trimmed;
+  return trimmed.startsWith("~/") ? `<HOME>/${trimmed.slice(2)}` : trimmed;
 }
 
 function mockResolvedStoragePath(
@@ -2031,7 +2031,7 @@ function mockStorageLayout(): StorageLayout {
     ),
     tts_models: storageRoot
       ? { path: `${storageRoot}/tts-models`, source: "unified-root" }
-      : { path: "/Users/example/Tools/Local-LLM/tts-models", source: "system-default" },
+      : { path: "<HOME>/Tools/Local-LLM/tts-models", source: "system-default" },
     temp_files: temp,
   };
 }
@@ -2054,7 +2054,7 @@ function createMockTtsModels(): TtsModelInfo[] {
         { id: "10", sid: 10, label: "中文女声 08", label_en: "Chinese Female 08", language: "zh", gender: "female" },
       ],
       status: "ready",
-      path: "/Users/example/Local-LLM/tts/kokoro-multi-lang-v1_1",
+      path: "<HOME>/Local-LLM/tts/kokoro-multi-lang-v1_1",
       location: "external",
       missing_files: [],
     },
@@ -2298,7 +2298,7 @@ function createMockTask(): Task {
     id: "00000000-0000-4000-8000-000000000001",
     task_type: "generate-and-translate",
     status: "done",
-    media_path: "/Users/example/Movies/demo.mp4",
+    media_path: "<HOME>/Movies/demo.mp4",
     provided_subtitle_path: null,
     media_name: "demo.mp4",
     engine_id: "parakeet-mlx",
@@ -2316,8 +2316,8 @@ function createMockTask(): Task {
     pipeline: null,
     progress: 1,
     status_message: "已完成",
-    output_path: "/Users/example/Movies/demo.finalsub.zh.srt",
-    output_paths: ["/Users/example/Movies/demo.finalsub.zh.srt"],
+    output_path: "<HOME>/Movies/demo.finalsub.zh.srt",
+    output_paths: ["<HOME>/Movies/demo.finalsub.zh.srt"],
     error: null,
     created_at: now,
     updated_at: now,
@@ -2352,7 +2352,7 @@ function createMockPipelineAfterApproval(): PipelineConfig {
       { kind: "done", status: "pending", progress: 0, message: "", started_at: null, completed_at: null, error: null },
     ],
     current_stage: "dub",
-    subtitle_output_path: "/Users/example/Movies/needs-review.finalsub.zh.srt",
+    subtitle_output_path: "<HOME>/Movies/needs-review.finalsub.zh.srt",
     dubbing_session_id: null,
     dubbed_audio_path: null,
     final_video_path: null,
@@ -2408,7 +2408,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
       return mockVoiceProfilesState;
     case "inspect_voice_source":
       return {
-        path: String(args?.sourcePath ?? "/Users/example/Audio/voice.wav"),
+        path: String(args?.sourcePath ?? "<HOME>/Audio/voice.wav"),
         file_name: String(args?.sourcePath ?? "voice.wav").split(/[\\/]/).pop() ?? "voice.wav",
         duration_ms: 42600,
         default_selection_ms: 8000,
@@ -2421,7 +2421,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
         { start_ms: 12000, end_ms: 14000, text: "间隔过大时不会跨越语境。" },
       ] satisfies VoiceSubtitleCue[];
     case "save_voice_recording":
-      return "/Users/example/Library/Application Support/FinalSub/tts/voice-profiles/.recordings/mock.webm";
+      return "<HOME>/Library/Application Support/FinalSub/tts/voice-profiles/.recordings/mock.webm";
     case "discard_voice_recording":
     case "discard_prepared_voice_sample":
       return undefined;
@@ -2429,7 +2429,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
       const request = args?.request as PrepareVoiceSampleRequest | undefined;
       return {
         token: MOCK_PREPARED_VOICE_ID,
-        audio_path: "/Users/example/Library/Application Support/FinalSub/tts/voice-profiles/.staging/mock/ref.wav",
+        audio_path: "<HOME>/Library/Application Support/FinalSub/tts/voice-profiles/.staging/mock/ref.wav",
         source_name: request?.source_path.split(/[\\/]/).pop() ?? "voice.wav",
         start_ms: request?.start_ms ?? 0,
         duration_ms: request?.duration_ms ?? 8000,
@@ -2446,7 +2446,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
         name: request.name,
         engine: "zipvoice",
         language: request.language,
-        reference_audio_path: "/Users/example/FinalSub/voices/new/ref.wav",
+        reference_audio_path: "<HOME>/FinalSub/voices/new/ref.wav",
         reference_text: request.reference_text,
         source_name: "voice.wav",
         quality: mockVoiceQuality,
@@ -2469,7 +2469,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
         name: request.name,
         engine,
         language: request.language,
-        reference_audio_path: "/Users/example/FinalSub/voices/cloud/ref.wav",
+        reference_audio_path: "<HOME>/FinalSub/voices/cloud/ref.wav",
         reference_text: "",
         source_name: "voice.wav",
         quality: mockVoiceQuality,
@@ -2547,7 +2547,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
       mockVoiceProfilesState = mockVoiceProfilesState.filter((item) => item.id !== args?.id);
       return undefined;
     case "export_voice_profile":
-      return String(args?.outputPath ?? "/Users/example/Downloads/voice.svoice");
+      return String(args?.outputPath ?? "<HOME>/Downloads/voice.svoice");
     case "import_voice_profile": {
       const profile: VoiceProfile = {
         ...mockVoiceProfilesState[0],
@@ -2578,7 +2578,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
           ? {
               ...model,
               status: "ready" as const,
-              path: String(args?.sourcePath ?? "/Users/example/Local-LLM/tts/model"),
+              path: String(args?.sourcePath ?? "<HOME>/Local-LLM/tts/model"),
               location: "external" as const,
               missing_files: [],
             }
@@ -2597,7 +2597,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
       return currentMockTtsModels();
     case "synthesize_local_tts":
       return {
-        output_path: String((args?.request as LocalTtsSynthesisRequest | undefined)?.output_path ?? "/Users/example/FinalSub/preview.wav"),
+        output_path: String((args?.request as LocalTtsSynthesisRequest | undefined)?.output_path ?? "<HOME>/FinalSub/preview.wav"),
         sample_rate: 24000,
         duration_ms: 1460,
       } satisfies TtsSynthesisResult;
@@ -2626,12 +2626,12 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
     case "synthesize_cloud_tts":
     case "test_tts_provider":
       return {
-        output_path: "/Users/example/FinalSub/tts-provider-preview.wav",
+        output_path: "<HOME>/FinalSub/tts-provider-preview.wav",
         sample_rate: 24000,
         duration_ms: 1720,
       } satisfies TtsSynthesisResult;
     case "create_dubbing_session":
-      mockDubbingSessionState = createMockDubbingSession(String(args?.subtitlePath ?? "/Users/example/Subtitles/demo.srt"));
+      mockDubbingSessionState = createMockDubbingSession(String(args?.subtitlePath ?? "<HOME>/Subtitles/demo.srt"));
       return mockDubbingSessionState;
     case "get_dubbing_session":
       mockDubbingSessionState ??= createMockDubbingSession();
@@ -2662,7 +2662,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
       return mockDubbingSessionState;
     }
     case "export_dubbing_subtitle":
-      return String(args?.outputPath ?? "/Users/example/Downloads/demo.finalsub-edited.srt");
+      return String(args?.outputPath ?? "<HOME>/Downloads/demo.finalsub-edited.srt");
     case "write_back_dubbing_subtitle":
       mockDubbingSessionState ??= createMockDubbingSession();
       if (!mockDubbingSessionState.subtitle_dirty) {
@@ -2677,7 +2677,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
       };
       return {
         session: mockDubbingSessionState,
-        backup_path: "/Users/example/Subtitles/demo.finalsub-backup.srt",
+        backup_path: "<HOME>/Subtitles/demo.finalsub-backup.srt",
       } satisfies DubbingSubtitleWriteResult;
     case "synthesize_dubbing_cue": {
       mockDubbingSessionState ??= createMockDubbingSession();
@@ -2705,7 +2705,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
           planned_speed: cueIndex === 1 ? 1.5 : 1.1,
           alignment_action: cueIndex === 1 ? "manual-review" as const : "resynthesized" as const,
           resynthesized: cueIndex !== 1,
-          wav_path: `/Users/example/FinalSub/dubbing/cue-${cueIndex + 1}.wav`,
+          wav_path: `<HOME>/FinalSub/dubbing/cue-${cueIndex + 1}.wav`,
           error: null,
         } : cue),
       };
@@ -2728,7 +2728,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
       mockDubbingSessionState ??= createMockDubbingSession();
       mockDubbingSessionState = {
         ...mockDubbingSessionState,
-        output_path: String(args?.outputPath ?? "/Users/example/Downloads/finalsub-dubbing.wav"),
+        output_path: String(args?.outputPath ?? "<HOME>/Downloads/finalsub-dubbing.wav"),
       };
       return mockDubbingSessionState;
     case "get_model_status":
@@ -2780,7 +2780,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
               { kind: "done", status: "pending", progress: 0, message: "", started_at: null, completed_at: null, error: null },
             ],
             current_stage: "subtitle-review",
-            subtitle_output_path: "/Users/example/Movies/needs-review.finalsub.zh.srt",
+            subtitle_output_path: "<HOME>/Movies/needs-review.finalsub.zh.srt",
             dubbing_session_id: null,
             dubbed_audio_path: null,
             final_video_path: null,
@@ -2923,9 +2923,9 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
     case "import_config_from_path":
       return createMockSettings();
     case "export_config_to_path":
-      return String(args?.outputPath ?? "/Users/example/Downloads/finalsub-config.json");
+      return String(args?.outputPath ?? "<HOME>/Downloads/finalsub-config.json");
     case "export_encrypted_config_to_path":
-      return String(args?.outputPath ?? "/Users/example/Downloads/finalsub-config.encrypted.json");
+      return String(args?.outputPath ?? "<HOME>/Downloads/finalsub-config.encrypted.json");
     case "import_encrypted_config_from_path":
       return createMockSettings();
     case "test_translation":
@@ -2975,12 +2975,12 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
     case "extract_embedded_subtitle":
     case "transcribe_audio":
     case "transcribe_parakeet":
-      return String(args?.outputPath ?? "/Users/example/FinalSub/output.srt");
+      return String(args?.outputPath ?? "<HOME>/FinalSub/output.srt");
     case "burn_subtitle":
     case "generate_subtitle_preview":
       return String(args?.req && typeof args.req === "object" && "output_path" in args.req
         ? args.req.output_path
-        : "/Users/example/Movies/demo-subtitled.mp4");
+        : "<HOME>/Movies/demo-subtitled.mp4");
     case "export_config":
       return JSON.stringify(createMockSettings(), null, 2);
     case "normalize_srt":
@@ -3004,7 +3004,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
         reviewed_at: new Date().toISOString(),
         progress: 0.95,
         status_message: "审核通过，正在继续后续处理…",
-        output_path: "/Users/example/Movies/needs-review.finalsub.zh.srt",
+        output_path: "<HOME>/Movies/needs-review.finalsub.zh.srt",
         pipeline: createMockPipelineAfterApproval(),
       };
     case "approve_tasks":
@@ -3017,7 +3017,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
             reviewed_at: new Date().toISOString(),
             progress: 0.95,
             status_message: "审核通过，正在继续后续处理…",
-            output_path: "/Users/example/Movies/needs-review.finalsub.zh.srt",
+            output_path: "<HOME>/Movies/needs-review.finalsub.zh.srt",
             pipeline: createMockPipelineAfterApproval(),
           }))
         : [];
