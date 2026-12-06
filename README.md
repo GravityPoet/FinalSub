@@ -1,122 +1,171 @@
-## 🌐 [点击这里切换到：中文版 (Chinese Version)](./README_zh.md)
+<h2 align="center">🌐 <a href="./README_zh.md">中文用户：点击查看中文版 README</a></h2>
 
-<p align="center">
-  <img src="./src-tauri/icons/app-icon-source.png" alt="FinalSub Logo" width="120" height="120">
-</p>
+<div align="center">
+  <img src="./src-tauri/icons/app-icon-source.png" alt="FinalSub App Icon" width="88" height="88" />
+  <h1>FinalSub</h1>
+  <p>
+    <strong>Local-first macOS studio for AI subtitles, bilingual translation, and voice-cloned dubbing—built with Rust &amp; Tauri 2 so you skip per-minute SaaS bills and Python setup.</strong>
+  </p>
+  <p>
+    <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><img src="https://img.shields.io/github/v/release/GravityPoet/FinalSub?label=Release&color=7C3AED&style=flat-square" alt="Latest Release" /></a>
+    <a href="https://github.com/GravityPoet/FinalSub/actions/workflows/quality.yml"><img src="https://img.shields.io/github/actions/workflow/status/GravityPoet/FinalSub/quality.yml?branch=main&label=CI&style=flat-square" alt="CI Status" /></a>
+    <a href="#quick-start"><img src="https://img.shields.io/badge/macOS_12%2B-Apple_Silicon-111827?style=flat-square&logo=apple&logoColor=white" alt="macOS 12+ Apple Silicon" /></a>
+  </p>
+  <p>
+    <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download v1.0.15 for macOS (Apple Silicon)</strong></a>
+    &nbsp;&nbsp;·&nbsp;&nbsp;
+    <a href="#sponsor-finalsub"><strong>☕ Sponsor &amp; Priority Support</strong></a>
+  </p>
+</div>
 
-<h1 align="center">FinalSub</h1>
-
-<p align="center">
-  <strong>A local-first workstation for bilingual subtitles and AI dubbing. Run local workflows offline after preparing models and runtimes, with optional cloud services.</strong>
-</p>
-
-<p align="center">
-  <a href="https://github.com/GravityPoet/FinalSub/releases"><img src="https://img.shields.io/github/v/release/GravityPoet/FinalSub?color=7C3AED&style=flat-square" alt="Version"></a>
-  <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-2.0-blue?style=flat-square&color=FFC107" alt="Tauri"></a>
-  <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-blue?style=flat-square&color=0088CC" alt="React 19"></a>
-  <a href="https://rust-lang.org"><img src="https://img.shields.io/badge/Rust-Inside-orange?style=flat-square&color=DE3423" alt="Rust"></a>
-  <a href="https://github.com/GravityPoet/FinalSub/blob/main/LICENSE"><img src="https://img.shields.io/github/license/GravityPoet/FinalSub?style=flat-square&color=10B981" alt="License"></a>
-</p>
-
-<p align="center">
-  🇺🇸 <strong>English</strong> | <a href="./README_zh.md">🇨🇳 中文版</a>
-</p>
-
----
-
-### 💡 The Pain: Why Does FinalSub Exist?
-
-If you've ever tried to subtitle or dub a video, you know the drill:
-1. **Online SaaS tools** charge you per minute. You run out of free credits in a blink, and uploading GBs of video to external servers exposes your unreleased or private footage.
-2. **Traditional open-source scripts** require you to be a command-line magician. Installing Python, managing Conda virtual environments, compiling C++ libraries, and handling FFmpeg configurations is a recipe for errors.
-3. **The Workflow is Broken.** You transcribe in one app, translate in a browser, generate voice in another script, and use Premiere or hand-coded FFmpeg to merge them. 
-
-**FinalSub changes everything.** It is a native, pre-compiled desktop workstation that puts a complete AI production studio on your local machine. No subscription. No cloud uploads. No command-line setup.
+```mermaid
+flowchart LR
+    A["1. Drop Media or Subtitle"] --> B["2. Local / Cloud ASR"]
+    B --> C["3. JSON-Locked Translation"]
+    C --> D["4. Visual Proofread"]
+    D --> E["5. Resumable AI Dubbing"]
+    E --> F["6. FFmpeg Master Export"]
+```
 
 ---
 
-### ⚡ Before vs. After: The Upgrade
+## Why FinalSub Exists
 
-| 😭 Without FinalSub | 😎 With FinalSub |
-| :--- | :--- |
-| **SaaS Bills Drain Your Wallet:** Paying per-minute transcription & translation fees. Heavy creators waste hundreds of dollars a month. | **No local API metering:** Use your Mac's GPU/CPU and Ollama for local translation. The app is free; optional cloud services follow their provider pricing. |
-| **Leaking Intellectual Property:** Uploading corporate videos, confidential interviews, or private vlogs to remote servers. | **A fully local workflow is available:** Local ASR, Ollama translation and local TTS process content on your device. Cloud services send the relevant audio or text to the selected provider. |
-| **Terminal & Dependency Hell:** Installing Python, Homebrew, CUDA, CMake, and Hugging Face dependencies just to run a model. | **Just Unzip & Run:** Pre-packaged universal binaries and FFmpeg sidecars. No terminal setups. No CLI errors. |
-| **Hallucinating Subtitles:** AI translations shift line numbers, drop timestamps, and break sync. | **JSON Schema Locked:** Translation lines are strictly mapped and aligned with glossaries automatically. |
-| **Cluttered App Switching:** Bouncing between transcribers, translator tabs, TTS scripts, and video editors. | **Unified AI Workstation:** Extraction ➔ Transcription ➔ AI Translation ➔ Proofread ➔ AI Dubbing ➔ Composition in one interface. |
+Subtitling and dubbing videos today forces an ugly trade-off. Online SaaS studios charge per minute and demand you upload unreleased footage to third-party servers, while open-source scripts trap you in Python, Conda, CMake, and FFmpeg dependency hell—still leaving you juggling four separate apps from transcription to final render.
 
----
+**FinalSub collapses the entire post-production chain into one ~45 MB native desktop app.** Bundled `Whisper.cpp` (Metal GPU) and static `FFmpeg` sidecars let you transcribe, translate, proofread, dub, and export on your own machine—offline once models are ready, with opt-in cloud engines whenever you need them.
 
-### 🔥 3 Killer Features (Your New AI Superpowers)
+| What Matters | FinalSub | DIY CLI & Python Scripts | Online SaaS Subtitle Tools |
+| :--- | :--- | :--- | :--- |
+| **Ongoing Cost** | **Free app; zero local API metering** (use local GPU + Ollama; pay only for optional cloud APIs you choose) | Free code, high maintenance & debugging time | Recurring monthly subscriptions & per-minute overage fees |
+| **Setup Friction** | **Unzip, approve once, run** (bundled `whisper-cli`, `ffmpeg`, Silero VAD; signed in-app updates) | Install Python, Conda, Homebrew, FFmpeg, model loaders | Fast start, locked into browser uploads & exports |
+| **Data Privacy** | **Local-first on your Mac**; cloud ASR/TTS require explicit upload consent | Local if configured right | Footage uploaded to external servers by default |
+| **Subtitle Reliability** | **JSON-locked batches + multi-glossary hints + targeted partial retries** | Frequent line drops, timestamp drift, manual SRT fixes | Varies; limited glossary control on lower tiers |
+| **Workflow Scope** | **One app:** ASR → Translation → Proofread → AI Dubbing → FFmpeg Export | Stitched across 3–5 separate scripts & video editors | Often splits translation, voice cloning, and video rendering into separate add-ons |
 
-#### 1. Offline-capable Local AI Power (Mac GPU Optimized)
-Run state-of-the-art ASR (Whisper.cpp, SenseVoice, Paraformer) and TTS (Kokoro, VITS, ZipVoice) locally. Whisper.cpp is fully optimized for **macOS Metal GPU acceleration** for blazing-fast transcription. Deep integration with local **Ollama** lets you translate subtitles for free using models like DeepSeek-R1 or Qwen—offline after the model and runtime are ready, with no API key required. Parakeet MLX requires uv and Python dependencies; the model page checks runtime readiness and provides setup, cancellation and retry. Local TTS also requires its model files.
-
-#### 2. Bulletproof AI Translation & Glossary Alignment
-Say goodbye to broken subtitle files caused by LLM hallucinations. FinalSub locks your subtitle structure using strict JSON Schemas. It automatically scans your text against custom Terminology Glossaries, injects context-aware term hints, and matches source-echo similarities. If a translation drifts, it retries and repairs only the affected cues.
-
-#### 3. Complete Video Production Suite (Powered by FFmpeg)
-Go from raw footage to a finished master in minutes. FinalSub features a timeline-linked visual subtitle proofreader. Once proofread, generate timing-aware TTS voiceovers (supporting auto-ducking to lower source volume under dubs). Finally, burn hard subtitles (fully customizable styling) or package soft subtitles into MKV files using built-in high-performance FFmpeg sidecars.
+> **When NOT to use FinalSub:** Skip the prebuilt download for now if you need a ready-to-click installer for **Intel Mac, Windows, or Linux** (public prebuilt releases currently target macOS 12+ Apple Silicon; other platforms require building from source), if you need **Apple-notarized zero-prompt enterprise deployment** immediately (the current channel uses a pinned self-signed certificate), or if you need real-time multi-user cloud editing in a browser.
 
 ---
 
-### 🚀 Get Started in 60 Seconds
+## Three Killer Capabilities
 
-No Python setup is required for the bundled Native engines. On Apple Silicon,
-Parakeet MLX V2 can optionally reuse an existing local cache through `uv`.
+### 1. Local AI Studio with Zero Per-Minute Metering
+**Run speech recognition, translation, and voice synthesis directly on Apple Silicon—offline after downloading models.** FinalSub bundles Metal-accelerated `Whisper.cpp` v1.9.6 alongside native `sherpa-onnx` engines including zero-Python **Parakeet TDT 0.6B V3 (25 languages)**, **SenseVoice**, **Paraformer**, **Qwen3-ASR**, and **FireRedASR2** (20+ Chinese dialects). Pair them with local **Ollama** for free LLM translation and crash-isolated local TTS workers (**Kokoro** 103 voices, **VITS** 174 speakers, **ZipVoice** zero-shot Chinese/English voice cloning). Need cloud scale on a tight deadline? Switch per task to 8 cloud ASR protocols, 19 translation providers (including free auto-fallback), or 5 cloud TTS engines (including ElevenLabs & Volcengine Doubao V3).
 
-1. **Download:** Grab the macOS Universal DMG/App from our [Releases Page](https://github.com/GravityPoet/FinalSub/releases).
-2. **Import:** Drag in your video, audio, or existing subtitle file.
-3. **Run:** Choose the deliverable, confirm the language and subtitle content, then click **"Start processing"**.
+### 2. Sync-Locked Bilingual Translation & Visual Proofreading
+**Stop fixing broken timestamps and inconsistent names after LLM hallucinations.** FinalSub locks cue indices with strict JSON schemas, injects context-matched terms from up to 64 custom glossaries (10,000 entries), checks source-echo similarity, and retries only drifted cues instead of discarding whole files. Review results in a timeline-linked video proofreader with integer-millisecond precision, built-in quality checks, OpenCC Simplified/Traditional conversion, automatic backup recovery, and Bilibili-safe bilingual `SRT` defaults (plus `VTT`, `ASS/SSA`, `LRC`, and `TXT`).
 
-That's it. Watch your high-quality, translated subtitles render in real-time.
-
-The current macOS download uses FinalSub's pinned self-signed certificate while Apple Developer ID distribution is pending. macOS therefore requires manual approval when a newly downloaded build is first opened. Follow the [self-signed macOS install guide](./docs/macos-self-signed-install.md); never install a root certificate or disable Gatekeeper.
+### 3. Resumable AI Dubbing & Studio FFmpeg Composition
+**Go from raw footage—or an existing subtitle file—to a dubbed, styled video master in one queue.** Generate and align up to 10,000 cues per resumable session with per-line voice overrides, reusable `.svoice` voice profiles, and automatic `atempo` timing fit (flagging cues over 1.5× for review). Export directly through bundled static FFmpeg with **sidechain auto-ducking** under voiceovers, visual ASS subtitle style presets, lossless soft-muxed `MKV` or hard-burned `MP4`, VideoToolbox hardware H.264 with automatic CPU fallback, idle-sleep prevention, and optional human review gates before dubbing or final render.
 
 ---
 
-### 🎯 Who Needs This?
+## Quick Start
 
-- 🎬 **Content Creators & YouTubers:** Localize your videos into multiple languages without paying hundreds of dollars to online SaaS platforms.
-- 🧑‍💻 **Developers & Tech Teams:** Protect your source files and build automated subtitle pipelines locally using reusable task recipes.
-- 🔐 **Privacy-First Professionals:** Translate and transcribe confidential interviews, corporate presentations, and legal depositions in a completely air-gapped environment.
-- 🎓 **Educators & Researchers:** Turn lectures and course materials into bilingual videos with guided model and runtime setup.
+**Prerequisites:** macOS 12+ on Apple Silicon (`arm64`), ~45 MB disk space for the app, plus disk space for the local models you choose. No Python, Conda, or Homebrew required for bundled native engines (optional `uv` only if you enable Parakeet MLX V2).
 
----
+1. **Download & verify integrity** — grab `FinalSub-1.0.15-macos-arm64-self-signed.dmg` and its matching `.sha256` file from the [Latest Release](https://github.com/GravityPoet/FinalSub/releases/latest), then verify in Terminal:
 
-### 🛡️ Built on a Rock-Solid Tech Stack
+```bash
+cd ~/Downloads
+shasum -a 256 -c FinalSub-1.0.15-macos-arm64-self-signed.dmg.sha256
+```
 
-- **Desktop Framework:** [Tauri 2.0](https://tauri.app/) (Rust-powered backend, blazing-fast, avoiding Electron's bloat)
-- **Frontend UI:** [React 19](https://react.dev/) + [TypeScript](https://www.typescriptlang.org/) + [TailwindCSS 4.0](https://tailwindcss.com/)
-- **Engines:** [Whisper.cpp](https://github.com/ggerganov/whisper.cpp) (Metal GPU accelerated) + [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) + [FFmpeg 7.x](https://ffmpeg.org/) (Static universal binary sidecar)
-- **Security:** prompt-free encrypted credential vault on macOS; native OS credential stores on Windows and Linux.
+Expected output:
 
----
+```text
+FinalSub-1.0.15-macos-arm64-self-signed.dmg: OK
+```
 
-### 🔒 The Privacy Promise
+2. **Install & approve once** — open the DMG, drag `FinalSub.app` into `/Applications`, and launch it. Because Apple Developer ID notarization is pending, macOS prompts once per fresh DMG install: click **Open Anyway** under **System Settings → Privacy & Security → Security** (full steps & pinned certificate fingerprint in [Self-Signed macOS Install Guide](./docs/macos-self-signed-install.md)). Starting with v1.0.12, future releases update inside the app via signed **Install & Restart**.
+3. **Run your first project** — drop a video, audio, or subtitle file into FinalSub, choose **Generate & Translate** (or **Generate Only** / **Translate Only**), pick your languages and models, and click **Start processing**.
 
-- Local workflows process subtitles, audio and video on your machine. Optional cloud services send the corresponding audio or text to your configured endpoint.
-- Local models process everything in memory and on disk offline.
-- Cloud ASR/TTS require endpoint configuration and explicit upload consent. Cloud ASR segments audio locally with VAD; cloud translation and TTS send text. Optional error telemetry is disabled by default.
-- On macOS, secrets are stored in an app-private XChaCha20-Poly1305 encrypted vault with owner-only permissions, avoiding recurring system password prompts. Windows and Linux use their native credential stores. Plaintext secrets are never returned to the front end or written to logs.
+> **Common quick fix:** If a model download stalls on your network, open **Settings** to configure a mirror or HTTP/HTTPS proxy—FinalSub retries downloads automatically and verifies pinned SHA-256 checksums before installation. Never disable Gatekeeper or install third-party root certificates.
 
 ---
 
-### 🤝 Support & Sponsorship
+## Who Gets the Most Out of FinalSub
 
-Developing and maintaining high-quality universal sidecars, optimizing local engines, and providing a seamless "unzip and run" experience takes thousands of hours. If FinalSub saves you money and time:
+- **YouTube, Bilibili & Course Creators** — Localize long videos into bilingual subtitles or dubbed tracks every week using saved task recipes and style presets, without watching per-minute SaaS credits evaporate.
+- **Privacy-First Professionals & Teams** — Process confidential interviews, legal recordings, product briefings, and unreleased demos strictly on-device with zero mandatory uploads.
+- **Localization & Dubbing Power Users** — Replace fragile multi-tool scripts with a persistent queue, dual human review gates, terminology glossaries, and 10,000-cue resumable dubbing sessions.
 
-- 🌟 Give us a **Star** on GitHub.
-- ☕ **Buy us a coffee** to fuel our development!
+---
+
+## Sponsor FinalSub
+
+FinalSub is free to download and run locally—no paywalls, no artificial minute caps. Maintaining static multi-engine sidecars, upgrading Whisper/sherpa-onnx/FFmpeg, and shipping signed cross-platform builds requires sustained engineering time and paid signing infrastructure.
+
+If FinalSub saves you recurring SaaS bills or hours of manual editing every month, consider sponsoring development. **Sponsorship directly funds three concrete milestones:**
+
+- **Apple Developer ID & Notarization** — removing the first-launch macOS Gatekeeper approval prompt;
+- **Public Signed Windows & Linux Releases** — shipping the CI-validated NSIS `.exe`, `.AppImage`, and `.deb` installers to public Releases;
+- **Continuous Local Engine Maintenance** — keeping Whisper.cpp, Parakeet, Kokoro/ZipVoice, and FFmpeg sidecars current and verified.
 
 | PayPal | WeChat Sponsor |
 | :---: | :---: |
-| <img src="./docs/sponsors/paypal.jpg" width="220" alt="PayPal" /> | <img src="./docs/sponsors/wechat_pay.jpg" width="220" alt="WeChat Sponsor" /> |
+| <img src="./docs/sponsors/paypal.jpg" width="210" alt="Sponsor FinalSub via PayPal" /> | <img src="./docs/sponsors/wechat_pay.jpg" width="210" alt="Sponsor FinalSub via WeChat Pay" /> |
+
+**Need team onboarding, custom workflow integration, or priority commercial support?** Open a request on [GitHub Issues](https://github.com/GravityPoet/FinalSub/issues) with your platform and workflow details.
 
 ---
 
-### ⚖️ Credits & Licenses
+## Privacy, Security & Licensing
 
-- Early architectural concepts were inspired by the open-source project [SmartSub](https://github.com/buxuku/SmartSub) (MIT licensed, Copyright (c) 2024 Lin Xiaodong). Our deepest gratitude!
-- Third-party open-source dependency credits can be found in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
-- FinalSub is licensed under the **MIT License**.
+- **Explicit Data Boundaries:** Local ASR, Ollama translation, and local TTS keep all media and text on your Mac. Cloud ASR/TTS require explicit upload consent; Cloud ASR chunks audio locally via bundled Silero VAD v5.1.2 before uploading speech segments. Optional crash telemetry is disabled by default.
+- **Prompt-Free Encrypted Secrets:** On macOS, API keys live in an app-private `XChaCha20-Poly1305` encrypted vault (`OsRng` CSPRNG, owner-only permissions) so you are not nagged by repeated system password popups. Windows and Linux use their native OS credential stores. Plaintext secrets are never returned to the frontend or logged.
+- **Licensing & Credits:** FinalSub's application source is licensed under the **MIT License**. Bundled standalone FFmpeg sidecars are distributed unmodified via subprocess aggregation under **GPL-2.0-or-later** (macOS) / **GPL-3.0-or-later** (Windows/Linux)—see [FFmpeg License Notice](./src-tauri/licenses/ffmpeg-NOTICE.md). Early architectural inspiration came from [SmartSub](https://github.com/buxuku/SmartSub) (MIT License, Copyright © 2024 Lin Xiaodong); full dependency notices live in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+
+---
+
+## Deep Reference
+
+<details>
+<summary><strong>Full Engine, Provider & Format Matrix</strong></summary>
+
+- **Local ASR (6 model families + Custom CLI):** `Whisper.cpp` v1.9.6 (Large V3 Turbo, Large V3, Medium, Small — Metal GPU), `Parakeet TDT 0.6B V3` (25 languages, native zero-Python `sherpa-onnx 2.0.3`), `Parakeet TDT 0.6B V2` (MLX-first via optional `uv`), `SenseVoice Small` (zh/en/ja/ko/yue), `Paraformer Zh Int8`, `Qwen3-ASR 0.6B Int8`, `FireRedASR2 CTC Int8` (zh/en/Cantonese + 20+ Chinese dialects), plus Custom CLI Command.
+- **Cloud ASR (8 protocols, opt-in):** OpenAI-compatible, ElevenLabs, Deepgram, Gladia, Volcengine, Tencent Cloud, Alibaba Cloud, iFlytek.
+- **Translation (19 providers, 21 target languages / 22 source options):** Local `Ollama`, Free Auto-Fallback (`auto-free`), DeepSeek, Gemini, Qwen, Doubao, Azure OpenAI, SiliconFlow, DeerAPI, Custom OpenAI-compatible, Google, DeepLX, Microsoft Azure, Baidu, Alibaba Cloud, Volcengine, Tencent Cloud, iFlytek, NiuTrans.
+- **Local TTS (3 models, crash-isolated workers):** `Kokoro multi-lang v1.1` (zh/en, 103 voices, 24 kHz), `VITS AIShell3` (zh, 174 speakers, 8 kHz), `ZipVoice distill zh/en` (zero-shot voice cloning, 24 kHz).
+- **Cloud TTS (5 protocols, opt-in):** OpenAI-compatible, Azure Speech, ElevenLabs (with Instant Voice Cloning), Volcengine Doubao V3 (with voice cloning), Edge TTS (no-key free trial; non-commercial notice).
+- **Subtitle & Output Formats:** Import/export `SRT`, `VTT`, `ASS/SSA`, `LRC`; export `TXT`; hard-burned `MP4` / soft-muxed `MKV`; `WAV` / `MP3` dubbed audio; `.svoice` v1 voice profiles.
+
+</details>
+
+<details>
+<summary><strong>Build from Source (macOS, Intel, Windows &amp; Linux)</strong></summary>
+
+For full development, sidecar, and verification workflows see [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md) and [docs/tts-dubbing.md](./docs/tts-dubbing.md).
+
+**Prerequisites:** Node.js 22+, Rust stable toolchain, and platform Tauri 2 prerequisites (Xcode Command Line Tools on macOS; WebKitGTK + libdbus/libkeyutils dev packages on Linux).
+
+```bash
+git clone https://github.com/GravityPoet/FinalSub.git
+cd FinalSub
+npm ci
+npm run build
+```
+
+Run a native Apple Silicon macOS build or verify Rust tests:
+
+```bash
+npm run build:arm64
+cargo test --manifest-path src-tauri/Cargo.toml --lib
+```
+
+</details>
+
+<details>
+<summary><strong>Architecture &amp; Core Tech Stack</strong></summary>
+
+- **Desktop Core:** [Tauri 2](https://tauri.app/) + Rust (`tokio`, `reqwest` with `rustls`, `chacha20poly1305`, `opencc-fmmseg`, `keepawake`)
+- **Frontend UI:** [React 19](https://react.dev/) + TypeScript + Tailwind CSS 4 + trilingual interface (Chinese, English, Japanese)
+- **Bundled Native Runtimes:** [Whisper.cpp](https://github.com/ggml-org/whisper.cpp) `v1.9.6` + [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) `2.0.3` + Silero VAD `v5.1.2` + static [FFmpeg](https://ffmpeg.org/) (`7.1.1` arm64 / `8.0` x86_64)
+
+</details>
+
+---
+
+<p align="center">
+  <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download FinalSub v1.0.15 for macOS (Apple Silicon)</strong></a>
+</p>
