@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../lib/i18n";
 import {
   AlertCircle,
@@ -219,6 +219,7 @@ export default function TranslationPage() {
   const [glossarySaved, setGlossarySaved] = useState(false);
   const [glossaryStatus, setGlossaryStatus] = useState("");
   const [glossaryError, setGlossaryError] = useState("");
+  const secretScopeVersion = useRef(0);
 
   useEffect(() => {
     listTranslationProviders()
@@ -300,6 +301,7 @@ export default function TranslationPage() {
     let active = true;
     if (selectedProviderInfo?.secret_fields) {
       const loadSecrets = async () => {
+        const loadVersion = secretScopeVersion.current;
         const configured: Record<string, boolean> = {};
         const dirty: Record<string, boolean> = {};
         const loadedSecrets: Record<string, string> = {};
@@ -314,7 +316,7 @@ export default function TranslationPage() {
             configured[field] = false;
           }
         }
-        if (!active) return;
+        if (!active || loadVersion !== secretScopeVersion.current) return;
         setSecretConfigured(configured);
         setSecretDirty(dirty);
         setSecrets(loadedSecrets);
@@ -359,7 +361,12 @@ export default function TranslationPage() {
       setError(t("translation.notImplementedSelectError").replace("{name}", selectedProviderName || selectedProvider));
       return;
     }
-    if (!validateSelectedProviderConfig()) return;
+    const scopeVersion = secretScopeVersion.current;
+    if (!(await validateSelectedProviderConfig())) return;
+    if (scopeVersion !== secretScopeVersion.current) {
+      setError(t("translation.configChangedRetry"));
+      return;
+    }
     setSuccessMsg("");
     setError("");
     try {
@@ -391,6 +398,10 @@ export default function TranslationPage() {
 
       if (selectedProviderInfo?.secret_fields) {
         for (const field of selectedProviderInfo.secret_fields) {
+          if (scopeVersion !== secretScopeVersion.current) {
+            setError(t("translation.configChangedRetry"));
+            return;
+          }
           const value = secrets[field]?.trim();
           if (secretDirty[field] && value && value !== "••••••••") {
             await setProviderSecret(selectedProvider, apiUrl.trim(), field, value);
@@ -401,6 +412,10 @@ export default function TranslationPage() {
       const confirmedConfigured: Record<string, boolean> = {};
       const confirmedSecrets: Record<string, string> = {};
       for (const field of selectedProviderInfo?.secret_fields || []) {
+        if (scopeVersion !== secretScopeVersion.current) {
+          setError(t("translation.configChangedRetry"));
+          return;
+        }
         const hasSecret = await hasProviderSecret(selectedProvider, apiUrl.trim(), field);
         confirmedConfigured[field] = hasSecret;
         if (hasSecret) {
@@ -410,6 +425,10 @@ export default function TranslationPage() {
         }
       }
 
+      if (scopeVersion !== secretScopeVersion.current) {
+        setError(t("translation.configChangedRetry"));
+        return;
+      }
       await saveSettingsCmd(updated);
       setSettings(updated);
       setSecretConfigured(confirmedConfigured);
@@ -431,7 +450,12 @@ export default function TranslationPage() {
       setError(t("translation.notImplementedSelectError").replace("{name}", selectedProviderName || selectedProvider));
       return;
     }
-    if (!validateSelectedProviderConfig()) return;
+    const scopeVersion = secretScopeVersion.current;
+    if (!(await validateSelectedProviderConfig())) return;
+    if (scopeVersion !== secretScopeVersion.current) {
+      setError(t("translation.configChangedRetry"));
+      return;
+    }
     setTesting(true);
     setError("");
     setTestResult("");
@@ -464,6 +488,10 @@ export default function TranslationPage() {
         enable_thinking: enableThinking,
       });
 
+      if (scopeVersion !== secretScopeVersion.current) {
+        setError(t("translation.configChangedRetry"));
+        return;
+      }
       if (resp.success) {
         setTestResult(resp.translated_text);
         setTestThinkingStatus(
@@ -490,6 +518,7 @@ export default function TranslationPage() {
     setFetchingModels(true);
     setError("");
     setModelFetchError("");
+    const scopeVersion = secretScopeVersion.current;
     try {
       const parsedCustomHeaders = selectedProviderInfo.is_ai ? parseCustomHeaders() : {};
       const transientSecrets: Record<string, string> = {};
@@ -506,6 +535,7 @@ export default function TranslationPage() {
         transientSecrets["apiKey"] || undefined,
         Object.keys(transientSecrets).length > 0 ? transientSecrets : undefined,
       );
+      if (scopeVersion !== secretScopeVersion.current) return;
       if (models.length === 0) {
         setAvailableModels([]);
         setModelFetchError(t("translation.modelsEmpty"));
@@ -514,6 +544,7 @@ export default function TranslationPage() {
       setAvailableModels(models);
       if (!modelName.trim() && models[0]) setModelName(models[0]);
     } catch (err) {
+      if (scopeVersion !== secretScopeVersion.current) return;
       setModelFetchError(err instanceof Error ? err.message : String(err));
     } finally {
       setFetchingModels(false);
@@ -723,7 +754,7 @@ export default function TranslationPage() {
   const apiProviders = providers.filter((p) => !p.is_ai);
   const aiProviders = providers.filter((p) => p.is_ai);
 
-  const validateSelectedProviderConfig = () => {
+  const validateSelectedProviderConfig = async (): Promise<boolean> => {
     if (!selectedProviderInfo) return true;
     if (selectedProviderInfo.requires_endpoint && !apiUrl.trim()) {
       setError(t("translation.endpointMissing").replace("{name}", providerDisplayName(selectedProviderInfo)));
@@ -734,10 +765,18 @@ export default function TranslationPage() {
       return false;
     }
 
-    const missingSecrets = requiredSecretFields(selectedProviderInfo.id).filter((field) => {
-      const typedValue = secrets[field]?.trim();
-      return !typedValue && !secretConfigured[field];
-    });
+    const missingSecrets: string[] = [];
+    try {
+      for (const field of requiredSecretFields(selectedProviderInfo.id)) {
+        const typedValue = secrets[field]?.trim();
+        if (typedValue && typedValue !== "••••••••") continue;
+        if (await hasProviderSecret(selectedProvider, apiUrl.trim(), field)) continue;
+        missingSecrets.push(field);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
     if (missingSecrets.length > 0) {
       setError(
         t("translation.keyMissing")
@@ -757,6 +796,7 @@ export default function TranslationPage() {
         type="button"
         onClick={() => {
           if (!provider.implemented) {
+            secretScopeVersion.current += 1;
             setSelectedProvider(provider.id);
             setSecretConfigured({});
             setSecretDirty({});
@@ -766,6 +806,7 @@ export default function TranslationPage() {
             setTestResult("");
             return;
           }
+          secretScopeVersion.current += 1;
           setSelectedProvider(provider.id);
           setSecretConfigured({});
           setSecretDirty({});
@@ -837,9 +878,15 @@ export default function TranslationPage() {
                   type="text"
                   value={apiUrl}
                   onChange={(e) => {
+                    secretScopeVersion.current += 1;
                     setApiUrl(e.target.value);
                     setAvailableModels([]);
                     setModelFetchError("");
+                    setSecretConfigured({});
+                    setSecretDirty({});
+                    setSecrets({});
+                    setVisibleSecrets({});
+                    setError("");
                   }}
                   placeholder={
                     selectedProvider === CUSTOM_OPENAI_PROVIDER_ID

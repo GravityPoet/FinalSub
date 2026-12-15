@@ -874,6 +874,7 @@ const zh = {
   "translation.endpointMissing": "{name} 需要填写端点 URL。",
   "translation.modelMissing": "{name} 需要填写模型名称。",
   "translation.keyMissing": "{name} 缺少必要凭据：{secrets}",
+  "translation.configChangedRetry": "配置已在操作期间改变，请重新保存或测试。",
   "translation.testFailed": "翻译失败",
 
   // SubtitleMergePage
@@ -2550,6 +2551,7 @@ const en = {
   "translation.endpointMissing": "Endpoint URL is required for {name}.",
   "translation.modelMissing": "Model name is required for {name}.",
   "translation.keyMissing": "{name} lacks required credentials: {secrets}",
+  "translation.configChangedRetry": "Configuration changed during the operation. Save or test again.",
   "translation.testFailed": "Translation failed",
 
   // SubtitleMergePage
@@ -4223,6 +4225,7 @@ const ja: Record<keyof typeof zh, string> = {
   "translation.endpointMissing": "{name} にはエンドポイント URL が必要です。",
   "translation.modelMissing": "{name} にはモデル名が必要です。",
   "translation.keyMissing": "{name} に必要な認証情報がありません：{secrets}",
+  "translation.configChangedRetry": "操作中に設定が変更されました。もう一度保存またはテストしてください。",
   "translation.testFailed": "翻訳に失敗しました",
   "merge.style.classic": "定番の白文字・黒縁",
   "merge.style.movie": "映画字幕スタイル",
