@@ -434,9 +434,9 @@ export default function TasksPage() {
   };
 
   return (
-    <div className="page-shell space-y-7">
+    <div className="page-shell queue-page space-y-7">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="font-display text-display font-bold tracking-tight text-text-primary">{t("tasks.title")}</h2>
+        <h2 className="whitespace-nowrap font-display text-display font-bold tracking-tight text-text-primary">{t("tasks.title")}</h2>
         <div className="flex flex-wrap items-center gap-3">
           {tasks.length > 0 && (
             <>
@@ -495,7 +495,7 @@ export default function TasksPage() {
       </div>
 
       {tasks.length > 0 && (
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="queue-toolbar flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t("tasks.title")}>
             {([
               ["all", "tasks.filterAll", filterCounts.all],
@@ -563,7 +563,7 @@ export default function TasksPage() {
           <p className="text-sm font-medium text-text-secondary">{t("tasks.noMatchingTasks")}</p>
         </Card>
       ) : (
-        <div className="space-y-4">
+        <div className="task-list space-y-2.5">
           {filteredTasks.map((task) => {
             const isSelected = selectedTaskIds.includes(task.id);
             const reviewStage = task.pipeline?.current_stage;
@@ -589,7 +589,7 @@ export default function TasksPage() {
             return (
               <Card
                 key={task.id}
-                className={`p-5 transition-all duration-150 ${
+                className={`task-card p-4 transition-all duration-150 ${
                   isSelected
                     ? "border-brand bg-brand-subtle/20 shadow-sm"
                     : "border-border-subtle bg-surface"

@@ -710,7 +710,7 @@ export default function DubbingPage() {
   const canExport = Boolean(session && session.cues.length > 0 && doneCount === session.cues.length);
 
   return (
-    <div className="page-shell space-y-6">
+    <div className="page-shell dubbing-workspace space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand">{t("dubbing.eyebrow")}</p>
@@ -972,7 +972,7 @@ export default function DubbingPage() {
             </details>
           </Card>
 
-          <div className="sticky top-3 z-20 rounded-[1.3rem] border border-white/40 bg-surface-card/90 p-3 shadow-lg backdrop-blur-xl">
+          <div className="dubbing-actions sticky top-3 z-20 rounded-[var(--radius-lg)] p-3">
             <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold text-text-primary">{session.subtitle_path}</p>

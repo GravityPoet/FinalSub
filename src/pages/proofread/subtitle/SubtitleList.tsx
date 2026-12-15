@@ -144,7 +144,7 @@ const SubtitleList: React.FC<SubtitleListProps> = ({
   };
 
   return (
-    <div className="h-full flex flex-col bg-surface border border-border-default rounded-xl overflow-hidden shadow-lg">
+    <div className="subtitle-list-panel h-full flex flex-col bg-surface border border-border-default rounded-[var(--radius-md)] overflow-hidden shadow-none">
       {shouldShowTranslation && (
         <div className="flex items-center justify-between px-4 py-2.5 bg-surface-raised border-b border-border-default flex-shrink-0">
           <div className="flex items-center gap-2 text-xs text-text-secondary">

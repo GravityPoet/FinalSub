@@ -53,6 +53,7 @@ const zh = {
   "translation.backupHint": "可选择最多 3 个已配置的同类型服务，按顺序在主服务失败后接替。更换主服务后请检查备用顺序。",
   "translation.noBackup": "不使用备用服务",
   // Navigation
+  "nav.workflow": "工作流",
   "nav.tasks": "新建任务",
   "nav.queue": "任务队列",
   "nav.models": "模型管理",
@@ -1730,6 +1731,7 @@ const en = {
   "translation.backupHint": "Choose up to 3 configured services of the same type. They take over in order after a failure. Check this order when changing the primary service.",
   "translation.noBackup": "No backup",
   // Navigation
+  "nav.workflow": "Workflow",
   "nav.tasks": "New Task",
   "nav.queue": "Queue",
   "nav.models": "Models",
@@ -3406,6 +3408,7 @@ const ja: Record<keyof typeof zh, string> = {
   "translation.backupTitle": "予備翻訳サービス",
   "translation.backupHint": "設定済みの同種サービスを最大 3 件指定できます。失敗後、順番に切り替えます。主サービス変更時は順番を確認してください。",
   "translation.noBackup": "予備なし",
+  "nav.workflow": "ワークフロー",
   "nav.tasks": "新規タスク",
   "nav.queue": "タスクキュー",
   "nav.models": "モデル管理",

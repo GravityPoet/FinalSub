@@ -48,7 +48,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const videoUrl = videoPath ? fileAssetUrl(videoPath) : '';
 
   return (
-    <div className="relative flex flex-shrink-0 flex-col overflow-hidden rounded-xl border border-border-default bg-app-bg shadow-lg">
+    <div className="relative flex flex-shrink-0 flex-col overflow-hidden rounded-[var(--radius-md)] border border-border-default bg-app-bg shadow-none">
       <div className="relative flex aspect-video max-h-[38.5vh] items-center justify-center bg-black">
         {videoUrl ? (
           <video

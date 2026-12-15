@@ -54,7 +54,7 @@ export default function QualityPanel({ subtitles, sourceLanguage, targetLanguage
       if (path) await writeTextFilePath(path, JSON.stringify({ ...report, ignored_issues: (report?.issues.length || 0) - issues.length }, null, 2));
     } catch (failure) { setError(String(failure)); }
   };
-  return <section className="shrink-0 border-b border-border-subtle bg-surface-overlay/35 px-4 py-2" aria-label={t('quality.title')}>
+  return <section className="quality-panel shrink-0 px-3 py-2.5" aria-label={t('quality.title')}>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <button type="button" className="text-sm font-semibold text-text-primary" onClick={() => setOpen(!open)} aria-expanded={open}>{t('quality.title')} · {t('quality.count', { count: issues.length })}</button>
       <Button size="sm" variant="ghost" onClick={() => void exportReport()} disabled={!report}><Download size={13} />{t('quality.export')}</Button>

@@ -10,19 +10,19 @@ export function Button({
   children,
   ...props
 }: ButtonProps) {
-  const base = "inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-full font-semibold transition-all duration-200 ease-out focus:outline-none focus:ring-2 focus:ring-brand/35 disabled:pointer-events-none disabled:opacity-50";
+  const base = "inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg font-semibold transition-colors duration-150 ease-out focus:outline-none focus:ring-2 focus:ring-brand/30 disabled:pointer-events-none disabled:opacity-50";
   
   const variants = {
-    primary: "liquid-primary hover:-translate-y-0.5 hover:shadow-brand-glow active:translate-y-0 active:scale-[0.98]",
-    secondary: "liquid-control text-text-primary hover:-translate-y-0.5 hover:border-border-strong hover:bg-surface-raised active:translate-y-0 active:scale-[0.98]",
-    ghost: "text-text-secondary hover:bg-surface-overlay hover:text-text-primary active:scale-[0.98]",
-    danger: "border border-white/20 bg-danger text-white shadow-sm hover:-translate-y-0.5 hover:bg-danger/90 active:translate-y-0 active:scale-[0.98]",
+    primary: "liquid-primary hover:shadow-brand-glow active:brightness-95",
+    secondary: "liquid-control text-text-primary hover:border-border-strong hover:bg-surface-raised active:bg-surface-overlay",
+    ghost: "text-text-secondary hover:bg-surface-overlay hover:text-text-primary active:bg-surface-overlay",
+    danger: "border border-danger/30 bg-danger text-white shadow-sm hover:bg-danger/90 active:brightness-95",
   };
   
   const sizes = {
-    sm: "min-h-8 px-3 py-1.5 text-sm",
+    sm: "min-h-8 px-3 py-1.5 text-xs",
     md: "min-h-9 px-3.5 py-2 text-sm",
-    lg: "min-h-10 px-4 py-2.5 text-base",
+    lg: "min-h-10 px-4 py-2.5 text-sm",
   };
 
   return (

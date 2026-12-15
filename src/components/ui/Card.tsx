@@ -10,8 +10,8 @@ export function Card({
 }: CardProps) {
   return (
     <div
-      className={`content-panel rounded-[1.4rem] p-5 transition-all duration-200 ${
-        interactive ? "cursor-pointer hover:-translate-y-0.5 hover:border-border-default hover:bg-surface-raised hover:shadow-md" : ""
+      className={`content-panel rounded-[var(--radius-lg)] p-5 transition-colors duration-150 ${
+        interactive ? "cursor-pointer hover:border-border-default hover:bg-surface-raised" : ""
       } ${className}`}
       {...props}
     >

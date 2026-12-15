@@ -297,7 +297,7 @@ export default function ModelsPage() {
   const availableModelsCount = visibleModels.length - installedModels.length;
 
   return (
-    <div className="page-shell space-y-7">
+    <div className="page-shell models-page space-y-7">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="font-display text-display font-bold tracking-tight text-text-primary">{t("models.title")}</h2>
         {activeSection === "local" && (

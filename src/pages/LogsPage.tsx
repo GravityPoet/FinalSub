@@ -198,7 +198,7 @@ export default function LogsPage() {
   };
 
   return (
-    <section className="space-y-5" data-testid="logs-page">
+    <section className="page-shell logs-page space-y-5" data-testid="logs-page">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-brand">{t("logs.eyebrow")}</p>

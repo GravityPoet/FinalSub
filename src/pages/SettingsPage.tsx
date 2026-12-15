@@ -400,7 +400,7 @@ export default function SettingsPage() {
 
   if (!settings) {
     return (
-      <div className="page-shell space-y-6">
+      <div className="page-shell settings-page space-y-6">
         <h2 className="font-display text-display font-bold tracking-tight text-text-primary">{t("settings.title")}</h2>
         {loadError ? <div role="alert" className="space-y-3 rounded-xl border border-danger/20 bg-danger/10 p-4">
           <p>{t("settings.loadFailed")}</p><p className="break-words text-sm text-danger">{loadError}</p>
@@ -418,7 +418,7 @@ export default function SettingsPage() {
   const hasUnsavedChanges = Boolean(savedSnapshot && JSON.stringify(settings) !== savedSnapshot);
 
   return (
-    <div className="page-shell space-y-7 pb-12">
+    <div className="page-shell settings-page space-y-7 pb-12">
       <div className="flex items-center justify-between">
         <h2 className="font-display text-display font-bold tracking-tight text-text-primary">{t("settings.title")}</h2>
         <div className="flex items-center gap-3.5">

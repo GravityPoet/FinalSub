@@ -1,5 +1,5 @@
 import { useMemo, useState, useCallback, useRef, useEffect } from 'react';
-import { ArrowLeft, Check, Save, Loader2, AlertTriangle, Download, Languages, ChevronDown } from 'lucide-react';
+import { ArrowLeft, Check, Save, Loader2, AlertTriangle, Download, Languages, ChevronDown, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { useToast } from './Toast';
 import { Button } from '../../components/ui/Button';
 import { ActionMenu } from '../../components/ui/ActionMenu';
@@ -121,6 +121,7 @@ export default function ProofreadEditor({
   // 外部触发器状态
   const [triggerAiOptimize, setTriggerAiOptimize] = useState(false);
   const [triggerSplit, setTriggerSplit] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
 
   // 冲突挽救确认框状态
   const [showUnsavedDialog, setShowUnsavedDialog] = useState(false);
@@ -350,9 +351,9 @@ export default function ProofreadEditor({
   }
 
   return (
-    <div className="h-full flex flex-col bg-app-bg text-text-primary overflow-hidden relative">
+    <div className="editor-workspace text-text-primary">
       {/* 顶部工具栏 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-4 sm:px-6 bg-surface/50 border-b border-border-subtle flex-shrink-0 backdrop-blur-md">
+      <div className="editor-toolbar flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 sm:px-5">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <Button
             variant="secondary"
@@ -362,11 +363,22 @@ export default function ProofreadEditor({
             <ArrowLeft className="w-4 h-4" />
             {t('proofread.editor.backToList')}
           </Button>
-          <div className="text-sm font-medium text-text-secondary truncate max-w-[min(320px,calc(100vw-4rem))]" title={file.fileName}>
+          <div className="min-w-0 max-w-[min(320px,calc(100vw-4rem))] truncate text-sm font-medium text-text-secondary" title={file.fileName}>
             {file.fileName}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setInspectorOpen((value) => !value)}
+            aria-pressed={inspectorOpen}
+            aria-label={t('quality.title')}
+            title={t('quality.title')}
+          >
+            {inspectorOpen ? <PanelRightClose className="h-4 w-4" /> : <PanelRightOpen className="h-4 w-4" />}
+            <span className="hidden sm:inline">{t('quality.title')}</span>
+          </Button>
           <Button
             variant={isDirty ? 'primary' : 'secondary'}
             onClick={handleSave}
@@ -424,18 +436,11 @@ export default function ProofreadEditor({
       />
 
       {saveBackups.length > 0 && <div className="flex flex-wrap items-center gap-2 px-3 py-2 text-xs text-text-secondary"><span>{t('proofread.standalone.backupReady')}</span><Button variant="ghost" size="sm" onClick={() => { void revealItemInDir(saveBackups[0]).catch((error) => showToast('error', String(error))); }}>{t('proofread.standalone.openBackup')}</Button></div>}
-      {/* 主内容区 */}
-      <QualityPanel subtitles={mergedSubtitles} sourceLanguage={file.sourceLanguage || 'auto'} targetLanguage={file.targetLanguage || 'zh'} bilingual={shouldShowTranslation} onChange={updateSubtitles}
-        onLocate={(index, play) => { handleSubtitleClick(index); if (play && playerRef.current) { playerRef.current.currentTime = Math.max(0, (mergedSubtitles[index]?.startTimeInSeconds || 0) - 0.5); void playerRef.current.play().catch(() => undefined); } }}
-        onSplit={handleSplitClick} onMerge={(index) => handleMergeSubtitles(index, index + 2)} />
-      <div
-        className={`grid gap-4 flex-1 overflow-hidden min-h-0 p-3 sm:p-6 ${
-          hasVideo ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'
-        }`}
-      >
+      {/* 主内容区：预览 / 字幕表 / 可隐藏检查器 */}
+      <div className={`editor-body ${hasVideo ? '' : 'editor-body-no-preview'}`}>
         {/* 左侧：视频播放器和控制区域 */}
         {hasVideo && (
-          <div className="flex flex-col min-h-0 overflow-hidden space-y-4">
+          <div className="editor-preview-pane">
             {/* 视频播放器组件 */}
             <VideoPlayer
               videoPath={videoPath}
@@ -476,8 +481,8 @@ export default function ProofreadEditor({
           </div>
         )}
 
-        {/* 右侧/全屏：字幕列表组件 */}
-        <div className="min-h-0 overflow-hidden">
+        {/* 中间：字幕列表组件 */}
+        <div className="editor-cue-pane">
           <SubtitleList
             mergedSubtitles={mergedSubtitles}
             currentSubtitleIndex={currentSubtitleIndex}
@@ -496,6 +501,14 @@ export default function ProofreadEditor({
             onTimestampChange={handleTimestampChange}
           />
         </div>
+
+        {inspectorOpen && (
+          <aside className="editor-inspector" aria-label={t('quality.title')}>
+            <QualityPanel subtitles={mergedSubtitles} sourceLanguage={file.sourceLanguage || 'auto'} targetLanguage={file.targetLanguage || 'zh'} bilingual={shouldShowTranslation} onChange={updateSubtitles}
+              onLocate={(index, play) => { handleSubtitleClick(index); if (play && playerRef.current) { playerRef.current.currentTime = Math.max(0, (mergedSubtitles[index]?.startTimeInSeconds || 0) - 0.5); void playerRef.current.play().catch(() => undefined); } }}
+              onSplit={handleSplitClick} onMerge={(index) => handleMergeSubtitles(index, index + 2)} />
+          </aside>
+        )}
       </div>
 
       {/* 冲突挽救 Dialog */}

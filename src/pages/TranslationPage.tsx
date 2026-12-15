@@ -838,7 +838,7 @@ export default function TranslationPage() {
   };
 
   return (
-    <div className="page-shell space-y-7 pb-10">
+    <div className="page-shell translation-page space-y-7 pb-10">
       <h2 className="font-display text-display font-bold tracking-tight text-text-primary">{t("translation.title")}</h2>
 
       {/* Provider 选择 */}

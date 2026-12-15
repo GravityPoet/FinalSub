@@ -876,7 +876,7 @@ export default function VoiceProfilesPage() {
   };
 
   return (
-    <div className="page-shell space-y-6">
+    <div className="page-shell voice-page space-y-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">{t("voices.eyebrow")}</p>

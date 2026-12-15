@@ -443,7 +443,7 @@ export default function SubtitleMergePage() {
 
   if (!ready) return <div className="space-y-3 p-4"><h2>{t('merge.title')}</h2>{draftError ? <div role="alert"><p>{t('workspace.loadFailed')}</p><p className="break-words text-sm">{draftError}</p><Button onClick={retry}>{t('common.retry')}</Button></div> : <p>{t('home.loading')}</p>}</div>;
   return (
-    <div className="page-shell space-y-7">
+    <div className="page-shell merge-page space-y-7">
       <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-display text-display font-bold tracking-tight text-text-primary">{t("merge.title")}</h2><Button disabled={processing || previewing || (!videoPath && !subtitlePath && !audioPath && !outputPath)} onClick={() => setConfirmRestart(true)}>{t('merge.restart')}</Button></div>
       {draftError && <p role="alert" className="rounded-xl bg-danger/10 p-3 text-sm text-danger">{t('workspace.saveFailed')} {draftError}</p>}
 

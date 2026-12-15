@@ -47,6 +47,7 @@ export default function Layout() {
   const [toolsOpen, setToolsOpen] = useState(() => toolNavItems.some(({ to }) => location.pathname === to));
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const mobileNavRef = useRef<HTMLElement>(null);
+  const currentNavItem = navItems.find(({ to }) => to === location.pathname) ?? navItems[0];
 
   useEffect(() => {
     const activeItem = mobileNavRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
@@ -96,7 +97,7 @@ export default function Layout() {
   };
 
   return (
-    <div className="app-frame flex min-h-screen flex-col text-text-primary sm:h-screen sm:overflow-hidden sm:flex-row sm:gap-3 sm:p-3">
+    <div className="app-frame flex min-h-screen flex-col text-text-primary sm:h-screen sm:overflow-hidden sm:flex-row">
       <div className="app-atmosphere" aria-hidden="true">
         <span className="ambient-orb ambient-orb-one" />
         <span className="ambient-orb ambient-orb-two" />
@@ -104,18 +105,18 @@ export default function Layout() {
       </div>
 
       <aside
-        className={`liquid-shell relative z-20 w-full shrink-0 border-x-0 border-t-0 sm:flex sm:h-[calc(100vh-1.5rem)] sm:flex-col sm:rounded-[1.75rem] sm:border ${collapsed ? "sm:w-[5.25rem]" : "sm:w-[16rem]"}`}
+        className={`app-sidebar relative z-20 w-full shrink-0 border-x-0 border-t-0 sm:flex sm:h-screen sm:flex-col sm:border-r ${collapsed ? "sm:w-[4.5rem]" : "sm:w-[15rem]"}`}
         data-sidebar-collapsed={collapsed}
       >
         <div
-          className={`flex min-h-[4.5rem] items-center gap-3 border-b border-border-subtle px-4 py-3.5 sm:px-4.5 ${
-            collapsed ? "sm:min-h-[6.75rem] sm:flex-col sm:justify-center sm:gap-1 sm:px-0 sm:py-2" : ""
+          className={`flex min-h-[3.75rem] items-center gap-3 border-b border-border-subtle px-4 py-2.5 ${
+            collapsed ? "sm:min-h-[4.5rem] sm:flex-col sm:justify-center sm:gap-1 sm:px-0 sm:py-2" : ""
           }`}
         >
           <Logo />
           <div className={`min-w-0 flex-1 ${collapsed ? "sm:hidden" : ""}`}>
-            <h1 className="font-display text-[1.05rem] font-bold tracking-[-0.025em] text-text-primary">FinalSub</h1>
-            <p className="mt-1 whitespace-nowrap text-[8.5px] font-semibold uppercase leading-none tracking-[0.11em] text-text-tertiary">
+            <h1 className="font-display text-[0.98rem] font-bold tracking-[-0.02em] text-text-primary">FinalSub</h1>
+            <p className="mt-0.5 whitespace-nowrap text-[9px] font-medium uppercase leading-none tracking-[0.1em] text-text-tertiary">
               Subtitle Studio
             </p>
           </div>
@@ -129,19 +130,19 @@ export default function Layout() {
             {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
           </button>
         </div>
-        <div className={`absolute right-4 top-[1.1rem] z-[55] sm:static sm:block sm:border-b sm:border-border-subtle ${collapsed ? "sm:px-0 sm:py-2.5" : "sm:p-3"}`}>
-          <ActivityCenter compact={collapsed} />
-        </div>
-        <nav className={`hidden gap-1 overflow-x-hidden p-2.5 sm:block sm:min-h-0 sm:flex-1 sm:space-y-1.5 ${collapsed ? "sidebar-nav-collapsed overflow-y-auto sm:px-0 sm:py-3" : "overflow-y-auto sm:p-3"}`}>
+        <nav className={`hidden gap-1 overflow-x-hidden sm:block sm:min-h-0 sm:flex-1 sm:space-y-1 ${collapsed ? "sidebar-nav-collapsed overflow-y-auto sm:px-1.5 sm:py-3" : "overflow-y-auto sm:p-2.5"}`}>
           {collapsed ? navItems.map((item) => renderNavLink(item)) : (
             <>
+              <p className="px-2.5 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-text-tertiary">
+                {t("nav.workflow")}
+              </p>
               {primaryNavItems.map((item) => renderNavLink(item))}
               <details
                 open={toolsOpen}
                 onToggle={(event) => setToolsOpen(event.currentTarget.open)}
-                className="group/tools pt-1"
+                className="group/tools pt-3"
               >
-                <summary className={`flex min-h-10 cursor-pointer list-none items-center gap-3 rounded-[0.9rem] px-2.5 py-2 text-[13px] font-semibold transition hover:bg-surface-overlay hover:text-text-primary ${toolNavItems.some(({ to }) => location.pathname === to) ? "text-brand" : "text-text-secondary"}`}>
+                <summary className={`flex min-h-9 cursor-pointer list-none items-center gap-3 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition hover:bg-surface-overlay hover:text-text-primary ${toolNavItems.some(({ to }) => location.pathname === to) ? "text-brand" : "text-text-secondary"}`}>
                   <span className="nav-icon"><Wrench size={16} /></span>
                   <span className="flex-1">{t("nav.tools")}</span>
                   <ChevronDown size={14} className="text-text-tertiary transition-transform group-open/tools:rotate-180" aria-hidden="true" />
@@ -154,17 +155,30 @@ export default function Layout() {
             </>
           )}
         </nav>
-        <div className={`relative z-10 mt-auto hidden border-t border-border-subtle bg-surface sm:block ${collapsed ? "sm:px-0 sm:py-3.5" : "sm:p-3.5"}`}>
+        <div className={`relative z-10 mt-auto hidden border-t border-border-subtle bg-surface sm:block ${collapsed ? "sm:px-0 sm:py-3" : "sm:p-2.5"}`}>
           <CommandPalette compact={collapsed} />
         </div>
       </aside>
-      <main className="content-scroll relative z-10 min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 pb-24 pt-5 sm:rounded-[1.75rem] sm:px-7 sm:py-6 lg:px-9">
-        <div className="content-stage">
-          <RetainedWorkspace active={location.pathname === "/"}><HomePage /></RetainedWorkspace>
-          <RetainedWorkspace active={location.pathname === "/dubbing"}><DubbingPage /></RetainedWorkspace>
-          <RetainedWorkspace active={location.pathname === "/proofread"}><ProofreadPage /></RetainedWorkspace>
-          <RetainedWorkspace active={location.pathname === "/subtitle-merge"}><SubtitleMergePage /></RetainedWorkspace>
-          <Outlet />
+      <main className="app-main relative z-10 min-h-0 min-w-0 flex-1 overflow-hidden">
+        <header className="app-toolbar flex min-h-[3.75rem] items-center justify-between gap-3 border-b border-border-subtle px-4 py-2.5 sm:px-7 lg:px-9">
+          <div className="min-w-0">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-text-tertiary">FinalSub</p>
+            <h2 className="truncate text-sm font-semibold text-text-primary">{t(currentNavItem.key)}</h2>
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <ActivityCenter />
+            <span className="hidden h-5 w-px bg-border-subtle sm:block" aria-hidden="true" />
+            <span className="hidden text-[11px] text-text-tertiary lg:block">⌘K</span>
+          </div>
+        </header>
+        <div className="content-scroll h-[calc(100vh-3.75rem)] min-h-0 overflow-y-auto overflow-x-hidden px-4 pb-24 pt-5 sm:px-7 sm:py-6 lg:px-9">
+          <div className="content-stage">
+            <RetainedWorkspace active={location.pathname === "/"}><HomePage /></RetainedWorkspace>
+            <RetainedWorkspace active={location.pathname === "/dubbing"}><DubbingPage /></RetainedWorkspace>
+            <RetainedWorkspace active={location.pathname === "/proofread"}><ProofreadPage /></RetainedWorkspace>
+            <RetainedWorkspace active={location.pathname === "/subtitle-merge"}><SubtitleMergePage /></RetainedWorkspace>
+            <Outlet />
+          </div>
         </div>
       </main>
       {mobileMoreOpen && createPortal(
@@ -199,7 +213,7 @@ export default function Layout() {
         </div>,
         document.body,
       )}
-      <nav ref={mobileNavRef} className="liquid-shell liquid-dock fixed inset-x-3 bottom-3 z-50 grid grid-cols-5 gap-1 rounded-[1.4rem] p-1.5 sm:hidden">
+      <nav ref={mobileNavRef} className="liquid-shell liquid-dock fixed inset-x-3 bottom-3 z-50 grid grid-cols-5 gap-1 rounded-xl p-1.5 sm:hidden">
         {mobilePrimaryNavItems.map(({ to, key, icon: Icon }) => {
           const isActive = location.pathname === to;
           return (

@@ -107,10 +107,10 @@ function CommandPalette({ compact = false }: { compact?: boolean }) {
         onClick={() => setOpen(true)}
         title={compact ? `${t("command.open")} (${MOD_KEY}K)` : undefined}
         className={`sidebar-command-trigger liquid-control flex items-center rounded-xl text-xs font-semibold text-text-secondary transition hover:text-text-primary ${compact ? "mx-auto h-11 w-11 justify-center p-0" : "h-10 w-full justify-between px-3"}`}
-        aria-label={t("command.open")}
+        aria-label={compact ? t("command.open") : undefined}
       >
         <span className="flex items-center gap-2"><Command size={14} />{!compact && t("command.open")}</span>
-        {!compact && <kbd className="rounded-md border border-border-subtle bg-surface-overlay px-1.5 py-0.5 font-mono text-[10px] text-text-tertiary">{MOD_KEY}K</kbd>}
+        {!compact && <kbd className="rounded-md border border-border-subtle bg-surface-overlay px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">{MOD_KEY}K</kbd>}
       </button>
       {open && createPortal(
         <div className="fixed inset-0 z-[80] flex items-start justify-center bg-black/50 px-2 pt-[8vh] backdrop-blur-md sm:px-4 sm:pt-[12vh]" role="presentation" onMouseDown={() => setOpen(false)}>
@@ -171,7 +171,7 @@ function CommandPalette({ compact = false }: { compact?: boolean }) {
                       <span className="block truncate whitespace-nowrap text-sm font-semibold text-text-primary">{t(command.label)}</span>
                       <span className="mt-0.5 block truncate text-xs text-text-tertiary">{t(command.hint)}</span>
                     </span>
-                    {shortcut <= 9 && <kbd className="whitespace-nowrap font-mono text-[10px] text-text-tertiary">{MOD_KEY}{shortcut}</kbd>}
+                    {shortcut <= 9 && <kbd className="whitespace-nowrap font-mono text-[10px] text-text-secondary">{MOD_KEY}{shortcut}</kbd>}
                   </button>
                 );
               })}
@@ -242,7 +242,7 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
             ? "mx-auto h-11 w-11 justify-center bg-surface-overlay"
             : "liquid-control h-9 w-9 justify-center shadow-sm sm:h-10 sm:w-full sm:justify-between sm:px-3"
         }`}
-        aria-label={t("activity.title")}
+        aria-label={compact ? (activeCount > 0 ? `${t("activity.title")} ${activeCount}` : t("activity.title")) : undefined}
         aria-expanded={open}
         aria-controls="activity-center-panel"
       >

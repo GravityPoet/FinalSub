@@ -296,7 +296,7 @@ export default function ProofreadPage() {
   if (!ready) return <div className="space-y-3 p-4"><h2>{t('nav.proofread')}</h2>{workspaceError ? <div role="alert"><p>{t('workspace.loadFailed')}</p><p className="break-words text-sm">{workspaceError}</p><Button onClick={retry}>{t('common.retry')}</Button></div> : <p>{t('home.loading')}</p>}</div>;
   return (
     <ToastProvider>
-      <div className="flex h-full flex-col overflow-hidden">
+      <div className="proofread-workspace flex h-full flex-col overflow-hidden">
         {workspaceError && <p role="alert" className="rounded-xl bg-danger/10 p-3 text-sm text-danger">{t('workspace.saveFailed')} {workspaceError}</p>}
         <div className="glass-control mb-5 flex w-fit flex-shrink-0 space-x-2 rounded-xl p-1.5">
           <button
