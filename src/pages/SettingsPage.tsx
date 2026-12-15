@@ -119,7 +119,7 @@ const SettingGroup = ({
       <Icon className="size-5 text-text-secondary" />
       <span className="font-display text-h3 font-semibold text-text-secondary">{title}</span>
     </div>
-    <Card className="divide-y divide-border-subtle overflow-hidden bg-surface p-0">
+    <Card className="divide-y divide-border-subtle overflow-hidden p-0">
       {children}
     </Card>
   </div>

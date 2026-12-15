@@ -1344,7 +1344,7 @@ export default function HomePage() {
       ? (engineId === "cloud-asr" ? t("home.recognitionSummaryCloudReady") : t("home.recognitionSummaryReady"))
       : t("home.recognitionSummaryNeedsSetup"));
   const compactActionBar = (
-    <div className="liquid-control flex items-center gap-3 rounded-[1rem] border border-border-default px-3 py-2.5 shadow-lg backdrop-blur-xl">
+    <div className="task-action-bar flex items-center gap-3 px-3 py-2.5">
       <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${taskReady ? "bg-success" : "bg-warning"}`} aria-hidden="true" />
       <span className={`min-w-0 flex-1 truncate text-xs font-semibold ${taskReady ? "text-success" : "text-text-secondary"}`} title={readinessHint}>
         {readinessHint}

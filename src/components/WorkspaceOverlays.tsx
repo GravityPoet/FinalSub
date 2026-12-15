@@ -236,19 +236,19 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
-        title={compact ? `${t("activity.title")}${activeCount > 0 ? ` (${activeCount})` : ""}` : undefined}
+        title={`${t("activity.title")}${activeCount > 0 ? ` (${activeCount})` : ""}`}
         className={`sidebar-activity-trigger relative flex items-center rounded-xl text-xs font-semibold text-text-secondary transition hover:text-text-primary ${
           compact
             ? "mx-auto h-11 w-11 justify-center bg-surface-overlay"
-            : "liquid-control h-9 w-9 justify-center shadow-sm sm:h-10 sm:w-full sm:justify-between sm:px-3"
+            : "toolbar-activity-trigger liquid-control h-8 w-8 justify-center rounded-md p-0"
         }`}
-        aria-label={compact ? (activeCount > 0 ? `${t("activity.title")} ${activeCount}` : t("activity.title")) : undefined}
+        aria-label={activeCount > 0 ? `${t("activity.title")} ${activeCount}` : t("activity.title")}
         aria-expanded={open}
         aria-controls="activity-center-panel"
       >
         <span className={`flex items-center gap-2 ${activeCount > 0 ? "text-brand" : ""}`}>
           <CircleGauge size={16} />
-          {!compact && <span className="hidden sm:inline">{t("activity.title")}</span>}
+          <span className="sr-only">{t("activity.title")}</span>
         </span>
         {activeCount > 0 && (
           <span

@@ -81,7 +81,7 @@ export default function Layout() {
         to={to}
         title={collapsed ? t(key) : undefined}
         aria-current={isActive ? "page" : undefined}
-        className={`nav-item group relative flex shrink-0 items-center rounded-[0.9rem] text-[13px] font-semibold transition-all duration-200 ${collapsed ? "mx-auto h-11 min-h-11 w-11 justify-center p-0" : `${compact ? "min-h-9" : "min-h-11"} gap-3 px-2.5 py-2`} ${
+        className={`nav-item group relative flex shrink-0 items-center rounded-[var(--radius-sm)] text-[13px] font-medium transition-all duration-200 ${collapsed ? "mx-auto h-10 min-h-10 w-10 justify-center p-0" : `${compact ? "min-h-8" : "min-h-9"} gap-2.5 px-2 py-1.5`} ${
           isActive
             ? "liquid-selected text-text-primary"
             : "text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
@@ -109,21 +109,18 @@ export default function Layout() {
         data-sidebar-collapsed={collapsed}
       >
         <div
-          className={`flex min-h-[3.75rem] items-center gap-3 border-b border-border-subtle px-4 py-2.5 ${
-            collapsed ? "sm:min-h-[4.5rem] sm:flex-col sm:justify-center sm:gap-1 sm:px-0 sm:py-2" : ""
+          className={`flex min-h-[3.25rem] items-center gap-2.5 border-b border-border-subtle px-3 py-2 ${
+            collapsed ? "sm:min-h-[4rem] sm:flex-col sm:justify-center sm:gap-1 sm:px-0 sm:py-2" : ""
           }`}
         >
           <Logo />
           <div className={`min-w-0 flex-1 ${collapsed ? "sm:hidden" : ""}`}>
-            <h1 className="font-display text-[0.98rem] font-bold tracking-[-0.02em] text-text-primary">FinalSub</h1>
-            <p className="mt-0.5 whitespace-nowrap text-[9px] font-medium uppercase leading-none tracking-[0.1em] text-text-tertiary">
-              Subtitle Studio
-            </p>
+            <h1 className="font-display text-[0.9rem] font-semibold tracking-[-0.02em] text-text-primary">FinalSub</h1>
           </div>
           <button
             type="button"
             onClick={toggleCollapsed}
-            className={`sidebar-collapse-toggle hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary sm:flex ${collapsed ? "sm:mx-auto" : ""}`}
+            className={`sidebar-collapse-toggle hidden h-9 w-9 shrink-0 items-center justify-center rounded-md text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary sm:flex ${collapsed ? "sm:mx-auto" : ""}`}
             aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
             title={collapsed ? t("nav.expand") : t("nav.collapse")}
           >
@@ -142,7 +139,7 @@ export default function Layout() {
                 onToggle={(event) => setToolsOpen(event.currentTarget.open)}
                 className="group/tools pt-3"
               >
-                <summary className={`flex min-h-9 cursor-pointer list-none items-center gap-3 rounded-lg px-2.5 py-1.5 text-xs font-semibold transition hover:bg-surface-overlay hover:text-text-primary ${toolNavItems.some(({ to }) => location.pathname === to) ? "text-brand" : "text-text-secondary"}`}>
+                <summary className={`flex min-h-8 cursor-pointer list-none items-center gap-2.5 rounded-md px-2 py-1.5 text-xs font-medium transition hover:bg-surface-overlay hover:text-text-primary ${toolNavItems.some(({ to }) => location.pathname === to) ? "text-brand" : "text-text-secondary"}`}>
                   <span className="nav-icon"><Wrench size={16} /></span>
                   <span className="flex-1">{t("nav.tools")}</span>
                   <ChevronDown size={14} className="text-text-tertiary transition-transform group-open/tools:rotate-180" aria-hidden="true" />
@@ -160,9 +157,8 @@ export default function Layout() {
         </div>
       </aside>
       <main className="app-main relative z-10 min-h-0 min-w-0 flex-1 overflow-hidden">
-        <header className="app-toolbar flex min-h-[3.75rem] items-center justify-between gap-3 border-b border-border-subtle px-4 py-2.5 sm:px-7 lg:px-9">
+        <header className="app-toolbar flex min-h-[3.25rem] items-center justify-between gap-3 border-b border-border-subtle px-4 py-2 sm:px-7 lg:px-9">
           <div className="min-w-0">
-            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-text-tertiary">FinalSub</p>
             <h2 className="truncate text-sm font-semibold text-text-primary">{t(currentNavItem.key)}</h2>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -171,7 +167,7 @@ export default function Layout() {
             <span className="hidden text-[11px] text-text-tertiary lg:block">⌘K</span>
           </div>
         </header>
-        <div className="content-scroll h-[calc(100vh-3.75rem)] min-h-0 overflow-y-auto overflow-x-hidden px-4 pb-24 pt-5 sm:px-7 sm:py-6 lg:px-9">
+        <div className="content-scroll h-[calc(100vh-3.25rem)] min-h-0 overflow-y-auto overflow-x-hidden px-4 pb-24 pt-5 sm:px-7 sm:py-6 lg:px-9">
           <div className="content-stage">
             <RetainedWorkspace active={location.pathname === "/"}><HomePage /></RetainedWorkspace>
             <RetainedWorkspace active={location.pathname === "/dubbing"}><DubbingPage /></RetainedWorkspace>
