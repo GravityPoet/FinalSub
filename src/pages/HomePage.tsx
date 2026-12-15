@@ -2520,7 +2520,7 @@ export default function HomePage() {
         </div>
 
         <aside className="hidden space-y-5 xl:sticky xl:top-0 xl:block">
-          <Card className="relative overflow-hidden p-5">
+          <Card className="summary-card relative overflow-hidden p-5">
             <span className="pipeline-glow" />
             <div className="relative z-10">
               <span className="step-label">{t("home.summaryStep")}</span>

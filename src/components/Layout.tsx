@@ -81,6 +81,7 @@ export default function Layout() {
         to={to}
         title={collapsed ? t(key) : undefined}
         aria-current={isActive ? "page" : undefined}
+        data-nav-key={key}
         className={`nav-item group relative flex shrink-0 items-center rounded-[var(--radius-sm)] text-[13px] font-medium transition-all duration-200 ${collapsed ? "mx-auto h-10 min-h-10 w-10 justify-center p-0" : `${compact ? "min-h-8" : "min-h-9"} gap-2.5 px-2 py-1.5`} ${
           isActive
             ? "liquid-selected text-text-primary"
@@ -116,6 +117,7 @@ export default function Layout() {
           <Logo />
           <div className={`min-w-0 flex-1 ${collapsed ? "sm:hidden" : ""}`}>
             <h1 className="font-display text-[0.9rem] font-semibold tracking-[-0.02em] text-text-primary">FinalSub</h1>
+            <p className="brand-kicker">Subtitle Studio</p>
           </div>
           <button
             type="button"
