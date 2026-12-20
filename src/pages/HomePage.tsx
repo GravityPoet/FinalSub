@@ -1,6 +1,5 @@
 import { getParakeetRuntime, listen, prepareParakeetRuntime, type ParakeetRuntimeInfo } from "../lib/tauri";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import {
   AlertCircle,
@@ -1346,14 +1345,14 @@ export default function HomePage() {
   const compactActionBar = (
     <div className="task-action-bar flex items-center gap-3 px-3 py-2.5">
       <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${taskReady ? "bg-success" : "bg-warning"}`} aria-hidden="true" />
-      <span className={`min-w-0 flex-1 truncate text-xs font-semibold ${taskReady ? "text-success" : "text-text-secondary"}`} title={readinessHint}>
+      <span className={`min-w-0 flex-1 text-xs font-semibold ${taskReady ? "text-success" : "text-text-secondary"}`}>
         {readinessHint}
       </span>
       <Button
         type="button"
         onClick={handleCreate}
         disabled={creating}
-        variant="primary"
+        variant={taskReady ? "primary" : "secondary"}
         size="sm"
         className="shrink-0"
       >
@@ -1369,13 +1368,10 @@ export default function HomePage() {
 
   return (
     <div className="page-shell new-task-page space-y-5">
-      <section className="new-task-header flex flex-col gap-4 px-1 sm:flex-row sm:items-end sm:justify-between">
+      <section className="new-task-header flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 max-w-3xl">
-          <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.14em] text-brand">
-            <Sparkles size={13} />
-            {t("home.workspaceEyebrow")}
-          </div>
-          <h2 className="mt-2 font-display text-[clamp(1.85rem,3.2vw,2.7rem)] font-bold leading-[1.08] tracking-[-0.04em] text-text-primary">
+          <h2 className="flex items-center gap-3 font-display font-bold leading-tight text-text-primary">
+            <span className="studio-mark" aria-hidden="true"><span /><span /><span /></span>
             {t("home.newTask")}
           </h2>
           <p className="mt-1.5 max-w-2xl text-sm leading-6 text-text-secondary">
@@ -1461,61 +1457,68 @@ export default function HomePage() {
         </div>
       )}
 
-      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="new-task-grid grid items-start gap-5">
         <div className="min-w-0 space-y-5">
-          <Card className="new-task-flow-card p-5 sm:p-7">
-            <div className="task-stepper mb-6" aria-label={`${t("home.goalLabel")} → ${t("home.sourceStep")} → ${t("home.summaryStep")}`}>
+          <Card className="new-task-flow-card">
+            <div className="task-stepper mb-5" aria-label={`${t("home.goalLabel")} → ${t("home.sourceStep")} → ${t("home.summaryStep")}`}>
               <span className="task-step task-step-active"><span className="task-step-number">1</span><span>{t("home.goalLabel")}</span></span>
               <span className="task-step-line" aria-hidden="true" />
               <span className={`task-step ${selectedPath ? "task-step-active" : ""}`}><span className="task-step-number">2</span><span>{t("home.sourceStep")}</span></span>
               <span className="task-step-line" aria-hidden="true" />
-              <span className={`task-step ${selectedPath ? "task-step-active" : ""}`}><span className="task-step-number">3</span><span>{t("home.summaryStep")}</span></span>
+              <span className={`task-step ${taskReady ? "task-step-active" : ""}`}><span className="task-step-number">3</span><span>{t("home.summaryStep")}</span></span>
             </div>
 
-            <section className="task-goal-section mb-7" aria-labelledby="task-goal-title">
+            <section className="task-goal-section mb-6" aria-labelledby="task-goal-title">
               <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-                <div>
-                  <p className="step-label">{t("home.goalLabel")}</p>
-                  <h3 id="task-goal-title" className="mt-2 font-display text-[1.3rem] font-bold tracking-[-0.025em] text-text-primary">{t("home.goalTitle")}</h3>
-                </div>
+                <h3 id="task-goal-title" className="font-display text-h2 text-text-primary">{t("home.goalTitle")}</h3>
                 <span className="text-xs text-text-tertiary">{t("home.goalHint")}</span>
               </div>
               <div className="task-goal-grid" role="radiogroup" aria-labelledby="task-goal-title">
-                {taskTypes.map(({ value, labelKey, descKey, icon: Icon }) => {
+                {taskTypes.map(({ value, labelKey, descKey, icon: Icon }, index) => {
                   const selected = taskType === value;
                   return (
                     <button
                       key={value}
                       id={selected ? "task-goal-trigger" : undefined}
                       type="button"
+                      value={value}
                       role="radio"
                       aria-checked={selected}
+                      tabIndex={selected ? 0 : -1}
+                      onKeyDown={(event) => {
+                        if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+                        event.preventDefault();
+                        const delta = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+                        const next = (index + delta + taskTypes.length) % taskTypes.length;
+                        handleTaskTypeChange(taskTypes[next].value);
+                        event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]")[next]?.focus();
+                      }}
                       onClick={() => handleTaskTypeChange(value)}
-                      className={`task-goal-option ${selected ? "task-goal-option-active" : ""}`}
+                      className="task-goal-option"
                     >
                       <span className="task-goal-icon"><Icon size={17} /></span>
                       <span className="min-w-0 flex-1 text-left">
-                        <span className="block text-sm font-semibold text-text-primary">{t(labelKey)}</span>
+                        <span className="flex items-center justify-between gap-1 text-sm font-semibold text-text-primary">
+                          {t(labelKey)}
+                          {selected && <CheckCircle size={15} className="task-goal-check" aria-hidden="true" />}
+                        </span>
                         <span className="mt-1 block text-xs leading-5 text-text-tertiary">{t(descKey)}</span>
                       </span>
-                      {selected && <CheckCircle size={16} className="task-goal-check" aria-hidden="true" />}
                     </button>
                   );
                 })}
               </div>
-              <label htmlFor="task-goal" className="sr-only">{t("home.goalLabel")}</label>
-              <Select id="task-goal" data-testid="task-goal" value={taskType} onChange={(event) => handleTaskTypeChange(event.target.value)} className="sr-only !h-px !w-px">
+              <Select id="task-goal" data-testid="task-goal" aria-label={t("home.goalLabel")} hidden tabIndex={-1} value={taskType} onChange={(event) => handleTaskTypeChange(event.target.value)}>
                 {taskTypes.map((item) => <option key={item.value} value={item.value}>{t(item.labelKey)}</option>)}
               </Select>
             </section>
 
             <div className="min-w-0 space-y-4">
               <div className="min-w-0">
-                <div className="mb-4 flex flex-wrap items-end justify-between gap-2">
-                  <span className="step-label">{t("home.sourceStep")}</span>
+                <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+                  <h3 className="font-display text-h2 text-text-primary">{t("home.importTitle")}</h3>
                   <span className="text-xs text-text-tertiary">{t("home.importHint")}</span>
                 </div>
-                <h3 className="mb-3 font-display text-[1.3rem] font-bold tracking-[-0.025em] text-text-primary">{t("home.importTitle")}</h3>
 
                 <div
                   id="task-source-input"
@@ -1525,7 +1528,7 @@ export default function HomePage() {
                     if (target.closest("button, input, select, a")) return;
                     void handleSelectMedia();
                   }}
-                  className={`file-stage cursor-pointer rounded-[1.3rem] p-4 transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/45 sm:p-5 ${dragActive ? "ring-2 ring-brand/70 bg-brand/10" : ""}`}
+                  className={`file-stage cursor-pointer p-4 transition focus-visible:ring-2 focus-visible:ring-brand/45 sm:p-5 ${dragActive ? "ring-2 ring-brand/70 bg-brand/10" : ""}`}
                   data-testid="source-asset"
                 >
                   <div className="flex flex-wrap items-center gap-4">
@@ -1545,7 +1548,7 @@ export default function HomePage() {
                             ? fileNameFromPath(selectedPath)
                             : (displayedInputKind === "subtitle" ? t("home.selectSubtitleFile") : t("home.selectMediaFile")))}
                       </p>
-                      <p className={`mt-1 font-mono text-xs leading-5 text-text-tertiary ${selectedPath ? "truncate" : ""}`} title={selectedPath || undefined}>
+                      <p className={`mt-1 text-xs leading-5 text-text-tertiary ${selectedPath ? "truncate font-mono" : ""}`} title={selectedPath || undefined}>
                         {selectedPath || t("home.sourcePathHint")}
                       </p>
                     </div>
@@ -2037,11 +2040,7 @@ export default function HomePage() {
             )}
           </Card>
 
-          {createPortal(
-            <div className="fixed inset-x-4 bottom-24 z-40 sm:hidden">{compactActionBar}</div>,
-            document.body,
-          )}
-          <div className="sticky bottom-3 z-30 hidden sm:block xl:!hidden">{compactActionBar}</div>
+          <div className="compact-task-actions sm:sticky sm:top-0 sm:z-30">{compactActionBar}</div>
 
           <Card className="new-task-output-card overflow-hidden p-0">
             <details id="task-output-options" className="group/output">
@@ -2519,12 +2518,10 @@ export default function HomePage() {
           </Card>
         </div>
 
-        <aside className="hidden space-y-5 xl:sticky xl:top-0 xl:block">
+        <aside className="task-summary sticky top-0">
           <Card className="summary-card relative overflow-hidden p-5">
-            <span className="pipeline-glow" />
-            <div className="relative z-10">
-              <span className="step-label">{t("home.summaryStep")}</span>
-              <h3 className="mt-2.5 font-display text-h2 font-bold text-text-primary">{t("home.summaryTitle")}</h3>
+            <div>
+              <h3 className="font-display text-h2 text-text-primary">{t("home.summaryTitle")}</h3>
 
               <dl className="mt-4">
                 <div className="system-row">
@@ -2546,7 +2543,7 @@ export default function HomePage() {
               </dl>
 
               <div className={`mt-4 flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-xs leading-5 ${taskReady ? "border-success/18 bg-success/8 text-success" : "border-warning/18 bg-warning/8 text-warning"}`}>
-                <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${taskReady ? "bg-success shadow-[0_0_10px_color-mix(in_srgb,var(--color-success)_55%,transparent)]" : "bg-warning"}`} />
+                <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${taskReady ? "bg-success" : "bg-warning"}`} />
                 <span>{readinessHint}</span>
               </div>
 
@@ -2557,7 +2554,7 @@ export default function HomePage() {
                   disabled={creating}
                   aria-describedby={modelPrerequisiteHint ? "task-prerequisite-hint" : undefined}
                   title={modelPrerequisiteHint || pipelinePrerequisiteHint || undefined}
-                  variant="primary"
+                  variant={taskReady ? "primary" : "secondary"}
                   size="lg"
                   className="w-full"
                 >

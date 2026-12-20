@@ -232,7 +232,7 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
     .slice(0, 6);
 
   return (
-    <div ref={rootRef} className="relative z-[55] shrink-0 sm:w-full">
+    <div ref={rootRef} className="relative z-[55] shrink-0">
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -240,7 +240,7 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
         className={`sidebar-activity-trigger relative flex items-center rounded-xl text-xs font-semibold text-text-secondary transition hover:text-text-primary ${
           compact
             ? "mx-auto h-11 w-11 justify-center bg-surface-overlay"
-            : "toolbar-activity-trigger liquid-control h-8 w-8 justify-center rounded-md p-0"
+            : "toolbar-activity-trigger liquid-control h-9 min-w-9 justify-center gap-1.5 px-2"
         }`}
         aria-label={activeCount > 0 ? `${t("activity.title")} ${activeCount}` : t("activity.title")}
         aria-expanded={open}
@@ -253,7 +253,7 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
         {activeCount > 0 && (
           <span
             className={`inline-flex min-w-4 items-center justify-center rounded-full bg-brand px-1 text-center text-[10px] font-bold leading-4 text-white ${
-              compact ? "absolute -right-0.5 -top-0.5" : "absolute -right-1 -top-1 sm:static"
+              compact ? "absolute -right-0.5 -top-0.5" : ""
             }`}
           >
             {activeCount}
@@ -265,7 +265,7 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
           id="activity-center-panel"
           role="dialog"
           aria-label={t("activity.title")}
-          className="activity-popover absolute right-0 top-full mt-2 w-[min(21.5rem,calc(100vw-2rem))] border border-border-strong p-3 sm:left-[calc(100%+0.75rem)] sm:right-auto sm:top-0 sm:mt-0"
+          className="activity-popover absolute right-0 top-full mt-2 max-h-[calc(100dvh-13rem)] w-[min(21.5rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain border border-border-strong p-3 sm:max-h-[calc(100dvh-5rem)]"
         >
           <div className="flex items-center justify-between px-1 pb-2">
             <div>
@@ -321,14 +321,14 @@ function Onboarding() {
     }
   };
   return (
-    <div className="pointer-events-none fixed inset-x-3 top-[5.25rem] z-[90] flex justify-center sm:inset-x-6 sm:top-2 sm:justify-end">
-      <Card className="pointer-events-auto relative w-full max-w-[28rem] overflow-hidden border border-brand/25 bg-surface-raised p-3.5 shadow-xl sm:p-4">
+    <div className="mx-auto mb-4 max-w-[88rem]">
+      <Card className="relative border border-brand/25 bg-surface-raised p-3.5 sm:p-4">
         <button type="button" onClick={() => finish()} className="absolute right-2.5 top-2.5 z-20 rounded-lg p-1.5 text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary" aria-label={t("onboarding.skip")}><X size={15} /></button>
         <div className="relative z-10 flex items-center gap-3 pr-6">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/12 text-brand"><Sparkles size={18} /></div>
           <div className="min-w-0 flex-1">
             <h2 className="text-sm font-bold tracking-[-0.015em] text-text-primary">{t("onboarding.welcomeTitle")}</h2>
-            <p className="mt-0.5 text-xs leading-5 text-text-secondary">{t("onboarding.welcomeDesc")}</p>
+            <p className="mt-0.5 text-xs leading-5 text-text-secondary">{t("home.goalLabel")} → {t("home.sourceStep")} → {t("home.summaryStep")}</p>
           </div>
           <Button type="button" onClick={() => finish(true)} variant="primary" size="sm" className="shrink-0">{t("onboarding.start")}</Button>
         </div>

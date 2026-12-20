@@ -94,14 +94,14 @@ const SettingRow = ({
   description?: string;
   children: React.ReactNode;
 }) => (
-  <div className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
+  <div className="flex flex-col gap-3 py-4 lg:flex-row lg:items-center lg:justify-between lg:gap-5">
     <div className="min-w-0">
       <div className="text-base font-semibold text-text-primary">{label}</div>
       {description && (
         <div className="mt-1 text-sm leading-5 text-text-tertiary">{description}</div>
       )}
     </div>
-    <div className="w-full sm:w-auto sm:shrink-0">{children}</div>
+    <div className="min-w-0 w-full lg:w-auto lg:shrink-0">{children}</div>
   </div>
 );
 
@@ -877,7 +877,7 @@ export default function SettingsPage() {
               label={t("settings.whisperCommandLabel")}
               description={t("settings.whisperCommandDesc")}
             >
-              <div className="flex w-full flex-col gap-2 sm:w-[400px] sm:flex-row">
+              <div className="flex w-full flex-col gap-2 sm:flex-row lg:w-[400px]">
                 <Input
                   aria-label={t("settings.whisperCommandLabel")}
                   type="text"

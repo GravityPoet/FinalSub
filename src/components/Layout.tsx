@@ -92,19 +92,12 @@ export default function Layout() {
           <Icon size={16} />
         </span>
         <span className={collapsed ? "sr-only" : ""}>{t(key)}</span>
-        {isActive && <span className="nav-active-rail" aria-hidden="true" />}
       </Link>
     );
   };
 
   return (
-    <div className="app-frame flex min-h-screen flex-col text-text-primary sm:h-screen sm:overflow-hidden sm:flex-row">
-      <div className="app-atmosphere" aria-hidden="true">
-        <span className="ambient-orb ambient-orb-one" />
-        <span className="ambient-orb ambient-orb-two" />
-        <span className="ambient-orb ambient-orb-three" />
-      </div>
-
+    <div className="app-frame flex-col overflow-hidden text-text-primary sm:flex-row">
       <aside
         className={`app-sidebar relative z-20 w-full shrink-0 border-x-0 border-t-0 sm:flex sm:h-screen sm:flex-col sm:border-r ${collapsed ? "sm:w-[4.5rem]" : "sm:w-[15rem]"}`}
         data-sidebar-collapsed={collapsed}
@@ -163,15 +156,14 @@ export default function Layout() {
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold text-text-primary">{t(currentNavItem.key)}</h2>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <ActivityCenter />
-            <span className="hidden h-5 w-px bg-border-subtle sm:block" aria-hidden="true" />
-            <span className="hidden text-[11px] text-text-tertiary lg:block">⌘K</span>
-          </div>
+          <ActivityCenter />
         </header>
-        <div className="content-scroll h-[calc(100vh-3.25rem)] min-h-0 overflow-y-auto overflow-x-hidden px-4 pb-24 pt-5 sm:px-7 sm:py-6 lg:px-9">
+        <div className="content-scroll min-h-0 overflow-y-auto overflow-x-hidden px-4 py-5 sm:py-6">
           <div className="content-stage">
-            <RetainedWorkspace active={location.pathname === "/"}><HomePage /></RetainedWorkspace>
+            <RetainedWorkspace active={location.pathname === "/"}>
+              <WorkspaceOverlays />
+              <HomePage />
+            </RetainedWorkspace>
             <RetainedWorkspace active={location.pathname === "/dubbing"}><DubbingPage /></RetainedWorkspace>
             <RetainedWorkspace active={location.pathname === "/proofread"}><ProofreadPage /></RetainedWorkspace>
             <RetainedWorkspace active={location.pathname === "/subtitle-merge"}><SubtitleMergePage /></RetainedWorkspace>
@@ -211,7 +203,7 @@ export default function Layout() {
         </div>,
         document.body,
       )}
-      <nav ref={mobileNavRef} className="liquid-shell liquid-dock fixed inset-x-3 bottom-3 z-50 grid grid-cols-5 gap-1 rounded-xl p-1.5 sm:hidden">
+      <nav ref={mobileNavRef} className="liquid-shell liquid-dock mx-3 mb-3 grid shrink-0 grid-cols-5 gap-1 rounded-xl p-1.5 sm:hidden">
         {mobilePrimaryNavItems.map(({ to, key, icon: Icon }) => {
           const isActive = location.pathname === to;
           return (
@@ -219,7 +211,7 @@ export default function Layout() {
               key={to}
               to={to}
               aria-current={isActive ? "page" : undefined}
-              className={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-[1rem] px-2 text-[10px] font-semibold transition-all duration-200 ${
+              className={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-[10px] font-semibold transition-colors duration-200 ${
                 isActive
                   ? "liquid-selected text-text-primary"
                   : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary"
@@ -235,13 +227,12 @@ export default function Layout() {
           onClick={() => setMobileMoreOpen(true)}
           aria-expanded={mobileMoreOpen}
           aria-haspopup="dialog"
-          className={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-[1rem] px-2 text-[10px] font-semibold transition-all duration-200 ${mobileMoreOpen || mobileMoreNavItems.some(({ to }) => location.pathname === to) ? "liquid-selected text-text-primary" : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary"}`}
+          className={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-lg px-0.5 text-[10px] font-semibold transition-colors duration-200 ${mobileMoreOpen || mobileMoreNavItems.some(({ to }) => location.pathname === to) ? "liquid-selected text-text-primary" : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary"}`}
         >
           <Wrench size={17} className={mobileMoreOpen || mobileMoreNavItems.some(({ to }) => location.pathname === to) ? "text-brand" : "text-text-tertiary"} />
           <span className="max-w-full truncate">{t("nav.mobileMore")}</span>
         </button>
       </nav>
-      <WorkspaceOverlays />
     </div>
   );
 }
