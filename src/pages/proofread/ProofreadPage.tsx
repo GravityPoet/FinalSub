@@ -296,32 +296,34 @@ export default function ProofreadPage() {
   if (!ready) return <div className="space-y-3 p-4"><h2>{t('nav.proofread')}</h2>{workspaceError ? <div role="alert"><p>{t('workspace.loadFailed')}</p><p className="break-words text-sm">{workspaceError}</p><Button onClick={retry}>{t('common.retry')}</Button></div> : <p>{t('home.loading')}</p>}</div>;
   return (
     <ToastProvider>
-      <div className="proofread-workspace flex h-full flex-col overflow-hidden">
-        {workspaceError && <p role="alert" className="rounded-xl bg-danger/10 p-3 text-sm text-danger">{t('workspace.saveFailed')} {workspaceError}</p>}
-        <div className="glass-control mb-5 flex w-fit flex-shrink-0 space-x-2 rounded-xl p-1.5">
-          <button
-            onClick={() => setActiveTab('new')}
-            className={`flex min-h-10 items-center rounded-lg px-4 py-2 text-sm font-semibold transition-all duration-150 ${
-              activeTab === 'new'
-                ? 'bg-brand text-white shadow-sm'
-                : 'text-text-secondary hover:text-text-primary hover:bg-surface-overlay'
-            }`}
-          >
-            <Plus className="mr-1.5 h-4 w-4" />
-            {t('proofread.newTask')}
-          </button>
-          <button
-            onClick={() => setActiveTab('history')}
-            className={`flex min-h-10 items-center rounded-lg px-4 py-2 text-sm font-semibold transition-all duration-150 ${
-              activeTab === 'history'
-                ? 'bg-brand text-white shadow-sm'
-                : 'text-text-secondary hover:text-text-primary hover:bg-surface-overlay'
-            }`}
-          >
-            <History className="mr-1.5 h-4 w-4" />
-            {t('proofread.historyTasks')}
-          </button>
-        </div>
+      <div className="proofread-workspace mx-auto flex h-full w-full max-w-[84rem] flex-col overflow-hidden">
+        {workspaceError && <p role="alert" className="mb-3 rounded-[12px] bg-danger/10 p-3 text-sm text-danger">{t('workspace.saveFailed')} {workspaceError}</p>}
+        {!(activeTab === 'new' && stage === 'edit') && (
+          <div className="mb-5 flex flex-shrink-0 justify-center">
+            <div className="apple-segmented p-1" role="tablist" aria-label={t('nav.proofread')}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'new'}
+                onClick={() => setActiveTab('new')}
+                className="apple-segment-btn min-h-9 px-4 text-[13px]"
+              >
+                <Plus className="h-4 w-4" />
+                {t('proofread.newTask')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'history'}
+                onClick={() => setActiveTab('history')}
+                className="apple-segment-btn min-h-9 px-4 text-[13px]"
+              >
+                <History className="h-4 w-4" />
+                {t('proofread.historyTasks')}
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
           {activeTab === 'new' ? (

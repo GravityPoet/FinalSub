@@ -199,54 +199,63 @@ export default function ProofreadImport({
   }, [onImportComplete, showToast, t]);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-8 py-8">
-      <div className="text-center mb-10">
-        <h2 className="font-display text-display font-bold tracking-tight text-text-primary">{t('proofread.import.selectMethod')}</h2>
-        <p className="mx-auto mt-2.5 max-w-2xl text-sm leading-6 text-text-secondary">
+    <div className="mx-auto max-w-5xl space-y-7 py-4">
+      <div className="text-center">
+        <h2 className="font-display text-display font-semibold tracking-tight text-text-primary">{t('proofread.import.selectMethod')}</h2>
+        <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-text-secondary">
           {t('proofread.import.selectMethodDesc')}
         </p>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <button
           type="button"
-          className="glass-panel group flex min-h-56 cursor-pointer flex-col items-center justify-center rounded-xl p-5 text-center transition-all duration-150 hover:border-brand hover:bg-surface-raised hover:shadow-brand-glow"
+          className="content-panel group flex min-h-60 cursor-pointer flex-col items-center justify-center rounded-[20px] p-6 text-center transition-all duration-200 hover:-translate-y-1 hover:border-brand/45 hover:shadow-[var(--card-hover-shadow)]"
           onClick={handleImportVideos}
         >
-          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-brand-subtle transition-transform duration-150 group-hover:scale-105">
-            <Video className="h-8 w-8 text-brand" />
+          <div className="drop-medallion mb-5 h-14 w-14 rounded-[16px]">
+            <Video className="h-7 w-7 text-brand" />
           </div>
-          <span className="mb-3 font-display text-h2 font-semibold text-text-primary">{t('proofread.import.importVideos')}</span>
-          <span className="text-sm leading-6 text-text-secondary">
+          <span className="font-display text-base font-semibold text-text-primary">{t('proofread.import.importVideos')}</span>
+          <span className="mt-2 text-xs leading-5 text-text-secondary">
             {t('proofread.import.importVideosDesc')}
           </span>
-        </button>
-
-        <button
-          type="button"
-          className="glass-panel group flex min-h-56 cursor-pointer flex-col items-center justify-center rounded-xl p-5 text-center transition-all duration-150 hover:border-brand hover:bg-surface-raised hover:shadow-brand-glow"
-          onClick={handleImportSubtitles}
-        >
-          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-success/10 transition-transform duration-150 group-hover:scale-105">
-            <FileText className="h-8 w-8 text-success" />
-          </div>
-          <span className="mb-3 font-display text-h2 font-semibold text-text-primary">{t('proofread.import.importSubtitles')}</span>
-          <span className="text-sm leading-6 text-text-secondary">
-            {t('proofread.import.importSubtitlesDesc')}
+          <span className="mt-4 rounded-full border border-border-subtle bg-surface-overlay/75 px-3 py-1 font-mono text-[10px] font-semibold text-text-tertiary">
+            MP4 · MKV · MOV
           </span>
         </button>
 
         <button
           type="button"
-          className="glass-panel group flex min-h-56 cursor-pointer flex-col items-center justify-center rounded-xl p-5 text-center transition-all duration-150 hover:border-brand hover:bg-surface-raised hover:shadow-brand-glow"
+          className="content-panel group flex min-h-60 cursor-pointer flex-col items-center justify-center rounded-[20px] p-6 text-center transition-all duration-200 hover:-translate-y-1 hover:border-success/45 hover:shadow-[var(--card-hover-shadow)]"
+          onClick={handleImportSubtitles}
+        >
+          <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-[16px] border border-success/25 bg-success/12 text-success shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] transition-transform duration-200 group-hover:scale-105">
+            <FileText className="h-7 w-7" />
+          </div>
+          <span className="font-display text-base font-semibold text-text-primary">{t('proofread.import.importSubtitles')}</span>
+          <span className="mt-2 text-xs leading-5 text-text-secondary">
+            {t('proofread.import.importSubtitlesDesc')}
+          </span>
+          <span className="mt-4 rounded-full border border-border-subtle bg-surface-overlay/75 px-3 py-1 font-mono text-[10px] font-semibold text-text-tertiary">
+            SRT · VTT · ASS · LRC
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="content-panel group flex min-h-60 cursor-pointer flex-col items-center justify-center rounded-[20px] p-6 text-center transition-all duration-200 hover:-translate-y-1 hover:border-warning/45 hover:shadow-[var(--card-hover-shadow)]"
           onClick={handleImportFolder}
         >
-          <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-warning/10 transition-transform duration-150 group-hover:scale-105">
-            <FolderOpen className="h-8 w-8 text-warning" />
+          <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-[16px] border border-warning/25 bg-warning/12 text-warning shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] transition-transform duration-200 group-hover:scale-105">
+            <FolderOpen className="h-7 w-7" />
           </div>
-          <span className="mb-3 font-display text-h2 font-semibold text-text-primary">{t('proofread.import.importFolder')}</span>
-          <span className="text-sm leading-6 text-text-secondary">
+          <span className="font-display text-base font-semibold text-text-primary">{t('proofread.import.importFolder')}</span>
+          <span className="mt-2 text-xs leading-5 text-text-secondary">
             {t('proofread.import.importFolderDesc')}
+          </span>
+          <span className="mt-4 rounded-full border border-border-subtle bg-surface-overlay/75 px-3 py-1 font-mono text-[10px] font-semibold text-text-tertiary">
+            BATCH AUTO-MATCH
           </span>
         </button>
       </div>

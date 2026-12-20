@@ -108,34 +108,34 @@ function PipelineRail({ task }: { task: Task }) {
   const { t } = useI18n();
   if (!task.pipeline?.stages?.length) return null;
   return (
-    <div className="mt-4 rounded-xl border border-border-subtle bg-surface-overlay/45 p-3.5" data-testid="task-pipeline-rail">
-      <div className="mb-2.5 flex items-center justify-between gap-3">
-        <p className="text-xs font-bold uppercase tracking-[0.1em] text-text-tertiary">{t("tasks.pipelineProgress")}</p>
+    <div className="mt-3.5 border-t border-border-subtle pt-3" data-testid="task-pipeline-rail">
+      <div className="mb-2 flex items-center justify-between gap-3">
+        <p className="text-[11px] font-semibold text-text-tertiary">{t("tasks.pipelineProgress")}</p>
         {task.status === "review" && <span className="text-xs font-semibold text-warning">{t("tasks.pipelineWaiting")}</span>}
       </div>
-      <ol className="flex min-w-0 flex-wrap items-center gap-2">
+      <ol className="flex min-w-0 flex-wrap items-center gap-1.5">
         {task.pipeline.stages.map((stage, index) => {
           const isCurrent = task.pipeline?.current_stage === stage.kind;
           const color = stage.status === "done"
             ? "border-success/25 bg-success/10 text-success"
             : stage.status === "running"
-              ? "border-brand/30 bg-brand/10 text-brand"
+              ? "border-brand/35 bg-brand-subtle text-brand"
               : stage.status === "review"
                 ? "border-warning/30 bg-warning/10 text-warning"
                 : stage.status === "error"
                   ? "border-danger/30 bg-danger/10 text-danger"
-                  : "border-border-subtle bg-surface-overlay text-text-tertiary";
+                  : "border-border-subtle bg-surface-raised/80 text-text-tertiary";
           return (
-            <li key={stage.kind} className="flex items-center gap-2">
+            <li key={stage.kind} className="flex items-center gap-1.5">
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold ${color} ${isCurrent ? "ring-2 ring-brand/15" : ""}`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${color} ${isCurrent ? "ring-2 ring-brand/20" : ""}`}
                 title={stage.message || undefined}
               >
                 <span className={`h-1.5 w-1.5 rounded-full ${stage.status === "done" ? "bg-success" : stage.status === "running" ? "bg-brand animate-pulse" : stage.status === "review" ? "bg-warning" : stage.status === "error" ? "bg-danger" : "bg-border-strong"}`} />
                 {t(pipelineStageKeys[stage.kind])}
                 {stage.status === "running" && stage.progress > 0 && ` ${Math.round(stage.progress * 100)}%`}
               </span>
-              {index < task.pipeline!.stages!.length - 1 && <span className="text-xs text-border-strong">→</span>}
+              {index < task.pipeline!.stages!.length - 1 && <span className="text-[11px] text-text-tertiary/60">›</span>}
             </li>
           );
         })}
@@ -434,42 +434,91 @@ export default function TasksPage() {
   };
 
   return (
-    <div className="page-shell queue-page space-y-7">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <h2 className="whitespace-nowrap font-display text-display font-bold tracking-tight text-text-primary">{t("tasks.title")}</h2>
-        <div className="flex flex-wrap items-center gap-3">
-          {tasks.length > 0 && (
-            <>
-              <label className="glass-control inline-flex h-9 cursor-pointer select-none items-center gap-2 rounded-xl px-3.5 text-sm font-semibold text-text-secondary transition hover:bg-surface-overlay">
-                <input
-                  type="checkbox"
-                  checked={allDeletableSelected}
-                  disabled={deletableTasks.length === 0}
-                  onChange={handleToggleSelectAll}
-                  className="h-3.5 w-3.5 rounded border-border-default text-brand focus:ring-0 cursor-pointer disabled:opacity-40"
+    <div className="page-shell queue-page space-y-4">
+      {/* Unified Studio Queue Control Bar */}
+      <div className="content-panel flex flex-col gap-3 p-3.5 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {tasks.length > 0 ? (
+            <div className="apple-segmented flex-wrap" role="tablist" aria-label={t("tasks.title")}>
+              {([
+                ["all", "tasks.filterAll", filterCounts.all],
+                ["active", "tasks.filterActive", filterCounts.active],
+                ["review", "tasks.filterReview", filterCounts.review],
+                ["done", "tasks.filterDone", filterCounts.done],
+                ["error", "tasks.filterError", filterCounts.error],
+              ] as const).map(([key, labelKey, count]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={statusFilter === key}
+                  onClick={() => setStatusFilter(key)}
+                  className="apple-segment-btn px-3 py-1.5 text-xs"
+                >
+                  <span>{t(labelKey)}</span>
+                  <span className="font-mono text-[11px] opacity-75">{count}</span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <span className="text-sm font-semibold text-text-secondary">{t("tasks.title")}</span>
+          )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            {tasks.length > 0 && (
+              <div className="relative w-48 sm:w-56">
+                <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary" />
+                <Input
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder={t("tasks.searchPlaceholder")}
+                  className="h-8 rounded-full pl-8 text-xs"
                 />
-                <span>{t("tasks.selectAllDeletable")}</span>
-              </label>
-              <Button
-                type="button"
-                onClick={() => void handleApprove(selectedReviewIds)}
-                disabled={selectedReviewIds.length === 0 || approvingTaskIds.length > 0}
-                size="sm"
-                variant="primary"
-              >
-                <CheckCircle size={14} />
-                <span>{t("tasks.approveSelected") + (selectedReviewIds.length > 0 ? ` (${selectedReviewIds.length})` : "")}</span>
-              </Button>
-              <Button
-                type="button"
-                onClick={() => openDeleteDialog(selectedDeletableIds)}
-                disabled={selectedDeletableIds.length === 0}
-                size="sm"
-                variant="danger"
-              >
-                <Trash2 size={14} />
-                <span>{t("tasks.deleteSelected") + (selectedDeletableIds.length > 0 ? ` (${selectedDeletableIds.length})` : "")}</span>
-              </Button>
+              </div>
+            )}
+            <Button onClick={refresh} variant="secondary" size="sm">
+              <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+              <span>{t("tasks.refresh")}</span>
+            </Button>
+          </div>
+        </div>
+
+        {tasks.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
+            <label className="inline-flex h-8 cursor-pointer select-none items-center gap-2 rounded-lg px-2 text-xs font-semibold text-text-secondary transition hover:bg-surface-overlay/70">
+              <input
+                type="checkbox"
+                checked={allDeletableSelected}
+                disabled={deletableTasks.length === 0}
+                onChange={handleToggleSelectAll}
+                className="h-3.5 w-3.5 cursor-pointer rounded border-border-default accent-brand disabled:opacity-40"
+              />
+              <span>{t("tasks.selectAllDeletable")}</span>
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedReviewIds.length > 0 && (
+                <Button
+                  type="button"
+                  onClick={() => void handleApprove(selectedReviewIds)}
+                  disabled={approvingTaskIds.length > 0}
+                  size="sm"
+                  variant="primary"
+                >
+                  <CheckCircle size={13} />
+                  <span>{t("tasks.approveSelected")} ({selectedReviewIds.length})</span>
+                </Button>
+              )}
+              {selectedDeletableIds.length > 0 && (
+                <Button
+                  type="button"
+                  onClick={() => openDeleteDialog(selectedDeletableIds)}
+                  size="sm"
+                  variant="danger"
+                >
+                  <Trash2 size={13} />
+                  <span>{t("tasks.deleteSelected")} ({selectedDeletableIds.length})</span>
+                </Button>
+              )}
               {completedTaskIds.length > 0 && (
                 <Button
                   type="button"
@@ -477,61 +526,14 @@ export default function TasksPage() {
                   size="sm"
                   variant="ghost"
                 >
-                  <Trash2 size={14} />
+                  <Trash2 size={13} />
                   <span>{t("tasks.clearCompleted", { count: completedTaskIds.length })}</span>
                 </Button>
               )}
-            </>
-          )}
-          <Button
-            onClick={refresh}
-            variant="secondary"
-            size="sm"
-          >
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            <span>{t("tasks.refresh")}</span>
-          </Button>
-        </div>
+            </div>
+          </div>
+        )}
       </div>
-
-      {tasks.length > 0 && (
-        <div className="queue-toolbar flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={t("tasks.title")}>
-            {([
-              ["all", "tasks.filterAll", filterCounts.all],
-              ["active", "tasks.filterActive", filterCounts.active],
-              ["review", "tasks.filterReview", filterCounts.review],
-              ["done", "tasks.filterDone", filterCounts.done],
-              ["error", "tasks.filterError", filterCounts.error],
-            ] as const).map(([key, labelKey, count]) => (
-              <button
-                key={key}
-                type="button"
-                role="tab"
-                aria-selected={statusFilter === key}
-                onClick={() => setStatusFilter(key)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-                  statusFilter === key
-                    ? "border-brand/35 bg-brand/12 text-brand"
-                    : "border-border-subtle bg-surface-overlay/50 text-text-secondary hover:border-border-default hover:text-text-primary"
-                }`}
-              >
-                <span>{t(labelKey)}</span>
-                <span className="font-mono text-[11px] opacity-80">{count}</span>
-              </button>
-            ))}
-          </div>
-          <div className="relative w-full sm:w-64">
-            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary" />
-            <Input
-              value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder={t("tasks.searchPlaceholder")}
-              className="h-9 pl-8 text-xs"
-            />
-          </div>
-        </div>
-      )}
 
       {actionError && (
         <div className="rounded-xl border border-danger/20 bg-danger/10 px-3.5 py-3 text-sm text-danger" role="alert">
@@ -744,14 +746,14 @@ export default function TasksPage() {
                 )}
                 {task.status === "error" && !task.quality_report && <Button size="sm" variant="ghost" onClick={() => navigate(`/proofread?task=${encodeURIComponent(task.id)}`)}>{t("quality.open")}</Button>}
                 {(task.status === "review" || artifactPaths.length > 0) && (
-                  <div className="mt-4 space-y-3 rounded-xl border border-border-subtle bg-surface-overlay p-3.5 text-sm">
+                  <div className="mt-3.5 space-y-2.5 border-t border-border-subtle pt-3.5 text-sm">
                     {task.status === "review" && (
-                      <div className="flex flex-col gap-3 rounded-xl border border-warning/20 bg-warning/10 p-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex flex-col gap-3 rounded-[12px] border border-warning/25 bg-warning/[0.08] px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
                         <div className="flex min-w-0 items-start gap-2.5">
-                          <AlertCircle size={16} className="mt-0.5 shrink-0 text-warning" />
+                          <AlertCircle size={15} className="mt-0.5 shrink-0 text-warning" />
                           <div>
-                            <p className="font-semibold text-text-primary">{reviewTitle}</p>
-                            <p className="mt-1 text-xs leading-5 text-text-secondary">{reviewDescription}</p>
+                            <p className="text-[13px] font-semibold text-text-primary">{reviewTitle}</p>
+                            <p className="mt-0.5 text-xs leading-5 text-text-secondary">{reviewDescription}</p>
                           </div>
                         </div>
                         <div className="flex shrink-0 flex-wrap gap-2">
@@ -762,7 +764,7 @@ export default function TasksPage() {
                               variant="secondary"
                               size="sm"
                             >
-                              <FileEdit size={14} />
+                              <FileEdit size={13} />
                               {t("tasks.openProofread")}
                             </Button>
                           )}
@@ -773,7 +775,7 @@ export default function TasksPage() {
                               variant="secondary"
                               size="sm"
                             >
-                              <AudioLines size={14} />
+                              <AudioLines size={13} />
                               {t("tasks.openDubbingWorkbench")}
                             </Button>
                           )}
@@ -784,7 +786,7 @@ export default function TasksPage() {
                             variant="primary"
                             size="sm"
                           >
-                            <CheckCircle size={14} />
+                            <CheckCircle size={13} />
                             {approvingTaskIds.includes(task.id)
                               ? t("tasks.approving")
                               : (needsAlignmentReview
@@ -794,16 +796,16 @@ export default function TasksPage() {
                         </div>
                       </div>
                     )}
-                    <div className="space-y-2.5">
+                    <div className="divide-y divide-border-subtle">
                       {artifactPaths.map((artifact) => (
-                        <div key={`${artifact.label}-${artifact.path}`} className="flex flex-col gap-2 rounded-lg border border-border-subtle bg-surface px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                        <div key={`${artifact.label}-${artifact.path}`} className="flex flex-col gap-2 py-2 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
                           <div className="min-w-0">
-                            <p className="text-[10px] font-bold uppercase tracking-[0.08em] text-text-tertiary">{artifact.label}</p>
-                            <p className="mt-1 truncate font-mono text-xs font-semibold text-text-secondary" title={artifact.path}>{artifact.path}</p>
+                            <p className="text-[10px] font-semibold uppercase tracking-[0.06em] text-text-tertiary">{artifact.label}</p>
+                            <p className="mt-0.5 truncate font-mono text-xs text-text-secondary" title={artifact.path}>{artifact.path}</p>
                           </div>
-                          <div className="flex shrink-0 gap-2">
+                          <div className="flex shrink-0 gap-1.5">
                             <Button type="button" onClick={() => handleOpenFile(artifact.path)} variant="secondary" size="sm">{t("tasks.openOutputFile")}</Button>
-                            <Button type="button" onClick={() => handleOpenFolder(artifact.path)} variant="secondary" size="sm">{t("tasks.openOutputDir")}</Button>
+                            <Button type="button" onClick={() => handleOpenFolder(artifact.path)} variant="ghost" size="sm">{t("tasks.openOutputDir")}</Button>
                           </div>
                         </div>
                       ))}

@@ -7,11 +7,11 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
     return (
       <input
         ref={ref}
-        className={`surface-control h-9 w-full rounded-lg px-3 py-1.5 text-sm text-text-primary placeholder:text-text-tertiary transition duration-150 focus:outline-none disabled:opacity-50 ${className}`}
+        className={`surface-control h-9 w-full rounded-[10px] px-3 py-1.5 text-[13px] text-text-primary placeholder:text-text-tertiary focus:outline-none disabled:opacity-50 ${className}`}
         {...props}
       />
     );
-  }
+  },
 );
 Input.displayName = "Input";
 
@@ -22,13 +22,13 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(
     return (
       <select
         ref={ref}
-        className={`surface-control h-9 w-full rounded-lg px-3 py-1.5 text-sm text-text-primary transition duration-150 focus:outline-none disabled:opacity-50 ${className}`}
+        className={`surface-control h-9 w-full rounded-[10px] px-3 py-1.5 text-[13px] text-text-primary focus:outline-none disabled:opacity-50 ${className}`}
         {...props}
       >
         {children}
       </select>
     );
-  }
+  },
 );
 Select.displayName = "Select";
 
@@ -39,10 +39,10 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(
     return (
       <textarea
         ref={ref}
-        className={`surface-control w-full rounded-lg px-3 py-2 text-sm text-text-primary placeholder:text-text-tertiary transition duration-150 focus:outline-none disabled:opacity-50 ${className}`}
+        className={`surface-control w-full rounded-[10px] px-3 py-2 text-[13px] text-text-primary placeholder:text-text-tertiary focus:outline-none disabled:opacity-50 ${className}`}
         {...props}
       />
     );
-  }
+  },
 );
 Textarea.displayName = "Textarea";

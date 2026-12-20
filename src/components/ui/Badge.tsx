@@ -8,14 +8,15 @@ export function Badge({
   children,
   ...props
 }: BadgeProps) {
-  const base = "inline-flex items-center rounded-md border px-2 py-1 text-[11px] font-semibold leading-none transition-colors";
-  
+  const base =
+    "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold leading-none tracking-[-0.005em] transition-colors";
+
   const variants = {
-    default: "bg-surface-overlay border-border-default text-text-secondary",
-    success: "bg-success/10 border-success/20 text-success",
-    warning: "bg-warning/10 border-warning/20 text-warning",
-    danger: "bg-danger/10 border-danger/20 text-danger",
-    info: "bg-info/10 border-info/20 text-info",
+    default: "bg-surface-overlay/85 border-border-subtle text-text-secondary",
+    success: "bg-success/12 border-success/24 text-success",
+    warning: "bg-warning/12 border-warning/26 text-warning",
+    danger: "bg-danger/12 border-danger/26 text-danger",
+    info: "bg-info/12 border-info/24 text-info",
   };
 
   return (

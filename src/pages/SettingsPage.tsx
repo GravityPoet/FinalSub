@@ -31,6 +31,7 @@ import {
 } from "../lib/tauri";
 
 import { Button } from "../components/ui/Button";
+import { Badge } from "../components/ui/Badge";
 import { Input, Select } from "../components/ui/Input";
 import { Card } from "../components/ui/Card";
 import { Modal } from "../components/ui/Modal";
@@ -94,11 +95,11 @@ const SettingRow = ({
   description?: string;
   children: React.ReactNode;
 }) => (
-  <div className="flex flex-col gap-3 py-4 lg:flex-row lg:items-center lg:justify-between lg:gap-5">
+  <div className="flex flex-col gap-3 py-3.5 lg:flex-row lg:items-center lg:justify-between lg:gap-5">
     <div className="min-w-0">
-      <div className="text-base font-semibold text-text-primary">{label}</div>
+      <div className="text-sm font-semibold text-text-primary">{label}</div>
       {description && (
-        <div className="mt-1 text-sm leading-5 text-text-tertiary">{description}</div>
+        <div className="mt-0.5 text-xs leading-5 text-text-tertiary">{description}</div>
       )}
     </div>
     <div className="min-w-0 w-full lg:w-auto lg:shrink-0">{children}</div>
@@ -114,10 +115,10 @@ const SettingGroup = ({
   title: string;
   children: React.ReactNode;
 }) => (
-  <div className="space-y-2.5">
-    <div className="mb-2 flex items-center gap-2 px-1">
-      <Icon className="size-5 text-text-secondary" />
-      <span className="font-display text-h3 font-semibold text-text-secondary">{title}</span>
+  <div className="space-y-2">
+    <div className="settings-group-header">
+      <Icon className="size-4 text-brand" />
+      <span>{title}</span>
     </div>
     <Card className="divide-y divide-border-subtle overflow-hidden p-0">
       {children}
@@ -418,60 +419,60 @@ export default function SettingsPage() {
   const hasUnsavedChanges = Boolean(savedSnapshot && JSON.stringify(settings) !== savedSnapshot);
 
   return (
-    <div className="page-shell settings-page space-y-7 pb-12">
-      <div className="flex items-center justify-between">
-        <h2 className="font-display text-display font-bold tracking-tight text-text-primary">{t("settings.title")}</h2>
-        <div className="flex items-center gap-3.5">
+    <div className="page-shell settings-page settings-shell space-y-5 pb-12">
+      {/* Compact macOS Settings Action Bar */}
+      <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 rounded-[15px] border border-border-subtle bg-[var(--lg-toolbar-bg)] px-4 py-2.5 shadow-[var(--lg-rim-shadow)] backdrop-blur-xl">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {hasUnsavedChanges ? (
+            <Badge variant="warning">{t("settings.unsavedChanges")}</Badge>
+          ) : (
+            <span className="text-xs font-medium text-text-secondary">{t("settings.saveSettings")}</span>
+          )}
           {message && (
             <span
               onClick={() => setMessage(null)}
               title={t("common.close")}
-              className={`cursor-pointer text-sm font-semibold ${message.type === "ok" ? "text-success" : "text-danger"}`}
+              className={`cursor-pointer truncate text-xs font-semibold ${message.type === "ok" ? "text-success" : "text-danger"}`}
             >
               {message.text}
             </span>
           )}
-          <Button
-            onClick={handleSave}
-            disabled={saving}
-            variant="primary"
-            className="h-9"
-          >
-            <Save size={14} />
-            <span>{saving ? t("settings.saving") : t("common.save")}</span>
-          </Button>
         </div>
+        <Button
+          onClick={handleSave}
+          disabled={saving}
+          variant="primary"
+          size="sm"
+        >
+          <Save size={14} />
+          <span>{saving ? t("settings.saving") : t("common.save")}</span>
+        </Button>
       </div>
 
-      <div className="space-y-6">
-        <SettingGroup icon={Palette} title={t("settings.theme")}>
-          <div className="p-4 sm:p-5">
-            <div className="liquid-control grid w-full grid-cols-3 rounded-[1rem] p-1 sm:max-w-sm">
-              {themeOptions.map(({ value, labelKey, icon: Icon }) => {
-                const isActive = theme === value;
-                const label = t(labelKey);
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={isActive}
-                    onClick={() => setTheme(value)}
-                    className={`flex h-10 min-w-0 items-center justify-center gap-2 rounded-[0.75rem] px-3 text-sm font-semibold transition ${
-                      isActive ? "theme-selected text-brand" : "text-text-tertiary hover:text-text-secondary"
-                    }`}
-                  >
-                    <Icon size={16} className="shrink-0" />
-                    <span className="truncate">{label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </SettingGroup>
-
-        {/* 语言设置 */}
-        <SettingGroup icon={SettingsIcon} title={t("settings.langGroup")}>
-          <div className="px-5">
+      <div className="space-y-5">
+        {/* 外观与语言（合并为 macOS 通用外观组，彻底消除右侧大留白） */}
+        <SettingGroup icon={Palette} title={`${t("settings.theme")} · ${t("settings.langGroup")}`}>
+          <div className="divide-y divide-border-subtle px-5">
+            <SettingRow label={t("settings.theme")}>
+              <div className="apple-segmented grid w-full grid-cols-3 sm:w-72" role="group" aria-label={t("settings.theme")}>
+                {themeOptions.map(({ value, labelKey, icon: Icon }) => {
+                  const isActive = theme === value;
+                  const label = t(labelKey);
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={isActive}
+                      onClick={() => setTheme(value)}
+                      className="apple-segment-btn min-h-8 px-2.5 text-xs"
+                    >
+                      <Icon size={14} className="shrink-0" />
+                      <span className="truncate">{label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </SettingRow>
             <SettingRow label={t("settings.langLabel")} description={t("settings.langDesc")}>
               <Select
                 aria-label={t("settings.langLabel")}
@@ -486,7 +487,7 @@ export default function SettingsPage() {
                       }
                     : prev);
                 }}
-                className="w-32 h-9 py-1"
+                className="h-9 w-36 py-1"
               >
                 {languages.map((l) => (
                   <option key={l.value} value={l.value}>

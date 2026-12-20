@@ -21,7 +21,6 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  UserRound,
   Volume2,
   X,
 } from "lucide-react";
@@ -876,31 +875,35 @@ export default function VoiceProfilesPage() {
   };
 
   return (
-    <div className="page-shell voice-page space-y-6">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">{t("voices.eyebrow")}</p>
-          <h2 className="mt-1 font-display text-display font-bold tracking-tight text-text-primary">{t("voices.title")}</h2>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-text-tertiary">{t("voices.subtitle")}</p>
-        </div>
+    <div className="page-shell voice-page space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="max-w-2xl text-sm leading-6 text-text-secondary">{t("voices.subtitle")}</p>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" onClick={() => setRecoveryOpen(true)}><CloudDownload size={15} /> {t("voices.recoveryAction")}</Button>
-          <Button type="button" variant="secondary" onClick={handleImport} disabled={busyId === "import"}>{busyId === "import" ? <LoaderCircle size={15} className="animate-spin" /> : <Import size={15} />} {t("voices.importAction")}</Button>
-          <Button type="button" variant="primary" onClick={() => setWizardOpen(true)}><Plus size={16} /> {t("voices.createAction")}</Button>
+          <Button type="button" variant="secondary" size="sm" onClick={() => setRecoveryOpen(true)}><CloudDownload size={14} /> {t("voices.recoveryAction")}</Button>
+          <Button type="button" variant="secondary" size="sm" onClick={handleImport} disabled={busyId === "import"}>{busyId === "import" ? <LoaderCircle size={14} className="animate-spin" /> : <Import size={14} />} {t("voices.importAction")}</Button>
+          <Button type="button" variant="primary" size="sm" onClick={() => setWizardOpen(true)}><Plus size={15} /> {t("voices.createAction")}</Button>
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Card className="p-4"><div className="flex items-center gap-3"><span className="liquid-icon grid h-10 w-10 place-items-center rounded-xl text-brand"><UserRound size={18} /></span><div><p className="font-display text-xl font-semibold text-text-primary">{profiles.length}</p><p className="text-xs text-text-tertiary">{t("voices.savedCount")}</p></div></div></Card>
-        <Card className="p-4"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-success/10 text-success"><HardDrive size={18} /></span><div><p className="font-display text-xl font-semibold text-text-primary">{localProfiles.length}</p><p className="text-xs text-text-tertiary">{t("voices.localCount")}</p></div></div></Card>
-        <Card className="p-4"><div className="flex items-center gap-3"><span className="grid h-10 w-10 place-items-center rounded-xl bg-brand/10 text-brand"><Cloud size={18} /></span><div><p className="font-display text-xl font-semibold text-text-primary">{cloudProfiles.length}</p><p className="text-xs text-text-tertiary">{t("voices.cloudCount")}</p></div></div></Card>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border-subtle bg-surface-card p-2">
-        <div className="flex flex-wrap gap-1" role="tablist" aria-label={t("voices.filterTitle")}>
-          {(["all", "local", "cloud"] as const).map((value) => <button key={value} type="button" role="tab" aria-selected={filter === value} onClick={() => setFilter(value)} className={`rounded-xl px-3 py-2 text-xs font-semibold transition ${filter === value ? "liquid-selected text-text-primary" : "text-text-tertiary hover:bg-surface-overlay hover:text-text-primary"}`}>{value === "all" ? t("voices.allTab") : value === "local" ? t("voices.localTab") : t("voices.cloudTab")}</button>)}
+      <div className="content-panel flex flex-wrap items-center justify-between gap-3 p-3.5 sm:px-4">
+        <div className="apple-segmented p-1" role="tablist" aria-label={t("voices.filterTitle")}>
+          {(["all", "local", "cloud"] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              role="tab"
+              aria-selected={filter === value}
+              onClick={() => setFilter(value)}
+              className="apple-segment-btn min-h-8 px-3 text-xs"
+            >
+              <span>{value === "all" ? t("voices.allTab") : value === "local" ? t("voices.localTab") : t("voices.cloudTab")}</span>
+              <span className="font-mono text-[11px] opacity-75">
+                {value === "all" ? profiles.length : value === "local" ? localProfiles.length : cloudProfiles.length}
+              </span>
+            </button>
+          ))}
         </div>
-        <p className="px-2 text-xs text-text-tertiary">{t("voices.filterHint")}</p>
+        <p className="text-xs text-text-tertiary">{t("voices.filterHint")}</p>
       </div>
 
       {message && <div className={`rounded-xl border px-4 py-3 text-sm font-semibold leading-6 ${message.type === "ok" ? "border-success/20 bg-success/10 text-success" : "border-danger/20 bg-danger/10 text-danger"}`}>{message.text}</div>}

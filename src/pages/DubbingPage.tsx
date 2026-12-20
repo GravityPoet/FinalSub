@@ -710,13 +710,9 @@ export default function DubbingPage() {
   const canExport = Boolean(session && session.cues.length > 0 && doneCount === session.cues.length);
 
   return (
-    <div className="page-shell dubbing-workspace space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand">{t("dubbing.eyebrow")}</p>
-          <h2 className="mt-1 font-display text-display font-bold tracking-tight text-text-primary">{t("dubbing.title")}</h2>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-text-tertiary">{t("dubbing.subtitle")}</p>
-        </div>
+    <div className="page-shell dubbing-workspace space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="max-w-3xl text-sm leading-6 text-text-secondary">{t("dubbing.subtitle")}</p>
         {session && (
           <Button type="button" variant="secondary" size="sm" onClick={resetSession} disabled={batchRunning || exporting || activeGenerationIds.length > 0}>
             <RefreshCw size={14} /> {t("dubbing.newSession")}

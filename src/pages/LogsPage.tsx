@@ -198,15 +198,9 @@ export default function LogsPage() {
   };
 
   return (
-    <section className="page-shell logs-page space-y-5" data-testid="logs-page">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-brand">{t("logs.eyebrow")}</p>
-          <h1 className="mt-2 font-display text-[clamp(1.75rem,4vw,2.55rem)] font-bold tracking-[-0.04em] text-text-primary">
-            {t("logs.title")}
-          </h1>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-text-secondary">{t("logs.desc")}</p>
-        </div>
+    <section className="page-shell logs-page space-y-4" data-testid="logs-page">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="max-w-2xl text-sm leading-6 text-text-secondary">{t("logs.desc")}</p>
         <div className="flex items-center gap-2">
           <Button type="button" variant="secondary" size="sm" onClick={() => { void loadDates(); void loadEntries(); }} disabled={loading}>
             <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
@@ -223,7 +217,7 @@ export default function LogsPage() {
         </div>
       </div>
 
-      <Card className="border border-border-default p-4 sm:p-5">
+      <Card className="p-4 sm:p-5">
         <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] md:items-end">
           <label className="block">
             <span className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-text-secondary">
@@ -263,14 +257,14 @@ export default function LogsPage() {
           </label>
           <div>
             <span className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("logs.level")}</span>
-            <div className="flex h-10 items-center gap-1 rounded-xl bg-surface-overlay p-1" role="group" aria-label={t("logs.level")}>
+            <div className="apple-segmented h-10" role="group" aria-label={t("logs.level")}>
               {(["all", "error", "warn"] as LevelFilter[]).map((item) => (
                 <button
                   key={item}
                   type="button"
                   onClick={() => setLevel(item)}
                   aria-pressed={level === item}
-                  className={"h-8 rounded-lg px-2.5 text-xs font-semibold transition " + (level === item ? "bg-brand text-white shadow-sm" : "text-text-secondary hover:bg-surface-card hover:text-text-primary")}
+                  className="apple-segment-btn h-8 px-2.5 text-xs"
                   data-testid={"logs-level-" + item}
                 >
                   {levelLabels[item]}

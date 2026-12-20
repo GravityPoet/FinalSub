@@ -87,13 +87,13 @@ export function Modal({
       aria-modal="true"
       aria-labelledby={title || externalTitleId ? titleId : undefined}
       aria-label={!title && !externalTitleId ? ariaLabel : undefined}
-      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-black/45 p-3 sm:p-4 backdrop-blur-sm outline-none`}
+      className={`fixed inset-0 ${zIndexClass} flex items-center justify-center bg-black/48 p-3 sm:p-4 backdrop-blur-md outline-none`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) safeBackdropClose();
       }}
     >
       <div
-        className={`flex max-h-[90vh] w-full ${maxWidthClass ?? SIZE_CLASSES[size]} flex-col overflow-hidden rounded-[var(--radius-xl)] border border-border-default bg-surface-raised text-text-primary shadow-lg ${panelClassName}`}
+        className={`liquid-shell flex max-h-[90vh] w-full ${maxWidthClass ?? SIZE_CLASSES[size]} flex-col overflow-hidden rounded-[var(--radius-xl)] border border-border-default text-text-primary ${panelClassName}`}
       >
         {!isCustomContent && (title || !hideCloseButton) && (
           <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border-subtle px-5 py-4">

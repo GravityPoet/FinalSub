@@ -29,8 +29,8 @@ export function ActionMenu({ label, children, items }: {
     if (event.key === "Tab") setOpen(false);
   }}>
     <Button type="button" variant="secondary" size="sm" aria-haspopup="menu" aria-expanded={open} aria-label={label} onClick={() => setOpen(!open)}>{children ?? label}</Button>
-    {open && <div role="menu" aria-label={label} className="absolute right-0 top-full z-50 mt-1 w-44 max-w-[calc(100vw-2rem)] rounded-xl border border-border-default bg-surface-raised p-1 shadow-xl">
-      {items.map((item) => <button key={item.label} role="menuitem" type="button" className="block w-full rounded-lg px-3 py-2.5 text-left text-xs font-medium text-text-primary hover:bg-surface-overlay focus:bg-surface-overlay" onClick={() => { close(); item.action(); }}>{item.label}</button>)}
+    {open && <div role="menu" aria-label={label} className="activity-popover absolute right-0 top-full z-50 mt-1.5 w-44 max-w-[calc(100vw-2rem)] p-1.5">
+      {items.map((item) => <button key={item.label} role="menuitem" type="button" className="block w-full rounded-[9px] px-3 py-2 text-left text-xs font-medium text-text-primary transition hover:bg-surface-overlay focus:bg-surface-overlay" onClick={() => { close(); item.action(); }}>{item.label}</button>)}
     </div>}
   </div>;
 }

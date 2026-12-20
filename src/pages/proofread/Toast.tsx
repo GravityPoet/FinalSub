@@ -109,7 +109,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                   key={toast.id}
                   onMouseEnter={() => pauseRemove(toast.id)}
                   onMouseLeave={() => scheduleRemove(toast.id, 2000)}
-                  className={`pointer-events-auto flex items-start gap-3 rounded-2xl border bg-surface-raised p-3.5 shadow-lg transition-all duration-200 ${ringStyle}`}
+                  className={`activity-popover pointer-events-auto flex items-start gap-3 p-3.5 transition-all duration-200 ${ringStyle}`}
                 >
                   {icon}
                   <div className="flex-1 break-words font-sans text-sm font-medium leading-relaxed text-text-primary">
