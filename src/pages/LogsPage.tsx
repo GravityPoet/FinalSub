@@ -199,22 +199,19 @@ export default function LogsPage() {
 
   return (
     <section className="page-shell logs-page space-y-4" data-testid="logs-page">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-2xl text-sm leading-6 text-text-secondary">{t("logs.desc")}</p>
-        <div className="flex items-center gap-2">
-          <Button type="button" variant="secondary" size="sm" onClick={() => { void loadDates(); void loadEntries(); }} disabled={loading}>
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            {t("logs.refresh")}
-          </Button>
-          <Button type="button" variant="secondary" size="sm" onClick={() => void copyLogs()} disabled={!entries.length}>
-            {copied ? <Check size={14} className="text-success" /> : <Copy size={14} />}
-            {copied ? t("logs.copied") : t("logs.copy")}
-          </Button>
-          <Button type="button" variant="danger" size="sm" onClick={() => setClearTarget({ taskId: taskId || undefined })} disabled={busy || !canClear}>
-            <Trash2 size={14} />
-            {taskId ? t("logs.clearTask") : t("logs.clearAll")}
-          </Button>
-        </div>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button type="button" variant="secondary" size="sm" onClick={() => { void loadDates(); void loadEntries(); }} disabled={loading}>
+          <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+          {t("logs.refresh")}
+        </Button>
+        <Button type="button" variant="secondary" size="sm" onClick={() => void copyLogs()} disabled={!entries.length}>
+          {copied ? <Check size={14} className="text-success" /> : <Copy size={14} />}
+          {copied ? t("logs.copied") : t("logs.copy")}
+        </Button>
+        <Button type="button" variant="danger" size="sm" onClick={() => setClearTarget({ taskId: taskId || undefined })} disabled={busy || !canClear}>
+          <Trash2 size={14} />
+          {taskId ? t("logs.clearTask") : t("logs.clearAll")}
+        </Button>
       </div>
 
       <Card className="p-4 sm:p-5">

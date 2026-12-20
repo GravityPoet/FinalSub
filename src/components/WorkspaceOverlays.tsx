@@ -1,7 +1,7 @@
 import { useComposeActivity } from "../lib/composeActivity";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import {
   AudioLines,
   Bot,
@@ -14,7 +14,6 @@ import {
   Search,
   ScrollText,
   Settings,
-  Sparkles,
   UserRound,
   X,
 } from "lucide-react";
@@ -110,37 +109,30 @@ function CommandPalette({ compact = false }: { compact?: boolean }) {
         onClick={() => setOpen(true)}
         title={`${t("command.open")} (${MOD_KEY}K)`}
         aria-label={t("command.open")}
-        className={`sidebar-command-trigger liquid-control inline-flex items-center rounded-full text-xs font-medium text-text-secondary transition hover:border-border-strong hover:text-text-primary ${
-          compact ? "h-8 w-8 justify-center p-0" : "h-8 gap-2 px-2.5 sm:min-w-[11rem] sm:justify-between sm:px-3"
+        className={`sidebar-command-trigger toolbar-icon-btn ${
+          compact ? "" : "px-2.5"
         }`}
       >
-        <span className="flex items-center gap-1.5">
-          <Search size={13} className="text-text-tertiary" />
-          {!compact && <span className="hidden sm:inline">{t("command.open")}</span>}
-        </span>
-        {!compact && (
-          <kbd className="hidden rounded-md border border-border-subtle bg-surface-overlay/75 px-1.5 py-0.5 font-mono text-[10px] leading-none text-text-tertiary sm:inline">
-            {MOD_KEY}K
-          </kbd>
-        )}
+        <Search size={14} />
+        {!compact && <span className="hidden sm:inline">{t("command.open")}</span>}
       </button>
 
       {open &&
         createPortal(
           <div
-            className="fixed inset-0 z-[80] flex items-start justify-center bg-black/50 px-3 pt-[10vh] backdrop-blur-md sm:px-4 sm:pt-[13vh]"
+            className="fixed inset-0 z-[80] flex items-start justify-center bg-black/55 px-3 pt-[12vh] backdrop-blur-md sm:px-4"
             role="presentation"
             onMouseDown={() => setOpen(false)}
           >
             <div
-              className="activity-popover max-h-[80vh] w-full max-w-xl overflow-hidden p-0"
+              className="activity-popover max-h-[76vh] w-full max-w-lg overflow-hidden p-0"
               role="dialog"
               aria-modal="true"
               aria-label={t("command.title")}
               onMouseDown={(event) => event.stopPropagation()}
             >
               <div className="flex items-center gap-2.5 border-b border-border-subtle px-4 py-3">
-                <Search size={17} className="shrink-0 text-brand" />
+                <Search size={16} className="shrink-0 text-text-tertiary" />
                 <input
                   ref={inputRef}
                   value={query}
@@ -173,11 +165,11 @@ function CommandPalette({ compact = false }: { compact?: boolean }) {
                   className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary"
                   aria-label={t("common.close")}
                 >
-                  <X size={15} />
+                  <X size={14} />
                 </button>
               </div>
               <div
-                className="max-h-[min(56vh,26rem)] overscroll-contain overflow-y-auto p-2"
+                className="max-h-[min(54vh,25rem)] overscroll-contain overflow-y-auto p-1.5"
                 role="listbox"
               >
                 {visibleCommands.map((command, idx) => {
@@ -192,23 +184,20 @@ function CommandPalette({ compact = false }: { compact?: boolean }) {
                       aria-selected={isSelected}
                       onMouseEnter={() => setSelectedIndex(idx)}
                       onClick={() => runSelected(idx)}
-                      className={`grid w-full grid-cols-[2rem_minmax(0,1fr)_auto] items-center gap-x-2.5 rounded-[11px] px-2.5 py-2.5 text-left transition ${
-                        isSelected ? "nav-item-active text-text-primary" : "hover:bg-surface-overlay/70"
+                      className={`grid w-full grid-cols-[1.75rem_minmax(0,1fr)_auto] items-center gap-x-2.5 rounded-[11px] px-2.5 py-2.5 text-left transition ${
+                        isSelected ? "nav-item-active text-text-primary" : "hover:bg-surface-overlay/60"
                       }`}
                     >
                       <span className={`nav-icon ${isSelected ? "nav-icon-active" : ""}`}>
                         <Icon size={15} />
                       </span>
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate whitespace-nowrap text-[13px] font-semibold text-text-primary">
+                        <span className="block truncate text-[13px] font-medium text-text-primary">
                           {t(command.label)}
-                        </span>
-                        <span className="mt-0.5 block truncate text-xs text-text-tertiary">
-                          {t(command.hint)}
                         </span>
                       </span>
                       {shortcut <= 9 && (
-                        <kbd className="rounded-md border border-border-subtle bg-surface-overlay/70 px-1.5 py-0.5 font-mono text-[10px] text-text-secondary">
+                        <kbd className="font-mono text-[10px] text-text-tertiary">
                           {MOD_KEY}
                           {shortcut}
                         </kbd>
@@ -290,12 +279,9 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
         aria-expanded={open}
         aria-controls="activity-center-panel"
       >
-        <span className={`flex items-center ${activeCount > 0 ? "text-brand" : ""}`}>
-          <CircleGauge size={15} />
-          <span className="sr-only">{t("activity.title")}</span>
-        </span>
+        <CircleGauge size={15} />
         {activeCount > 0 && (
-          <span className="inline-flex min-w-[1.1rem] items-center justify-center rounded-full bg-brand px-1 text-center text-[10px] font-bold leading-4 text-white">
+          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-text-primary px-1 font-mono text-[10px] font-bold leading-none text-surface-card">
             {activeCount}
           </span>
         )}
@@ -306,7 +292,7 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
           id="activity-center-panel"
           role="dialog"
           aria-label={t("activity.title")}
-          className="activity-popover absolute right-0 top-full mt-2.5 max-h-[calc(100dvh-10rem)] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain p-3"
+          className="activity-popover absolute right-0 top-full mt-2.5 max-h-[calc(100dvh-10rem)] w-[min(21rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain p-3"
         >
           <div className="flex items-center justify-between px-1.5 pb-2.5">
             <div>
@@ -334,18 +320,18 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
                   navigate("/subtitle-merge");
                   setOpen(false);
                 }}
-                className="flex w-full items-center gap-3 rounded-[11px] px-2.5 py-2 text-left transition hover:bg-surface-overlay/75"
+                className="flex w-full items-center gap-3 rounded-[11px] px-2.5 py-2 text-left transition hover:bg-surface-overlay/70"
               >
-                <Film size={15} className="shrink-0 text-brand" />
+                <Film size={15} className="shrink-0 text-text-primary" />
                 <span className="min-w-0 flex-1">
-                  <span className="block text-xs font-semibold text-text-primary">
+                  <span className="block text-xs font-medium text-text-primary">
                     {t("merge.title")}
                   </span>
                   <span className="block truncate text-xs text-text-tertiary">
                     {t("merge.processing")}
                   </span>
                 </span>
-                <span className="font-mono text-xs font-semibold text-brand">
+                <span className="font-mono text-xs text-text-secondary">
                   {Math.round(composeActivity.progress ?? 0)}%
                 </span>
               </button>
@@ -358,7 +344,7 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
                   navigate("/tasks");
                   setOpen(false);
                 }}
-                className="flex w-full items-center gap-3 rounded-[11px] px-2.5 py-2 text-left transition hover:bg-surface-overlay/75"
+                className="flex w-full items-center gap-3 rounded-[11px] px-2.5 py-2 text-left transition hover:bg-surface-overlay/70"
               >
                 <span
                   className={`h-2 w-2 shrink-0 rounded-full ${
@@ -372,7 +358,7 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
                   }`}
                 />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-xs font-semibold text-text-primary">
+                  <span className="block truncate text-xs font-medium text-text-primary">
                     {task.media_name}
                   </span>
                   <span className="mt-0.5 block truncate text-[11px] text-text-tertiary">
@@ -408,61 +394,8 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
   );
 }
 
-function Onboarding() {
-  const { t } = useI18n();
-  const location = useLocation();
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    setVisible(location.pathname === "/" && localStorage.getItem("finalsub:onboarding:v2") !== "done");
-  }, [location.pathname]);
-
-  if (!visible || location.pathname !== "/") return null;
-
-  const finish = (focusGoal = false) => {
-    localStorage.setItem("finalsub:onboarding:v2", "done");
-    setVisible(false);
-    if (focusGoal) {
-      requestAnimationFrame(() => {
-        const target =
-          document.getElementById("task-goal-trigger") ?? document.getElementById("task-goal");
-        target?.focus();
-      });
-    }
-  };
-
-  return (
-    <div className="mx-auto mb-4 max-w-[84rem]">
-      <div className="liquid-control relative flex items-center gap-3 rounded-[16px] px-4 py-3 pr-10">
-        <div className="liquid-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-brand">
-          <Sparkles size={17} />
-        </div>
-        <div className="min-w-0 flex-1">
-          <h2 className="text-[13px] font-semibold tracking-[-0.01em] text-text-primary">
-            {t("onboarding.welcomeTitle")}
-          </h2>
-          <p className="mt-0.5 text-xs text-text-secondary">
-            {t("home.goalLabel")} → {t("home.sourceStep")} → {t("home.summaryStep")}
-          </p>
-        </div>
-        <Button type="button" onClick={() => finish(true)} variant="primary" size="sm" className="shrink-0">
-          {t("onboarding.start")}
-        </Button>
-        <button
-          type="button"
-          onClick={() => finish()}
-          className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary"
-          aria-label={t("onboarding.skip")}
-        >
-          <X size={14} />
-        </button>
-      </div>
-    </div>
-  );
-}
-
 export function WorkspaceOverlays() {
-  return <Onboarding />;
+  return null;
 }
 
 export { CommandPalette };

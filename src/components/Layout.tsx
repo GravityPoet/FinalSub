@@ -55,7 +55,6 @@ const navItems = [
   { to: "/settings", key: "nav.settings", icon: Settings },
 ] as const;
 
-// End-to-end production pipeline on top, studio engines & resources below
 const workflowNavItems = [navItems[0], navItems[1], navItems[7], navItems[6], navItems[8]] as const;
 const resourceNavItems = [navItems[3], navItems[2], navItems[4], navItems[5]] as const;
 const settingsNavItem = navItems[9];
@@ -133,12 +132,12 @@ export default function Layout() {
         data-nav-key={key}
         className={`nav-item group flex shrink-0 items-center text-[13px] font-medium ${
           collapsed
-            ? "mx-auto h-10 w-10 justify-center p-0"
-            : "min-h-[2.25rem] gap-2.5 px-2 py-1"
+            ? "mx-auto h-9 w-9 justify-center p-0"
+            : "min-h-[2.15rem] gap-2.5 px-2.5 py-1"
         } ${isActive ? "nav-item-active" : "nav-item-idle"}`}
       >
         <span className={`nav-icon ${isActive ? "nav-icon-active" : ""}`}>
-          <Icon size={16} />
+          <Icon size={15} strokeWidth={isActive ? 2 : 1.75} />
         </span>
         <span className={collapsed ? "sr-only" : "truncate"}>{t(key)}</span>
       </Link>
@@ -147,26 +146,23 @@ export default function Layout() {
 
   return (
     <div className="app-frame flex-col overflow-hidden text-text-primary sm:flex-row">
-      {/* Desktop Floating Inset Liquid Glass Sidebar */}
+      {/* Slim Floating Crystal Liquid Glass Sidebar */}
       <aside
         className={`app-sidebar relative z-20 hidden shrink-0 sm:flex sm:flex-col ${
-          collapsed ? "sm:w-[4.75rem]" : "sm:w-[14.75rem]"
+          collapsed ? "sm:w-[4.25rem]" : "sm:w-[13.25rem]"
         }`}
         data-sidebar-collapsed={collapsed}
       >
         <div
-          className={`relative z-10 flex items-center gap-2.5 px-3.5 py-3.5 ${
+          className={`relative z-10 flex items-center gap-2.5 px-4 py-4 ${
             collapsed ? "justify-center px-0" : ""
           }`}
         >
           <Logo />
           {!collapsed && (
-            <div className="min-w-0 flex-1">
-              <h1 className="font-display text-[0.95rem] font-semibold tracking-[-0.025em] text-text-primary">
-                FinalSub
-              </h1>
-              <p className="brand-kicker">Subtitle Studio</p>
-            </div>
+            <h1 className="font-display text-[0.95rem] font-semibold tracking-[-0.025em] text-text-primary">
+              FinalSub
+            </h1>
           )}
         </div>
 
@@ -184,10 +180,8 @@ export default function Layout() {
             </>
           ) : (
             <>
-              <p className="sidebar-section-label">{t("nav.workflow")}</p>
               <div className="space-y-0.5">{workflowNavItems.map(renderNavLink)}</div>
-
-              <p className="sidebar-section-label mt-2">{t("nav.tools")}</p>
+              <div className="mx-2.5 my-3 h-px bg-border-subtle" role="separator" />
               <div className="space-y-0.5">{resourceNavItems.map(renderNavLink)}</div>
             </>
           )}
@@ -202,41 +196,34 @@ export default function Layout() {
         </div>
       </aside>
 
-      {/* Main Content Workspace */}
+      {/* Main Open Studio Canvas */}
       <main className="app-main relative z-10 min-h-0 min-w-0 flex-1 overflow-hidden">
-        {/* Unified Floating Liquid Glass Toolbar */}
-        <div className="app-toolbar-wrap">
-          <header className="app-toolbar" data-tauri-drag-region>
-            <div className="flex min-w-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={toggleCollapsed}
-                className="sidebar-collapse-toggle toolbar-icon-btn hidden sm:inline-flex"
-                aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
-                title={collapsed ? t("nav.expand") : t("nav.collapse")}
-              >
-                {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-              </button>
-              <div className="hidden h-4 w-px bg-border-subtle sm:block" aria-hidden="true" />
-              <div className="flex min-w-0 items-center gap-2 pl-1 sm:pl-0.5">
-                <span className="sm:hidden">
-                  <Logo />
-                </span>
-                <h2 className="truncate">{t(currentNavItem.key)}</h2>
-              </div>
-            </div>
+        {/* Borderless Floating Header + Single Liquid Glass Control Capsule */}
+        <header className="app-topbar">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              className="sidebar-collapse-toggle toolbar-icon-btn hidden sm:inline-flex"
+              aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
+              title={collapsed ? t("nav.expand") : t("nav.collapse")}
+            >
+              {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
+            </button>
+            <span className="sm:hidden">
+              <Logo />
+            </span>
+            <h2 className="truncate">{t(currentNavItem.key)}</h2>
+          </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
-              <CommandPalette />
-              <div className="toolbar-capsule">
-                <ThemeQuickToggle />
-                <ActivityCenter />
-              </div>
-            </div>
-          </header>
-        </div>
+          <div className="toolbar-capsule shrink-0">
+            <CommandPalette compact />
+            <ThemeQuickToggle />
+            <ActivityCenter />
+          </div>
+        </header>
 
-        <div className="content-scroll min-h-0 overflow-y-auto overflow-x-hidden px-3.5 py-4 sm:py-5">
+        <div className="content-scroll min-h-0 overflow-y-auto overflow-x-hidden px-4 pb-6 pt-2 sm:pt-3">
           <div className="content-stage">
             <RetainedWorkspace active={location.pathname === "/"}>
               <WorkspaceOverlays />
@@ -256,7 +243,7 @@ export default function Layout() {
         </div>
       </main>
 
-      {/* Mobile / Narrow Sheet */}
+      {/* Mobile More Sheet */}
       {mobileMoreOpen &&
         createPortal(
           <div
@@ -264,28 +251,25 @@ export default function Layout() {
             role="presentation"
             onMouseDown={() => setMobileMoreOpen(false)}
           >
-            <div className="absolute inset-0 bg-black/48 backdrop-blur-md" />
+            <div className="absolute inset-0 bg-black/50 backdrop-blur-md" />
             <div
               role="dialog"
               aria-modal="true"
               aria-label={t("nav.mobileMore")}
-              className="activity-popover absolute inset-x-3 bottom-[5.75rem] max-h-[70vh] overflow-y-auto p-3.5"
+              className="activity-popover absolute inset-x-3 bottom-[5.5rem] max-h-[70vh] overflow-y-auto p-3.5"
               onMouseDown={(event) => event.stopPropagation()}
             >
               <div className="flex items-center justify-between gap-3 px-1 pb-2.5">
-                <div>
-                  <p className="font-display text-sm font-semibold text-text-primary">
-                    {t("nav.mobileMore")}
-                  </p>
-                  <p className="mt-0.5 text-xs text-text-tertiary">{t("home.advancedOptionsHint")}</p>
-                </div>
+                <p className="font-display text-sm font-semibold text-text-primary">
+                  {t("nav.mobileMore")}
+                </p>
                 <button
                   type="button"
                   onClick={() => setMobileMoreOpen(false)}
-                  className="flex h-8 w-8 items-center justify-center rounded-full text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary"
+                  className="flex h-7 w-7 items-center justify-center rounded-full text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary"
                   aria-label={t("common.close")}
                 >
-                  <X size={16} />
+                  <X size={15} />
                 </button>
               </div>
               <div className="grid grid-cols-2 gap-1.5 border-t border-border-subtle pt-2.5">
@@ -297,13 +281,13 @@ export default function Layout() {
                       to={to}
                       aria-current={isActive ? "page" : undefined}
                       onClick={() => setMobileMoreOpen(false)}
-                      className={`flex min-h-11 items-center gap-2 rounded-[11px] px-3 py-2 text-xs font-semibold transition ${
+                      className={`flex min-h-11 items-center gap-2 rounded-[11px] px-3 py-2 text-xs font-medium transition ${
                         isActive
                           ? "nav-item-active text-text-primary"
                           : "text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
                       }`}
                     >
-                      <Icon size={16} className={isActive ? "text-brand" : "text-text-tertiary"} />
+                      <Icon size={15} />
                       <span className="truncate">{t(key)}</span>
                     </Link>
                   );
@@ -326,13 +310,13 @@ export default function Layout() {
               key={to}
               to={to}
               aria-current={isActive ? "page" : undefined}
-              className={`flex min-h-[3.25rem] min-w-0 flex-col items-center justify-center gap-1 rounded-[13px] px-0.5 text-[10px] font-semibold transition ${
+              className={`flex min-h-[3.1rem] min-w-0 flex-col items-center justify-center gap-1 rounded-[14px] px-0.5 text-[10px] font-medium transition ${
                 isActive
                   ? "nav-item-active text-text-primary"
-                  : "text-text-tertiary hover:bg-surface-overlay/60 hover:text-text-primary"
+                  : "text-text-tertiary hover:text-text-primary"
               }`}
             >
-              <Icon size={17} className={isActive ? "text-brand" : "text-text-tertiary"} />
+              <Icon size={16} />
               <span className="max-w-full truncate">{t(key)}</span>
             </Link>
           );
@@ -342,20 +326,13 @@ export default function Layout() {
           onClick={() => setMobileMoreOpen(true)}
           aria-expanded={mobileMoreOpen}
           aria-haspopup="dialog"
-          className={`flex min-h-[3.25rem] min-w-0 flex-col items-center justify-center gap-1 rounded-[13px] px-0.5 text-[10px] font-semibold transition ${
+          className={`flex min-h-[3.1rem] min-w-0 flex-col items-center justify-center gap-1 rounded-[14px] px-0.5 text-[10px] font-medium transition ${
             mobileMoreOpen || mobileMoreNavItems.some(({ to }) => location.pathname === to)
               ? "nav-item-active text-text-primary"
-              : "text-text-tertiary hover:bg-surface-overlay/60 hover:text-text-primary"
+              : "text-text-tertiary hover:text-text-primary"
           }`}
         >
-          <Wrench
-            size={17}
-            className={
-              mobileMoreOpen || mobileMoreNavItems.some(({ to }) => location.pathname === to)
-                ? "text-brand"
-                : "text-text-tertiary"
-            }
-          />
+          <Wrench size={16} />
           <span className="max-w-full truncate">{t("nav.mobileMore")}</span>
         </button>
       </nav>

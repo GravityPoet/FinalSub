@@ -17,7 +17,7 @@ import {
   type ModelDownloadProgress,
   type StorageLayout,
 } from "../lib/tauri";
-import { Download, CheckCircle, AlertCircle, Clock, Trash2, RefreshCw, XCircle, FileInput, Cloud, HardDrive } from "lucide-react";
+import { Download, CheckCircle, AlertCircle, Clock, Trash2, RefreshCw, XCircle, FileInput, Cloud, HardDrive, ChevronDown } from "lucide-react";
 
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
@@ -46,8 +46,8 @@ function StatusBadge({
 
   if (currentStatus === "available")
     return (
-      <span className="flex items-center gap-1.5 text-sm font-semibold text-brand">
-        <Download size={15} /> {t("models.notInstalled")}
+      <span className="flex items-center gap-1.5 text-xs font-medium text-text-tertiary">
+        <Download size={13.5} /> {t("models.notInstalled")}
       </span>
     );
   if (currentStatus === "downloaded" || currentStatus === "done")
@@ -298,18 +298,19 @@ export default function ModelsPage() {
 
   return (
     <div className="page-shell models-page space-y-5">
-      <div className="content-panel flex flex-wrap items-center justify-between gap-3 p-3.5 sm:px-4">
+      {/* Borderless Top Control Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="apple-segmented p-1" role="tablist" aria-label={t("models.sectionAria")}>
           <button
             type="button"
             role="tab"
             aria-selected={activeSection === "local"}
             onClick={() => setActiveSection("local")}
-            className="apple-segment-btn min-h-9 px-3.5 text-[13px]"
+            className="apple-segment-btn min-h-8 px-3.5 text-[13px]"
           >
-            <HardDrive size={15} />
+            <HardDrive size={14} />
             <span>{t("models.localTab")}</span>
-            <Badge variant="success" className="ml-0.5 px-2 py-0.5 text-[10px]">{installedModels.length}</Badge>
+            <span className="font-mono text-[11px] opacity-65">{installedModels.length}</span>
           </button>
 
           <button
@@ -317,9 +318,9 @@ export default function ModelsPage() {
             role="tab"
             aria-selected={activeSection === "cloud"}
             onClick={() => setActiveSection("cloud")}
-            className="apple-segment-btn min-h-9 px-3.5 text-[13px]"
+            className="apple-segment-btn min-h-8 px-3.5 text-[13px]"
           >
-            <Cloud size={15} />
+            <Cloud size={14} />
             <span>{t("models.cloudTab")}</span>
           </button>
         </div>
@@ -330,7 +331,7 @@ export default function ModelsPage() {
             variant="secondary"
             size="sm"
           >
-            <RefreshCw size={14} />
+            <RefreshCw size={13.5} />
             <span>{t("models.refreshLocal")}</span>
           </Button>
         )}
@@ -358,51 +359,54 @@ export default function ModelsPage() {
           <CloudTtsPanel />
         </div>
       ) : (
-        <div className="space-y-5" role="tabpanel">
-          <div className={`grid gap-4 ${storageLayout ? "xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]" : ""}`}>
-            <Card className="p-5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h3 className="font-display text-h3 font-semibold text-text-primary">{t("models.localOverviewTitle")}</h3>
-                  <p className="mt-1 text-xs leading-5 text-text-tertiary">{t("models.localOverviewDesc")}</p>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  <Badge variant="success">{t("models.installedCount", { count: installedModels.length })}</Badge>
-                  <Badge variant="default">{t("models.availableCount", { count: availableModelsCount })}</Badge>
-                </div>
-              </div>
-              {installedModels.length > 0 ? (
-                <div className="mt-3.5 flex flex-wrap gap-2">
-                  {installedModels.map((model) => (
-                    <span key={model.id} className="inline-flex items-center gap-1.5 rounded-full border border-success/25 bg-success/10 px-3 py-1 text-xs font-semibold text-text-primary">
-                      <CheckCircle size={13} className="text-success" />
+        <div className="space-y-6" role="tabpanel">
+          {/* Compact Single-Bar Status & Collapsible Storage Layout */}
+          <Card className="overflow-hidden p-0">
+            <details className="group/storage">
+              <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs focus:outline-none">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-text-primary">
+                    {t("models.installedCount", { count: installedModels.length })}
+                  </span>
+                  <span className="text-text-tertiary">·</span>
+                  <span className="text-text-tertiary">
+                    {t("models.availableCount", { count: availableModelsCount })}
+                  </span>
+                  {installedModels.slice(0, 3).map((model) => (
+                    <span
+                      key={model.id}
+                      className="hidden items-center gap-1 rounded-full border border-border-subtle bg-surface-raised px-2.5 py-0.5 text-[11px] font-medium text-text-secondary sm:inline-flex"
+                    >
+                      <CheckCircle size={11} className="text-success" />
                       {model.name}
                     </span>
                   ))}
+                  {installedModels.length > 3 && (
+                    <span className="hidden text-[11px] text-text-tertiary sm:inline">+{installedModels.length - 3}</span>
+                  )}
                 </div>
-              ) : (
-                <p className="mt-3.5 text-xs text-text-tertiary">{t("models.noInstalledLocal")}</p>
-              )}
-            </Card>
 
-            {storageLayout && (
-              <Card className="p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="font-display text-h3 font-semibold text-text-primary">{t("settings.storageRootLabel")}</h3>
-                  <span className="max-w-full truncate rounded-full border border-border-subtle bg-surface-raised px-2.5 py-1 font-mono text-[11px] text-text-secondary" title={storageLayout.storage_root}>
-                    {storageLayout.storage_root || t("settings.storageRootEmpty")}
-                  </span>
-                </div>
-                <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                {storageLayout && (
+                  <div className="flex items-center gap-1.5 text-text-tertiary">
+                    <span className="max-w-[14rem] truncate font-mono text-[11px]" title={storageLayout.storage_root}>
+                      {storageLayout.storage_root || t("settings.storageRootLabel")}
+                    </span>
+                    <ChevronDown size={14} className="transition-transform duration-200 group-open/storage:rotate-180" />
+                  </div>
+                )}
+              </summary>
+
+              {storageLayout && (
+                <div className="grid gap-2 border-t border-border-subtle px-4 py-3 sm:grid-cols-2">
                   {([
                     ["settings.storageWhisper", storageLayout.whisper_models],
                     ["settings.storageParakeet", storageLayout.parakeet_models],
                     ["settings.storageTts", storageLayout.tts_models],
                     ["settings.storageTemp", storageLayout.temp_files],
                   ] as const).map(([labelKey, resolved]) => (
-                    <div key={labelKey} className="min-w-0 rounded-[10px] border border-border-subtle bg-surface-raised/75 px-3 py-2">
+                    <div key={labelKey} className="min-w-0 rounded-[10px] border border-border-subtle bg-surface-raised/65 px-3 py-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-text-secondary">{t(labelKey)}</span>
+                        <span className="text-xs font-medium text-text-secondary">{t(labelKey)}</span>
                         <Badge variant={resolved.source === "unified-root" ? "success" : resolved.source === "override" ? "warning" : "default"}>
                           {resolved.source === "unified-root"
                             ? t("settings.storageSourceUnified")
@@ -415,21 +419,16 @@ export default function ModelsPage() {
                     </div>
                   ))}
                 </div>
-              </Card>
-            )}
-          </div>
-
-          <div>
-            <h3 className="font-display text-h3 font-semibold text-text-secondary">{t("models.asrLocalTitle")}</h3>
-            <p className="mt-1 text-sm leading-6 text-text-tertiary">{t("models.asrLocalDesc")}</p>
-          </div>
+              )}
+            </details>
+          </Card>
 
           {Object.entries(engineGroups).map(([engineId, engineModels]) => (
-            <div key={engineId} className="space-y-4">
-              <h3 className="font-display text-h3 font-semibold text-text-secondary">
+            <div key={engineId} className="space-y-3">
+              <h3 className="px-1 text-xs font-semibold text-text-tertiary">
                 {engineLabel(engineId)}
               </h3>
-              <div className="grid gap-3.5">
+              <div className="grid gap-3">
                 {engineModels.map((model) => {
               const downloadInfo = downloads[model.id];
               const isDownloading = downloadInfo?.status === "downloading";
@@ -438,39 +437,33 @@ export default function ModelsPage() {
               return (
                 <Card
                   key={model.id}
-                  className="p-4"
+                  className="p-4 sm:px-5"
                 >
-                  <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+                  <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
                     <div className="min-w-0">
-                      <h4 className="font-display text-base font-semibold tracking-tight text-text-primary">{model.name}</h4>
-                      <p className="mt-1.5 text-sm leading-6 text-text-secondary">{model.description}</p>
-                      <div className="flex flex-wrap gap-1.5 mt-3">
-                        {model.languages.map((lang) => (
-                          <Badge
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="font-display text-[15px] font-semibold tracking-tight text-text-primary">{model.name}</h4>
+                        {model.languages.slice(0, 6).map((lang) => (
+                          <span
                             key={lang}
-                            variant="default"
-                            className="font-normal border-none bg-surface-overlay text-text-secondary"
+                            className="rounded-full bg-surface-overlay/75 px-2 py-0.5 text-[10px] font-medium text-text-tertiary"
                           >
                             {lang}
-                          </Badge>
+                          </span>
                         ))}
                       </div>
-                      <div className="mt-3 grid gap-2 text-xs text-text-tertiary sm:grid-cols-2">
-                        <div className="min-w-0 rounded-lg border border-border-subtle bg-surface-overlay px-2.5 py-2">
-                          <span className="mr-1 font-semibold text-text-secondary">{t("models.sourceLabel")}</span>
-                          <span className="font-mono">{modelSourceLabel(model, t("models.sourceRuntime"))}</span>
-                        </div>
-                        <div className="min-w-0 rounded-lg border border-border-subtle bg-surface-overlay px-2.5 py-2">
-                          <span className="mr-1 font-semibold text-text-secondary">{t("models.integrityLabel")}</span>
-                          <span>
-                            {["parakeet-mlx", "sensevoice", "paraformer", "qwen3-asr", "firered-asr"].includes(model.engine_id)
-                              ? t("models.integrityPinned")
-                              : model.download_url
-                              ? t("models.integritySizeOnly")
-                              : t("models.integrityRuntime")}
-                          </span>
-                        </div>
-                      </div>
+                      <p className="mt-1 text-xs leading-5 text-text-secondary">{model.description}</p>
+                      <p className="mt-2 truncate text-[11px] text-text-tertiary">
+                        <span className="font-mono">{modelSourceLabel(model, t("models.sourceRuntime"))}</span>
+                        {" · "}
+                        <span>
+                          {["parakeet-mlx", "sensevoice", "paraformer", "qwen3-asr", "firered-asr"].includes(model.engine_id)
+                            ? t("models.integrityPinned")
+                            : model.download_url
+                            ? t("models.integritySizeOnly")
+                            : t("models.integrityRuntime")}
+                        </span>
+                      </p>
                     </div>
                     <div className="flex flex-col items-start justify-between gap-3 lg:items-end lg:pt-1">
                       <StatusBadge status={model.status} downloadInfo={downloadInfo} />

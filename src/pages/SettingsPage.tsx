@@ -117,7 +117,7 @@ const SettingGroup = ({
 }) => (
   <div className="space-y-2">
     <div className="settings-group-header">
-      <Icon className="size-4 text-brand" />
+      <Icon className="size-3.5 text-text-tertiary" />
       <span>{title}</span>
     </div>
     <Card className="divide-y divide-border-subtle overflow-hidden p-0">
@@ -419,20 +419,18 @@ export default function SettingsPage() {
   const hasUnsavedChanges = Boolean(savedSnapshot && JSON.stringify(settings) !== savedSnapshot);
 
   return (
-    <div className="page-shell settings-page settings-shell space-y-5 pb-12">
-      {/* Compact macOS Settings Action Bar */}
-      <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 rounded-[15px] border border-border-subtle bg-[var(--lg-toolbar-bg)] px-4 py-2.5 shadow-[var(--lg-rim-shadow)] backdrop-blur-xl">
+    <div className="page-shell settings-page settings-shell space-y-6 pb-12">
+      {/* Borderless Floating Save Row */}
+      <div className="sticky top-0 z-20 flex items-center justify-between gap-3 py-1">
         <div className="flex min-w-0 items-center gap-2.5">
-          {hasUnsavedChanges ? (
+          {hasUnsavedChanges && (
             <Badge variant="warning">{t("settings.unsavedChanges")}</Badge>
-          ) : (
-            <span className="text-xs font-medium text-text-secondary">{t("settings.saveSettings")}</span>
           )}
           {message && (
             <span
               onClick={() => setMessage(null)}
               title={t("common.close")}
-              className={`cursor-pointer truncate text-xs font-semibold ${message.type === "ok" ? "text-success" : "text-danger"}`}
+              className={`cursor-pointer truncate text-xs font-medium ${message.type === "ok" ? "text-success" : "text-danger"}`}
             >
               {message.text}
             </span>
@@ -444,7 +442,7 @@ export default function SettingsPage() {
           variant="primary"
           size="sm"
         >
-          <Save size={14} />
+          <Save size={13.5} />
           <span>{saving ? t("settings.saving") : t("common.save")}</span>
         </Button>
       </div>
@@ -502,16 +500,16 @@ export default function SettingsPage() {
         {/* 模型存储 */}
         <SettingGroup icon={FolderOpen} title={t("settings.modelStorageGroup")}>
           <div className="space-y-2 px-5 py-2">
-            <div className="my-3 rounded-2xl border border-brand/15 bg-brand-subtle/60 p-4">
+            <div className="my-3 rounded-[14px] border border-border-subtle bg-surface-raised/65 p-4">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                 <div className="min-w-0">
-                  <div className="text-base font-semibold text-text-primary">{t("settings.storageRootLabel")}</div>
-                  <p className="mt-1 text-sm leading-5 text-text-secondary">{t("settings.storageRootDesc")}</p>
+                  <div className="text-sm font-semibold text-text-primary">{t("settings.storageRootLabel")}</div>
+                  <p className="mt-1 text-xs leading-5 text-text-tertiary">{t("settings.storageRootDesc")}</p>
                 </div>
                 <div className="flex w-full flex-col gap-2 sm:flex-row lg:w-auto">
                   <span
                     data-testid="storage-root-value"
-                    className="min-w-0 flex-1 truncate rounded-xl border border-brand/15 bg-surface px-3 py-2 font-mono text-sm text-text-secondary sm:max-w-[30rem]"
+                    className="min-w-0 flex-1 truncate rounded-xl border border-border-default bg-surface px-3 py-2 font-mono text-xs text-text-secondary sm:max-w-[30rem]"
                   >
                     {settings.storage_root || t("settings.storageRootEmpty")}
                   </span>
@@ -579,7 +577,7 @@ export default function SettingsPage() {
             <div className="border-t border-border-subtle pt-3 pb-2">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <HardDrive size={15} className="text-brand" />
+                  <HardDrive size={15} className="text-text-tertiary" />
                   <div>
                     <div className="text-sm font-semibold text-text-primary">{t("settings.storageUsageTitle")}</div>
                     <p className="text-xs leading-5 text-text-tertiary">{t("settings.storageUsageDesc")}</p>

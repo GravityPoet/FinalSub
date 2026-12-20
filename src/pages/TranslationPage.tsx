@@ -53,7 +53,6 @@ import {
 import { SOURCE_LANGUAGE_OPTIONS, TARGET_LANGUAGE_OPTIONS } from "../lib/languages";
 import { Button } from "../components/ui/Button";
 import { Card } from "../components/ui/Card";
-import { Badge } from "../components/ui/Badge";
 import { Input, Select, Textarea } from "../components/ui/Input";
 import { Modal } from "../components/ui/Modal";
 
@@ -815,27 +814,24 @@ export default function TranslationPage() {
           setVisibleSecrets({});
           setError("");
         }}
-        className={`group flex min-h-[3.25rem] items-center justify-between gap-2.5 rounded-[12px] border px-3.5 py-2.5 text-left text-[13px] transition-all duration-150 ${
+        className={`group flex min-h-[2.9rem] items-center justify-between gap-2.5 rounded-[12px] border px-3.5 py-2 text-left text-[13px] transition-all duration-150 ${
           isSelected
             ? provider.implemented
               ? "liquid-selected font-semibold text-text-primary"
               : "border-warning/35 bg-warning/10 text-warning"
             : provider.implemented
-            ? "border-border-subtle bg-surface-raised/65 text-text-secondary hover:border-border-strong hover:bg-surface-overlay/70 hover:text-text-primary"
+            ? "border-border-subtle bg-surface-raised/60 text-text-secondary hover:border-border-strong hover:bg-surface-overlay/70 hover:text-text-primary"
             : "border-border-subtle bg-surface-overlay/35 text-text-tertiary cursor-not-allowed"
         }`}
         title={provider.implemented ? undefined : t("translation.notImplementedTitle")}
       >
-        <span className="flex min-w-0 flex-1 items-center gap-2">
-          <span className={`h-2 w-2 shrink-0 rounded-full ${isSelected ? "bg-brand" : provider.implemented ? "bg-border-strong" : "bg-border-subtle"}`} aria-hidden="true" />
-          <span className="truncate">{providerDisplayName(provider)}</span>
-        </span>
+        <span className="truncate">{providerDisplayName(provider)}</span>
         {!provider.implemented ? (
           <span className="shrink-0 rounded-full bg-surface-overlay px-2 py-0.5 font-mono text-[9px] uppercase text-text-tertiary">
             {t("translation.notImplemented")}
           </span>
         ) : isSelected ? (
-          <CheckCircle size={14} className="shrink-0 text-brand" aria-hidden="true" />
+          <CheckCircle size={14} className="shrink-0 text-text-primary" aria-hidden="true" />
         ) : null}
       </button>
     );
@@ -848,9 +844,9 @@ export default function TranslationPage() {
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-display text-h2 font-semibold text-text-primary">{t("translation.providers")}</h3>
           {selectedProviderInfo && (
-            <Badge variant={selectedProviderInfo.is_ai ? "info" : "default"}>
+            <span className="text-xs font-medium text-text-tertiary">
               {providerDisplayName(selectedProviderInfo)}
-            </Badge>
+            </span>
           )}
         </div>
 

@@ -877,15 +877,6 @@ export default function VoiceProfilesPage() {
   return (
     <div className="page-shell voice-page space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-2xl text-sm leading-6 text-text-secondary">{t("voices.subtitle")}</p>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" size="sm" onClick={() => setRecoveryOpen(true)}><CloudDownload size={14} /> {t("voices.recoveryAction")}</Button>
-          <Button type="button" variant="secondary" size="sm" onClick={handleImport} disabled={busyId === "import"}>{busyId === "import" ? <LoaderCircle size={14} className="animate-spin" /> : <Import size={14} />} {t("voices.importAction")}</Button>
-          <Button type="button" variant="primary" size="sm" onClick={() => setWizardOpen(true)}><Plus size={15} /> {t("voices.createAction")}</Button>
-        </div>
-      </div>
-
-      <div className="content-panel flex flex-wrap items-center justify-between gap-3 p-3.5 sm:px-4">
         <div className="apple-segmented p-1" role="tablist" aria-label={t("voices.filterTitle")}>
           {(["all", "local", "cloud"] as const).map((value) => (
             <button
@@ -897,24 +888,28 @@ export default function VoiceProfilesPage() {
               className="apple-segment-btn min-h-8 px-3 text-xs"
             >
               <span>{value === "all" ? t("voices.allTab") : value === "local" ? t("voices.localTab") : t("voices.cloudTab")}</span>
-              <span className="font-mono text-[11px] opacity-75">
+              <span className="font-mono text-[11px] opacity-65">
                 {value === "all" ? profiles.length : value === "local" ? localProfiles.length : cloudProfiles.length}
               </span>
             </button>
           ))}
         </div>
-        <p className="text-xs text-text-tertiary">{t("voices.filterHint")}</p>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Button type="button" variant="secondary" size="sm" onClick={() => setRecoveryOpen(true)}><CloudDownload size={14} /> {t("voices.recoveryAction")}</Button>
+          <Button type="button" variant="secondary" size="sm" onClick={handleImport} disabled={busyId === "import"}>{busyId === "import" ? <LoaderCircle size={14} className="animate-spin" /> : <Import size={14} />} {t("voices.importAction")}</Button>
+          <Button type="button" variant="primary" size="sm" onClick={() => setWizardOpen(true)}><Plus size={15} /> {t("voices.createAction")}</Button>
+        </div>
       </div>
 
       {message && <div className={`rounded-xl border px-4 py-3 text-sm font-semibold leading-6 ${message.type === "ok" ? "border-success/20 bg-success/10 text-success" : "border-danger/20 bg-danger/10 text-danger"}`}>{message.text}</div>}
 
       {loading ? <div className="py-16 text-center text-sm text-text-tertiary">{t("voices.loading")}</div> : visibleProfiles.length === 0 ? (
-        <Card className="py-12 text-center">
-          <span className="liquid-icon mx-auto grid h-14 w-14 place-items-center rounded-2xl text-brand"><AudioLines size={24} /></span>
-          <h3 className="mt-4 font-display text-h2 font-semibold text-text-primary">{profiles.length === 0 ? t("voices.emptyTitle") : t("voices.filterEmptyTitle")}</h3>
-          <p className="mx-auto mt-2 max-w-lg text-sm leading-6 text-text-tertiary">{profiles.length === 0 ? t("voices.emptyDesc") : t("voices.filterEmptyDesc")}</p>
-          {profiles.length === 0 && <Button type="button" variant="primary" className="mt-5" onClick={() => setWizardOpen(true)}><Sparkles size={15} /> {t("voices.createFirst")}</Button>}
-        </Card>
+        <div className="studio-home-stage mx-auto flex min-h-[18rem] max-w-2xl flex-col items-center justify-center px-6 py-14 text-center">
+          <span className="aperture-emblem mb-5 h-14 w-14 rounded-[18px]"><AudioLines size={24} strokeWidth={1.6} /></span>
+          <h3 className="font-display text-h2 font-semibold text-text-primary">{profiles.length === 0 ? t("voices.emptyTitle") : t("voices.filterEmptyTitle")}</h3>
+          <p className="mx-auto mt-2 max-w-md text-[13px] leading-relaxed text-text-tertiary">{profiles.length === 0 ? t("voices.emptyDesc") : t("voices.filterEmptyDesc")}</p>
+          {profiles.length === 0 && <Button type="button" variant="primary" className="mt-6" onClick={() => setWizardOpen(true)}><Sparkles size={15} /> {t("voices.createFirst")}</Button>}
+        </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {visibleProfiles.map((profile) => {
@@ -925,7 +920,7 @@ export default function VoiceProfilesPage() {
             return (
               <Card key={profile.id} className="flex min-h-[18rem] flex-col p-5">
                 <div className="flex items-start justify-between gap-3">
-                  <span className="liquid-icon grid h-11 w-11 place-items-center rounded-xl text-brand">{isLocal ? <HardDrive size={20} /> : <Cloud size={20} />}</span>
+                  <span className="liquid-icon grid h-11 w-11 place-items-center rounded-xl text-text-primary">{isLocal ? <HardDrive size={19} strokeWidth={1.7} /> : <Cloud size={19} strokeWidth={1.7} />}</span>
                   <div className="flex flex-wrap justify-end gap-1.5">{isLocal ? qualityBadge(profile.quality.verdict, t) : <Badge variant={profile.cloud_status === "failed" ? "danger" : profile.cloud_status === "training" ? "warning" : "success"}>{profile.cloud_status === "training" ? t("voices.cloudTraining") : profile.cloud_status === "failed" ? t("voices.cloudFailed") : t("voices.cloudReady")}</Badge>}<Badge variant="info">{isLocal ? "ZipVoice · " + t("voices.localTab") : (profile.engine === "elevenlabs" ? t("voices.elevenLabsShort") : t("voices.volcEngineShort")) + " · " + t("voices.cloudTab")}</Badge></div>
                 </div>
                 <h3 className="mt-4 truncate font-display text-lg font-semibold text-text-primary" title={profile.name}>{profile.name}</h3>

@@ -1,9 +1,9 @@
 import { getParakeetRuntime, listen, prepareParakeetRuntime, type ParakeetRuntimeInfo } from "../lib/tauri";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   AlertCircle,
-  CheckCircle,
+  Bookmark,
   ChevronDown,
   ChevronRight,
   Cloud,
@@ -21,7 +21,7 @@ import {
   Play,
   Save,
   ShieldCheck,
-  Sparkles,
+  SlidersHorizontal,
   Trash2,
   Undo2,
   X,
@@ -272,9 +272,42 @@ export default function HomePage() {
     mode: "create" | "rename" | "delete";
     recipe?: TaskRecipe;
   } | null>(null);
+  const [openPopover, setOpenPopover] = useState<"translation" | "recipes" | null>(null);
+  const [showMoreSettings, setShowMoreSettings] = useState(false);
+  const dockRef = useRef<HTMLDivElement>(null);
 
   const { t } = useI18n();
   const selectedPath = selectedPaths[0] ?? "";
+
+  useEffect(() => {
+    if (!openPopover) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (dockRef.current && !dockRef.current.contains(event.target as Node)) {
+        setOpenPopover(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenPopover(null);
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [openPopover]);
+
+  useEffect(() => {
+    if (taskType === "generate-only" && openPopover === "translation") {
+      setOpenPopover(null);
+    }
+  }, [openPopover, taskType]);
+
+  const handleStagePointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.style.setProperty("--mx", `${event.clientX - rect.left}px`);
+    event.currentTarget.style.setProperty("--my", `${event.clientY - rect.top}px`);
+  };
 
   useEffect(() => {
     selectionStateRef.current = {
@@ -1321,12 +1354,7 @@ export default function HomePage() {
     }
   };
 
-  const activeTaskType = taskTypes.find((item) => item.value === taskType);
-  const sourceLanguageLabel = sourceLanguageOptions.find((item) => item.value === sourceLanguage);
   const targetLanguageLabel = sourceLanguageOptions.find((item) => item.value === targetLanguage);
-  const pipelineLanguage = taskType === "generate-only"
-    ? (sourceLanguageLabel ? t(sourceLanguageLabel.labelKey) : sourceLanguage)
-    : `${sourceLanguageLabel ? t(sourceLanguageLabel.labelKey) : sourceLanguage} → ${targetLanguageLabel ? t(targetLanguageLabel.labelKey) : targetLanguage}`;
   const taskReady = Boolean(selectedPath && canStartTask);
   const readinessHint = !selectedPath
     ? missingFileHint
@@ -1334,152 +1362,24 @@ export default function HomePage() {
   const workspaceStatus = bootstrapState === "error" || ffmpegVersion === "unavailable"
     ? "error"
     : (bootstrapState === "loading" || ffmpegVersion === "detecting" ? "loading" : "ready");
-  const workspaceStatusLabel = workspaceStatus === "ready"
-    ? t("home.readyStatus")
-    : (workspaceStatus === "loading" ? t("home.loadingWorkspace") : t("home.workspaceNeedsAttention"));
   const recognitionSummary = !taskNeedsAsr
     ? (allSelectedMediaPaired ? t("home.corePairedNotRequired") : t("home.coreNotRequired"))
     : (modelReady
       ? (engineId === "cloud-asr" ? t("home.recognitionSummaryCloudReady") : t("home.recognitionSummaryReady"))
       : t("home.recognitionSummaryNeedsSetup"));
-  const compactActionBar = (
-    <div className="task-action-bar flex items-center gap-3 px-3.5 py-2.5">
-      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${taskReady ? "bg-success" : "bg-warning"}`} aria-hidden="true" />
-      <span className={`min-w-0 flex-1 truncate text-xs font-semibold ${taskReady ? "text-success" : "text-text-secondary"}`}>
-        {readinessHint}
-      </span>
-      <Button
-        type="button"
-        onClick={handleCreate}
-        disabled={creating}
-        variant={taskReady ? "primary" : "secondary"}
-        size="sm"
-        className="shrink-0"
-      >
-        <Play size={14} />
-        {creating
-          ? t("home.creating")
-          : (selectedPaths.length > 1
-            ? t("home.batchCreateTask", { count: selectedPaths.length })
-            : t("home.createTask"))}
-      </Button>
-    </div>
-  );
-
-  const renderRecipesDeck = (compactGrid = false) => (
-    <section className="studio-inspector p-4" aria-label={t("home.recipeTitle")}>
-      <div className="flex items-center justify-between gap-2 pb-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="liquid-icon flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-brand">
-            <Save size={14} />
-          </span>
-          <div className="min-w-0">
-            <h3 className="truncate font-display text-[13px] font-semibold text-text-primary">
-              {t("home.recipeTitle")}
-            </h3>
-          </div>
-          <span className="rounded-full bg-surface-overlay px-2 py-0.5 font-mono text-[10px] font-semibold text-text-tertiary">
-            {builtInRecipes.length + recipes.length}
-          </span>
-        </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-[11px] text-brand hover:bg-brand-subtle"
-          onClick={() => openRecipeDialog("create")}
-        >
-          <Save size={12} />
-          {t("home.saveCurrentRecipe")}
-        </Button>
-      </div>
-
-      <div className={`grid gap-2 border-t border-border-subtle pt-3 ${compactGrid ? "grid-cols-2" : "sm:grid-cols-2 lg:grid-cols-4"}`}>
-        {builtInRecipes.map((recipe) => (
-          <button
-            key={recipe.id}
-            type="button"
-            onClick={() => applyRecipe(recipe.snapshot, recipe.name)}
-            title={recipe.description}
-            className="group flex flex-col justify-between rounded-[11px] border border-border-subtle bg-surface-raised/70 p-2.5 text-left transition-all duration-150 hover:-translate-y-[1px] hover:border-brand/40 hover:bg-brand-subtle/60"
-          >
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="truncate text-xs font-semibold text-text-primary group-hover:text-brand">
-                {recipe.name}
-              </span>
-              {recipe.snapshot.review_required && (
-                <ShieldCheck size={12} className="shrink-0 text-warning" aria-hidden="true" />
-              )}
-            </div>
-            <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-text-tertiary">
-              {recipe.description}
-            </p>
-          </button>
-        ))}
-
-        {recipes.map((recipe) => (
-          <div
-            key={recipe.id}
-            className="group flex flex-col justify-between rounded-[11px] border border-border-subtle bg-surface-raised/70 p-2.5 transition hover:border-brand/35"
-          >
-            <div className="flex items-start justify-between gap-1">
-              <button
-                type="button"
-                onClick={() => applyRecipe(recipe.snapshot, recipe.name)}
-                className="min-w-0 flex-1 text-left"
-              >
-                <p className="truncate text-xs font-semibold text-text-primary group-hover:text-brand" title={recipe.name}>
-                  {recipe.name}
-                </p>
-                <p className="mt-1 truncate text-[10px] text-text-tertiary">
-                  {t(`tasks.type.${recipe.snapshot.task_type}` as any)} · {recipe.snapshot.output_format.toUpperCase()}
-                </p>
-              </button>
-              <div className="flex shrink-0 items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => openRecipeDialog("rename", recipe)}
-                  title={t("home.renameRecipe")}
-                  aria-label={t("home.renameRecipe")}
-                  className="rounded-md p-1 text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary"
-                >
-                  <Pencil size={11} />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => openRecipeDialog("delete", recipe)}
-                  title={t("home.deleteRecipe")}
-                  aria-label={t("home.deleteRecipe")}
-                  className="rounded-md p-1 text-text-tertiary transition hover:bg-danger/10 hover:text-danger"
-                >
-                  <Trash2 size={11} />
-                </button>
-              </div>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {recipeNotice && (
-        <p className="mt-2.5 rounded-[10px] border border-brand/20 bg-brand-subtle px-3 py-2 text-xs text-text-secondary" role="status">
-          {recipeNotice}
-        </p>
-      )}
-    </section>
-  );
 
   return (
-    <div className="page-shell new-task-page space-y-4">
+    <div className="page-shell new-task-page mx-auto flex min-h-[calc(100dvh-5.75rem)] max-w-[49rem] flex-col justify-center gap-5 pt-1">
       {updateInfo && (
-        <div className="liquid-control rounded-[16px] p-4">
+        <div className="liquid-control rounded-[18px] px-4 py-3">
           <div className="relative z-10 flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
-            <div className="flex min-w-0 items-center gap-3">
-              <AlertCircle className="shrink-0 text-info" size={18} />
-              <div className="min-w-0 text-sm text-text-secondary">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <AlertCircle className="shrink-0 text-info" size={16} />
+              <div className="min-w-0 text-xs text-text-secondary">
                 <span className="font-semibold text-text-primary">{t("home.newVersionAvailable")}{updateInfo.latest_version}</span>
                 {updateInfo.body && (
-                  <span className="ml-1 opacity-90">
-                    {t("home.updateNotes")}: {stripMarkdownSummary(updateInfo.body, 120)}
+                  <span className="ml-1.5 opacity-85">
+                    {stripMarkdownSummary(updateInfo.body, 100)}
                   </span>
                 )}
               </div>
@@ -1490,7 +1390,7 @@ export default function HomePage() {
               size="sm"
               disabled={Boolean(updateProgress)}
             >
-              <Download size={15} />
+              <Download size={14} />
               {updateProgress
                 ? t(`home.updatePhase.${updateProgress.phase}`)
                 : (updateInfo.install_supported ? t("home.installUpdate") : t("home.goDownload"))}
@@ -1498,7 +1398,7 @@ export default function HomePage() {
           </div>
           {updateProgress?.phase === "downloading" && updateProgress.total_bytes && (
             <div
-              className="relative z-10 mt-3 h-1.5 overflow-hidden rounded-full bg-surface-overlay"
+              className="relative z-10 mt-2.5 h-1 overflow-hidden rounded-full bg-surface-overlay"
               role="progressbar"
               aria-label={t("home.updateDownloadProgress")}
               aria-valuemin={0}
@@ -1506,1136 +1406,1193 @@ export default function HomePage() {
               aria-valuenow={Math.min(100, Math.round((updateProgress.downloaded_bytes / updateProgress.total_bytes) * 100))}
             >
               <span
-                className="block h-full rounded-full bg-brand transition-[width] duration-150"
+                className="block h-full rounded-full bg-text-primary transition-[width] duration-150"
                 style={{ width: `${Math.min(100, (updateProgress.downloaded_bytes / updateProgress.total_bytes) * 100)}%` }}
               />
             </div>
           )}
           {updateError && (
-            <p className="relative z-10 mt-3 text-sm font-medium text-danger" role="alert">
+            <p className="relative z-10 mt-2 text-xs font-medium text-danger" role="alert">
               {updateError}
             </p>
           )}
         </div>
       )}
 
-      {/* Balanced 2-Column Apple Pro Studio Workbench */}
-      <div className="new-task-grid">
-        {/* Left Primary Studio Stage */}
-        <div className="min-w-0 space-y-4">
-          {/* 1. Studio Mode Segmented Deck */}
-          <section className="task-goal-section" aria-labelledby="task-goal-title">
-            <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
-              <h3 id="task-goal-title" className="font-display text-[13px] font-semibold text-text-secondary">
-                {t("home.goalTitle")}
-              </h3>
-              <span className="text-xs text-text-tertiary">{t("home.goalHint")}</span>
+      {/* 1. Floating Centered Mode Segmented Pill */}
+      <div className="flex justify-center">
+        <div
+          className="apple-segmented max-w-full"
+          role="radiogroup"
+          aria-label={t("home.goalTitle")}
+        >
+          {taskTypes.map(({ value, labelKey, icon: Icon }, index) => {
+            const selected = taskType === value;
+            return (
+              <button
+                key={value}
+                id={selected ? "task-goal-trigger" : undefined}
+                type="button"
+                value={value}
+                role="radio"
+                aria-checked={selected}
+                tabIndex={selected ? 0 : -1}
+                onKeyDown={(event) => {
+                  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+                  event.preventDefault();
+                  const delta = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+                  const next = (index + delta + taskTypes.length) % taskTypes.length;
+                  handleTaskTypeChange(taskTypes[next].value);
+                  event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]")[next]?.focus();
+                }}
+                onClick={() => handleTaskTypeChange(value)}
+                className="apple-segment-btn whitespace-nowrap px-4 py-1.5 text-[13px]"
+              >
+                <Icon size={14} strokeWidth={1.9} />
+                <span>{t(labelKey)}</span>
+              </button>
+            );
+          })}
+        </div>
+        <Select id="task-goal" data-testid="task-goal" aria-label={t("home.goalLabel")} hidden tabIndex={-1} value={taskType} onChange={(event) => handleTaskTypeChange(event.target.value)}>
+          {taskTypes.map((item) => <option key={item.value} value={item.value}>{t(item.labelKey)}</option>)}
+        </Select>
+      </div>
+
+      {/* 2. Sculptural Spatial Media Stage (Pointer-Reactive Optical Glass) */}
+      <div
+        id="task-source-input"
+        tabIndex={-1}
+        onPointerMove={handleStagePointerMove}
+        onClick={(event) => {
+          const target = event.target as HTMLElement;
+          if (target.closest("button, input, select, a")) return;
+          void handleSelectMedia();
+        }}
+        className={`studio-home-stage cursor-pointer focus-visible:ring-2 focus-visible:ring-brand/45 ${
+          selectedPath
+            ? "p-6 sm:p-7"
+            : "flex min-h-[21rem] flex-col items-center justify-center px-6 py-12 text-center"
+        } ${dragActive ? "studio-home-stage-drag" : ""}`}
+        data-testid="source-asset"
+      >
+        {!selectedPath ? (
+          <div className="relative z-10 mx-auto flex max-w-md flex-col items-center">
+            <span className="aperture-emblem mb-5">
+              {displayedInputKind === "subtitle"
+                ? <FileText size={28} strokeWidth={1.55} />
+                : <FileVideo size={28} strokeWidth={1.55} />}
+            </span>
+            <h1 className="font-display text-[1.45rem] font-semibold tracking-[-0.03em] text-text-primary">
+              {displayedInputKind === "subtitle" ? t("home.selectSubtitleFile") : t("home.selectMediaFile")}
+            </h1>
+            <p className="mt-2 max-w-sm text-[13px] leading-relaxed text-text-tertiary">
+              {t("home.importHint")}
+            </p>
+            <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+              <Button type="button" onClick={handleSelectMedia} variant="primary" size="md">
+                <FolderOpen size={15} />
+                {t("home.selectFile")}
+              </Button>
+              <Button type="button" onClick={handleSelectFolder} variant="secondary" size="md">
+                <FolderTree size={15} />
+                {t("home.importMore")}
+              </Button>
             </div>
-            <div className="task-goal-grid" role="radiogroup" aria-labelledby="task-goal-title">
-              {taskTypes.map(({ value, labelKey, descKey, icon: Icon }, index) => {
-                const selected = taskType === value;
-                return (
-                  <button
-                    key={value}
-                    id={selected ? "task-goal-trigger" : undefined}
-                    type="button"
-                    value={value}
-                    role="radio"
-                    aria-checked={selected}
-                    tabIndex={selected ? 0 : -1}
-                    onKeyDown={(event) => {
-                      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
-                      event.preventDefault();
-                      const delta = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
-                      const next = (index + delta + taskTypes.length) % taskTypes.length;
-                      handleTaskTypeChange(taskTypes[next].value);
-                      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role=radio]")[next]?.focus();
-                    }}
-                    onClick={() => handleTaskTypeChange(value)}
-                    className="task-goal-option"
-                  >
-                    <span className="task-goal-icon"><Icon size={17} /></span>
-                    <span className="min-w-0 flex-1 text-left">
-                      <span className="flex items-center justify-between gap-1 text-[13px] font-semibold text-text-primary">
-                        <span className="truncate">{t(labelKey)}</span>
-                        {selected && <CheckCircle size={14} className="task-goal-check" aria-hidden="true" />}
-                      </span>
-                      <span className="mt-0.5 block truncate text-[11px] leading-4 text-text-tertiary">{t(descKey)}</span>
+            {dragActive && (
+              <p className="mt-5 text-xs font-semibold text-brand">{t("home.dropNow")}</p>
+            )}
+          </div>
+        ) : (
+          <div className="relative z-10">
+            <div className="flex flex-wrap items-center gap-4">
+              <span className="file-icon">
+                {displayedInputKind === "subtitle"
+                  ? <FileText size={20} strokeWidth={1.7} />
+                  : <FileVideo size={20} strokeWidth={1.7} />}
+              </span>
+              <div className="min-w-[12rem] flex-[1_1_14rem]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="truncate font-display text-base font-semibold tracking-[-0.02em] text-text-primary">
+                    {selectedPaths.length > 1
+                      ? t("home.batchSelected", { count: selectedPaths.length })
+                      : fileNameFromPath(selectedPath)}
+                  </p>
+                  <span className="rounded-full border border-border-subtle px-2 py-0.5 text-[11px] font-medium text-text-tertiary">
+                    {selectedFileKind}
+                  </span>
+                </div>
+                <p className="mt-0.5 truncate font-mono text-xs text-text-tertiary" title={selectedPath}>
+                  {selectedPath}
+                </p>
+              </div>
+              <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+                {selectedInputKind === "media" && (
+                  <Button type="button" onClick={handleSelectPairedSubtitles} variant="secondary" size="sm">
+                    <Link2 size={13} />
+                    {t("home.pairSubtitles")}
+                  </Button>
+                )}
+                <Button type="button" onClick={handleSelectMedia} variant="secondary" size="sm">
+                  <FolderOpen size={13} />
+                  {t("home.selectFile")}
+                </Button>
+                <Button type="button" onClick={handleSelectFolder} variant="ghost" size="sm">
+                  <FolderTree size={13} />
+                  {t("home.importMore")}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={clearSelectedPaths}
+                  variant="ghost"
+                  size="sm"
+                  className="px-2 text-text-tertiary hover:bg-danger/10 hover:text-danger"
+                  aria-label={t("home.clearCurrentSource")}
+                  title={t("home.clearCurrentSourceHint")}
+                >
+                  <X size={15} />
+                </Button>
+              </div>
+            </div>
+
+            {mediaMetadata && selectedPaths.length === 1 && (
+              <div className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border-subtle pt-3.5 font-mono text-[11px] text-text-tertiary">
+                <span>{mediaMetadata.duration_string}</span>
+                {mediaMetadata.width > 0 && (
+                  <>
+                    <span className="opacity-40">·</span>
+                    <span>{mediaMetadata.width}×{mediaMetadata.height}</span>
+                  </>
+                )}
+                {mediaMetadata.fps > 0 && (
+                  <>
+                    <span className="opacity-40">·</span>
+                    <span>{mediaMetadata.fps.toFixed(2)} fps</span>
+                  </>
+                )}
+                {mediaMetadata.codec !== "unknown" && (
+                  <>
+                    <span className="opacity-40">·</span>
+                    <span className="uppercase">{mediaMetadata.codec}</span>
+                  </>
+                )}
+                {mediaMetadata.audio_codec && (
+                  <>
+                    <span className="opacity-40">·</span>
+                    <span className="uppercase">{mediaMetadata.audio_codec}</span>
+                  </>
+                )}
+                {mediaMetadata.audio_sample_rate && (
+                  <>
+                    <span className="opacity-40">·</span>
+                    <span className={mediaMetadata.audio_sample_rate !== 16000 ? "font-semibold text-warning" : ""}>
+                      {mediaMetadata.audio_sample_rate} Hz
                     </span>
-                  </button>
+                  </>
+                )}
+                {mediaMetadata.audio_channels && (
+                  <>
+                    <span className="opacity-40">·</span>
+                    <span>{mediaMetadata.audio_channels} ch</span>
+                  </>
+                )}
+              </div>
+            )}
+
+            {selectedPaths.length > 1 && (
+              <div className="mt-4 border-t border-border-subtle pt-3.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedPaths.slice(0, 6).map((path) => (
+                    <span
+                      key={path}
+                      title={path}
+                      className="max-w-full truncate rounded-full border border-border-subtle bg-surface-overlay/65 px-2.5 py-0.5 font-mono text-[11px] text-text-secondary"
+                    >
+                      {fileNameFromPath(path)}
+                    </span>
+                  ))}
+                  {selectedPaths.length > 6 && (
+                    <span className="rounded-full bg-surface-overlay px-2.5 py-0.5 text-[11px] font-semibold text-text-primary">
+                      +{selectedPaths.length - 6}
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={clearSelectedPaths}
+                  className="mt-2.5 text-xs font-medium text-text-tertiary underline-offset-4 hover:text-text-primary hover:underline"
+                >
+                  {t("home.clearSelection")}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {selectionUndo && (
+          <div className="relative z-10 mt-4 flex w-full flex-wrap items-center justify-between gap-2 rounded-[14px] border border-border-subtle bg-surface-raised/80 px-3.5 py-2 text-xs text-text-secondary" role="status">
+            <span>
+              {t(
+                selectionUndo.action === "replace"
+                  ? "home.sourceReplaced"
+                  : selectionUndo.action === "clear"
+                    ? "home.sourceRemoved"
+                    : "home.sourceImported",
+              )}
+            </span>
+            <Button
+              type="button"
+              onClick={restorePreviousSource}
+              variant="ghost"
+              size="sm"
+              className="-my-1 text-text-primary"
+              title={t("home.undoSourceHint")}
+            >
+              <Undo2 size={13} />
+              {t("home.undoSource")}
+            </Button>
+          </div>
+        )}
+
+        {inputTypeMismatchHint && (
+          <div className="relative z-10 mt-4 flex w-full items-start gap-2 rounded-[14px] border border-warning/25 bg-warning/10 px-3.5 py-3 text-left text-xs leading-5 text-warning" role="status">
+            <AlertCircle className="mt-0.5 shrink-0" size={14} />
+            <div className="min-w-0 flex-1">
+              <p>{inputTypeMismatchHint}</p>
+              <button
+                type="button"
+                onClick={() => handleTaskTypeChange(selectedInputKind === "media" ? "generate-and-translate" : "translate-only")}
+                className="mt-1 inline-flex items-center gap-1 font-semibold text-warning underline decoration-warning/45 underline-offset-2 transition hover:text-warning/80"
+              >
+                {selectedInputKind === "media" ? t("home.switchToMediaWorkflow") : t("home.switchToSubtitleWorkflow")}
+                <ChevronRight size={13} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {selectedInputKind === "media" && selectedPath && pairedSubtitlePaths.length > 0 && (
+          <section
+            className="relative z-10 mt-4 w-full rounded-[16px] border border-border-subtle bg-surface-raised/75 p-4 text-left"
+            aria-labelledby="subtitle-pairing-title"
+            data-testid="subtitle-pairing"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0">
+                <h4 id="subtitle-pairing-title" className="flex items-center gap-2 text-xs font-semibold text-text-primary">
+                  <Link2 size={13} />
+                  {t("home.pairingTitle")}
+                </h4>
+                <p className="mt-0.5 text-[11px] leading-5 text-text-tertiary">{t("home.pairingHint")}</p>
+              </div>
+              <Badge variant={asrFallbackCount === 0 ? "success" : "default"}>
+                {t("home.pairingSummary", { paired: pairedSubtitleCount, asr: asrFallbackCount })}
+              </Badge>
+            </div>
+
+            <div className="mt-3 max-h-60 space-y-2 overflow-y-auto pr-1">
+              {visiblePairingMedia.map((mediaPath) => {
+                const hasManualChoice = Object.prototype.hasOwnProperty.call(manualSubtitlePairs, mediaPath);
+                const manualPath = manualSubtitlePairs[mediaPath];
+                const choice = hasManualChoice ? (manualPath || "__asr__") : "__auto__";
+                const effectiveSubtitle = subtitlePairing.pairedByMedia.get(mediaPath);
+                const subtitleOptions = manualPath && !visiblePairingSubtitles.includes(manualPath)
+                  ? [manualPath, ...visiblePairingSubtitles]
+                  : visiblePairingSubtitles;
+                return (
+                  <div key={mediaPath} className="grid items-center gap-2 rounded-[11px] border border-border-subtle bg-surface-card px-3 py-2 sm:grid-cols-[minmax(0,0.8fr)_minmax(12rem,1fr)]">
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-[11px] font-semibold text-text-secondary" title={mediaPath}>
+                        {fileNameFromPath(mediaPath)}
+                      </p>
+                      <p className={`mt-0.5 truncate text-[10px] ${effectiveSubtitle ? "text-success" : "text-text-tertiary"}`} title={effectiveSubtitle}>
+                        {effectiveSubtitle ? fileNameFromPath(effectiveSubtitle) : t("home.pairWillUseAsr")}
+                      </p>
+                    </div>
+                    <Select
+                      value={choice}
+                      onChange={(event) => handlePairChoice(mediaPath, event.target.value)}
+                      aria-label={t("home.pairSelectFor", { file: fileNameFromPath(mediaPath) })}
+                      className="h-8 text-xs"
+                    >
+                      <option value="__auto__">{t("home.pairAuto")}</option>
+                      <option value="__asr__">{t("home.pairUseAsr")}</option>
+                      {subtitleOptions.map((subtitlePath) => (
+                        <option key={subtitlePath} value={subtitlePath}>{fileNameFromPath(subtitlePath)}</option>
+                      ))}
+                    </Select>
+                  </div>
                 );
               })}
             </div>
-            <Select id="task-goal" data-testid="task-goal" aria-label={t("home.goalLabel")} hidden tabIndex={-1} value={taskType} onChange={(event) => handleTaskTypeChange(event.target.value)}>
-              {taskTypes.map((item) => <option key={item.value} value={item.value}>{t(item.labelKey)}</option>)}
-            </Select>
-          </section>
 
-          {/* 2. Heroic Media Drop & Asset Stage */}
-          <div
-            id="task-source-input"
-            tabIndex={-1}
-            onClick={(event) => {
-              const target = event.target as HTMLElement;
-              if (target.closest("button, input, select, a")) return;
-              void handleSelectMedia();
-            }}
-            className={`file-stage cursor-pointer focus-visible:ring-2 focus-visible:ring-brand/45 ${
-              selectedPath ? "p-5" : "file-stage-empty flex flex-col items-center justify-center px-6 py-8 text-center"
-            } ${dragActive ? "file-stage-drag" : ""}`}
-            data-testid="source-asset"
-          >
-            {!selectedPath ? (
-              <div className="mx-auto flex max-w-md flex-col items-center">
-                <span className="drop-medallion mb-4">
-                  {displayedInputKind === "subtitle" ? <FileText size={26} /> : <FileVideo size={26} />}
-                </span>
-                <p className="font-display text-lg font-semibold tracking-[-0.02em] text-text-primary">
-                  {displayedInputKind === "subtitle" ? t("home.selectSubtitleFile") : t("home.selectMediaFile")}
+            {(selectedPaths.length > visiblePairingMedia.length || pairedSubtitlePaths.length > visiblePairingSubtitles.length) && (
+              <p className="mt-2 text-[11px] leading-5 text-text-tertiary">
+                {t("home.pairingMore", {
+                  media: Math.max(0, selectedPaths.length - visiblePairingMedia.length),
+                  subtitles: Math.max(0, pairedSubtitlePaths.length - visiblePairingSubtitles.length),
+                })}
+              </p>
+            )}
+
+            {subtitlePairing.unpairedSubtitles.length > 0 && (
+              <div className="mt-3 border-t border-border-subtle pt-2.5">
+                <p className="text-[11px] font-medium text-text-tertiary">
+                  {t("home.pairUnused", { count: subtitlePairing.unpairedSubtitles.length })}
                 </p>
-                <p className="mt-1.5 text-xs leading-5 text-text-secondary">
-                  {t("home.importHint")}
-                </p>
-                <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
-                  {(displayedInputKind === "subtitle"
-                    ? ["SRT", "VTT", "ASS", "LRC"]
-                    : ["MP4", "MKV", "MOV", "MP3", "WAV", "SRT"]
-                  ).map((ext) => (
-                    <span
-                      key={ext}
-                      className="rounded-full border border-border-subtle bg-surface-overlay/75 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-text-tertiary"
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {subtitlePairing.unpairedSubtitles.slice(0, 12).map((subtitlePath) => (
+                    <button
+                      key={subtitlePath}
+                      type="button"
+                      onClick={() => removePairedSubtitle(subtitlePath)}
+                      title={`${t("home.removePairedSubtitle")}: ${subtitlePath}`}
+                      className="inline-flex max-w-full items-center gap-1 rounded-full border border-border-subtle bg-surface-overlay px-2.5 py-0.5 font-mono text-[10px] text-text-secondary transition hover:border-danger/30 hover:text-danger"
                     >
-                      {ext}
-                    </span>
+                      <span className="truncate">{fileNameFromPath(subtitlePath)}</span>
+                      <Trash2 size={10} className="shrink-0" />
+                    </button>
                   ))}
                 </div>
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-                  <Button type="button" onClick={handleSelectMedia} variant="primary" size="md">
-                    <FolderOpen size={15} />
-                    {t("home.selectFile")}
-                  </Button>
-                  <Button type="button" onClick={handleSelectFolder} variant="secondary" size="md">
-                    <FolderTree size={15} />
-                    {t("home.importMore")}
-                  </Button>
-                </div>
-                {dragActive && (
-                  <p className="mt-4 text-xs font-semibold text-brand">{t("home.dropNow")}</p>
-                )}
               </div>
-            ) : (
+            )}
+
+            <div className="mt-3 flex flex-wrap gap-3 border-t border-border-subtle pt-2.5 text-xs font-medium">
+              <button type="button" onClick={handleSelectPairedSubtitles} className="text-text-primary underline-offset-4 hover:underline">
+                {t("home.addPairedSubtitles")}
+              </button>
+              <button type="button" onClick={clearSubtitlePairing} className="text-text-tertiary hover:text-danger">
+                {t("home.clearPairing")}
+              </button>
+            </div>
+          </section>
+        )}
+
+        {selectedInputKind === "media" && selectedPath && (embeddedSubtitleLoading || embeddedSubtitles.length > 0 || embeddedSubtitleError) && (
+          <section className="relative z-10 mt-4 w-full rounded-[16px] border border-border-subtle bg-surface-raised/75 p-4 text-left" aria-labelledby="embedded-subtitle-title">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <div className="flex flex-wrap items-center gap-3.5">
-                  <span className="file-icon">
-                    {displayedInputKind === "subtitle" ? <FileText size={22} /> : <FileVideo size={22} />}
-                  </span>
-                  <div className="min-w-[12rem] flex-[1_1_14rem]">
-                    <div className="mb-1 flex flex-wrap items-center gap-2">
-                      <Badge variant="info">
-                        {t("home.selectedFile")} · {selectedFileKind}
-                      </Badge>
-                      {selectedPaths.length > 1 && (
-                        <Badge variant="default">{selectedPaths.length} files</Badge>
-                      )}
-                    </div>
-                    <p className="truncate font-display text-base font-semibold text-text-primary">
-                      {selectedPaths.length > 1
-                        ? t("home.batchSelected", { count: selectedPaths.length })
-                        : fileNameFromPath(selectedPath)}
-                    </p>
-                    <p className="mt-0.5 truncate font-mono text-xs text-text-tertiary" title={selectedPath}>
-                      {selectedPath}
-                    </p>
-                  </div>
-                  <div className="ml-auto flex flex-wrap justify-end gap-2">
-                    {selectedInputKind === "media" && (
-                      <Button type="button" onClick={handleSelectPairedSubtitles} variant="secondary" size="sm">
-                        <Link2 size={14} />
-                        {t("home.pairSubtitles")}
-                      </Button>
-                    )}
-                    <Button type="button" onClick={handleSelectMedia} variant="secondary" size="sm">
-                      <FolderOpen size={14} />
-                      {t("home.selectFile")}
-                    </Button>
-                    <Button type="button" onClick={handleSelectFolder} variant="ghost" size="sm">
-                      <FolderTree size={14} />
-                      {t("home.importMore")}
-                    </Button>
-                    <Button
-                      type="button"
-                      onClick={clearSelectedPaths}
-                      variant="ghost"
-                      size="sm"
-                      className="px-2 text-text-tertiary hover:bg-danger/10 hover:text-danger"
-                      aria-label={t("home.clearCurrentSource")}
-                      title={t("home.clearCurrentSourceHint")}
-                    >
-                      <X size={15} />
+                <h4 id="embedded-subtitle-title" className="text-xs font-semibold text-text-primary">{t("home.embeddedSubtitleTitle")}</h4>
+                <p className="mt-0.5 text-[11px] text-text-tertiary">{t("home.embeddedSubtitleHint")}</p>
+              </div>
+              {embeddedSubtitleLoading && <span className="text-xs text-text-tertiary">{t("home.embeddedSubtitleDetecting")}</span>}
+            </div>
+            {embeddedSubtitleError && <p className="mt-2 break-words text-xs text-danger">{embeddedSubtitleError}</p>}
+            {embeddedSubtitles.length > 0 && (
+              <div className="mt-3 space-y-2">
+                {embeddedSubtitles.map((stream) => (
+                  <div key={stream.sub_index} className="flex flex-wrap items-center justify-between gap-2 rounded-[11px] border border-border-subtle bg-surface-card px-3 py-2">
+                    <span className="text-xs font-medium text-text-secondary">
+                      {stream.language || t("home.embeddedSubtitleUnknownLanguage")} · {stream.codec}
+                    </span>
+                    <Button type="button" size="sm" variant="secondary" onClick={() => void handleExtractEmbeddedSubtitle(stream)}>
+                      {t("home.embeddedSubtitleExtract")}
                     </Button>
                   </div>
-                </div>
-
-                {mediaMetadata && selectedPaths.length === 1 && (
-                  <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-border-subtle pt-3.5 font-mono text-[11px] text-text-secondary">
-                    <span className="rounded-full bg-surface-overlay/85 px-2.5 py-1">{mediaMetadata.duration_string}</span>
-                    {mediaMetadata.width > 0 && (
-                      <span className="rounded-full bg-surface-overlay/85 px-2.5 py-1">{mediaMetadata.width}×{mediaMetadata.height}</span>
-                    )}
-                    {mediaMetadata.fps > 0 && (
-                      <span className="rounded-full bg-surface-overlay/85 px-2.5 py-1">{mediaMetadata.fps.toFixed(2)} fps</span>
-                    )}
-                    {mediaMetadata.codec !== "unknown" && (
-                      <span className="rounded-full bg-surface-overlay/85 px-2.5 py-1 uppercase">{mediaMetadata.codec}</span>
-                    )}
-                    {mediaMetadata.audio_codec && (
-                      <span className="rounded-full bg-surface-overlay/85 px-2.5 py-1 uppercase">{mediaMetadata.audio_codec}</span>
-                    )}
-                    {mediaMetadata.audio_sample_rate && (
-                      <span className={`rounded-full px-2.5 py-1 ${mediaMetadata.audio_sample_rate !== 16000 ? "bg-warning/12 font-semibold text-warning" : "bg-surface-overlay/85"}`}>
-                        {mediaMetadata.audio_sample_rate} Hz
-                      </span>
-                    )}
-                    {mediaMetadata.audio_channels && (
-                      <span className="rounded-full bg-surface-overlay/85 px-2.5 py-1">{mediaMetadata.audio_channels} ch</span>
-                    )}
-                  </div>
-                )}
-
-                {selectedPaths.length > 1 && (
-                  <div className="mt-3.5 border-t border-border-subtle pt-3.5">
-                    <div className="flex flex-wrap gap-1.5">
-                      {selectedPaths.slice(0, 6).map((path) => (
-                        <span
-                          key={path}
-                          title={path}
-                          className="max-w-full truncate rounded-lg border border-border-subtle bg-surface-overlay/75 px-2.5 py-1 font-mono text-[11px] text-text-secondary"
-                        >
-                          {fileNameFromPath(path)}
-                        </span>
-                      ))}
-                      {selectedPaths.length > 6 && (
-                        <span className="rounded-lg bg-brand-subtle px-2.5 py-1 text-[11px] font-semibold text-brand">
-                          +{selectedPaths.length - 6}
-                        </span>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={clearSelectedPaths}
-                      className="mt-2.5 text-xs font-semibold text-text-tertiary underline-offset-4 hover:text-text-primary hover:underline"
-                    >
-                      {t("home.clearSelection")}
-                    </button>
-                  </div>
-                )}
+                ))}
               </div>
             )}
+          </section>
+        )}
 
-            {selectionUndo && (
-              <div className="mt-3.5 flex w-full flex-wrap items-center justify-between gap-2 rounded-[11px] border border-brand/20 bg-brand-subtle px-3 py-2 text-xs text-text-secondary" role="status">
-                <span>
-                  {t(
-                    selectionUndo.action === "replace"
-                      ? "home.sourceReplaced"
-                      : selectionUndo.action === "clear"
-                        ? "home.sourceRemoved"
-                        : "home.sourceImported",
-                  )}
-                </span>
-                <Button
-                  type="button"
-                  onClick={restorePreviousSource}
-                  variant="ghost"
-                  size="sm"
-                  className="-my-1 text-brand hover:bg-brand/10"
-                  title={t("home.undoSourceHint")}
-                >
-                  <Undo2 size={14} />
-                  {t("home.undoSource")}
-                </Button>
-              </div>
-            )}
+        {error && (
+          <div className="relative z-10 mt-4 flex w-full items-start gap-2 rounded-[14px] border border-danger/25 bg-danger/10 px-3.5 py-2.5 text-left text-xs text-danger" role="alert">
+            <AlertCircle className="mt-0.5 shrink-0" size={15} />
+            <span>{error}</span>
+          </div>
+        )}
+      </div>
 
-            {inputTypeMismatchHint && (
-              <div className="mt-3.5 flex w-full items-start gap-2 rounded-[11px] border border-warning/25 bg-warning/10 px-3.5 py-3 text-left text-xs leading-5 text-warning" role="status">
-                <AlertCircle className="mt-0.5 shrink-0" size={14} />
-                <div className="min-w-0 flex-1">
-                  <p>{inputTypeMismatchHint}</p>
-                  <button
-                    type="button"
-                    onClick={() => handleTaskTypeChange(selectedInputKind === "media" ? "generate-and-translate" : "translate-only")}
-                    className="mt-1.5 inline-flex items-center gap-1 font-semibold text-warning underline decoration-warning/45 underline-offset-2 transition hover:text-warning/80"
-                  >
-                    {selectedInputKind === "media" ? t("home.switchToMediaWorkflow") : t("home.switchToSubtitleWorkflow")}
-                    <ChevronRight size={13} />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {selectedInputKind === "media" && selectedPath && pairedSubtitlePaths.length > 0 && (
-              <section
-                className="mt-4 w-full rounded-[13px] border border-border-subtle bg-surface-raised/80 p-3.5 text-left"
-                aria-labelledby="subtitle-pairing-title"
-                data-testid="subtitle-pairing"
+      {/* 3. Unified Floating Cut-Glass Studio Command Dock + Sibling Frosted Popovers */}
+      <div ref={dockRef} className="relative z-30">
+        {/* Sibling Popovers (kept outside .studio-command-dock so backdrop-filter never nests) */}
+        {openPopover === "translation" && taskType !== "generate-only" && (
+          <section
+            id="task-translation-options"
+            tabIndex={-1}
+            aria-label={t("home.translationSetupTitle")}
+            data-testid="translation-setup"
+            className="activity-popover absolute bottom-full left-0 z-40 mb-3 w-[21rem] max-w-[calc(100vw-2.5rem)] space-y-4 p-4 focus:outline-none"
+          >
+            <div>
+              <label htmlFor="task-target-language" className="mb-1.5 block text-xs font-medium text-text-secondary">
+                {t("home.translationSimpleHint")}
+              </label>
+              <Select
+                id="task-target-language"
+                data-testid="task-target-language"
+                value={targetLanguage}
+                onChange={(event) => setTargetLanguage(event.target.value)}
               >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <h4 id="subtitle-pairing-title" className="flex items-center gap-2 text-sm font-semibold text-text-primary">
-                      <Link2 size={14} className="text-brand" />
-                      {t("home.pairingTitle")}
-                    </h4>
-                    <p className="mt-0.5 text-xs leading-5 text-text-tertiary">{t("home.pairingHint")}</p>
-                  </div>
-                  <Badge variant={asrFallbackCount === 0 ? "success" : "info"}>
-                    {t("home.pairingSummary", { paired: pairedSubtitleCount, asr: asrFallbackCount })}
-                  </Badge>
+                {targetLanguageOptions.map(({ value, labelKey }) => (
+                  <option key={value} value={value}>{t(labelKey)} ({value})</option>
+                ))}
+              </Select>
+            </div>
+
+            <fieldset data-testid="translation-content-options">
+              <legend className="mb-1.5 block text-xs font-medium text-text-secondary">
+                {t("home.subtitleModeSummary")}
+              </legend>
+              <div className="apple-segmented grid w-full grid-cols-2">
+                <label className="apple-segment-btn cursor-pointer" aria-checked={!bilingualTranslation}>
+                  <input
+                    type="radio"
+                    name="translation-content-kind"
+                    value="target-only"
+                    checked={!bilingualTranslation}
+                    onChange={() => rememberTranslationContentMode("target-only")}
+                    data-testid="translation-content-target-only"
+                    className="sr-only"
+                  />
+                  <span className="truncate">{t("home.subtitleContentTargetOnly")}</span>
+                </label>
+                <label className="apple-segment-btn cursor-pointer" aria-checked={bilingualTranslation}>
+                  <input
+                    type="radio"
+                    name="translation-content-kind"
+                    value="bilingual"
+                    checked={bilingualTranslation}
+                    onChange={() => rememberTranslationContentMode("source-and-target")}
+                    data-testid="translation-content-bilingual"
+                    className="sr-only"
+                  />
+                  <span className="truncate">{t("home.subtitleContentBilingual")}</span>
+                </label>
+              </div>
+            </fieldset>
+
+            {bilingualTranslation && (
+              <fieldset data-testid="translation-order-options">
+                <legend className="mb-1.5 block text-xs font-medium text-text-secondary">
+                  {t("home.subtitleOrder")}
+                </legend>
+                <div className="apple-segmented grid w-full grid-cols-2">
+                  <label className="apple-segment-btn cursor-pointer" aria-checked={bilingualOrder === "source-first"}>
+                    <input
+                      type="radio"
+                      name="translation-content-order"
+                      value="source-first"
+                      checked={bilingualOrder === "source-first"}
+                      onChange={() => rememberTranslationContentMode("source-and-target")}
+                      data-testid="translation-content-source-and-target"
+                      className="sr-only"
+                    />
+                    <span className="truncate">{t("home.subtitleContentSourceFirst")}</span>
+                  </label>
+                  <label className="apple-segment-btn cursor-pointer" aria-checked={bilingualOrder === "target-first"}>
+                    <input
+                      type="radio"
+                      name="translation-content-order"
+                      value="target-first"
+                      checked={bilingualOrder === "target-first"}
+                      onChange={() => rememberTranslationContentMode("target-and-source")}
+                      data-testid="translation-content-target-and-source"
+                      className="sr-only"
+                    />
+                    <span className="truncate">{t("home.subtitleContentTargetFirst")}</span>
+                  </label>
                 </div>
+              </fieldset>
+            )}
+          </section>
+        )}
 
-                <div className="mt-3 max-h-64 space-y-2 overflow-y-auto pr-1">
-                  {visiblePairingMedia.map((mediaPath) => {
-                    const hasManualChoice = Object.prototype.hasOwnProperty.call(manualSubtitlePairs, mediaPath);
-                    const manualPath = manualSubtitlePairs[mediaPath];
-                    const choice = hasManualChoice ? (manualPath || "__asr__") : "__auto__";
-                    const effectiveSubtitle = subtitlePairing.pairedByMedia.get(mediaPath);
-                    const subtitleOptions = manualPath && !visiblePairingSubtitles.includes(manualPath)
-                      ? [manualPath, ...visiblePairingSubtitles]
-                      : visiblePairingSubtitles;
-                    return (
-                      <div key={mediaPath} className="grid items-center gap-2 rounded-[10px] border border-border-subtle bg-surface-card px-2.5 py-2 sm:grid-cols-[minmax(0,0.8fr)_minmax(12rem,1fr)]">
-                        <div className="min-w-0">
-                          <p className="truncate font-mono text-[11px] font-semibold text-text-secondary" title={mediaPath}>
-                            {fileNameFromPath(mediaPath)}
-                          </p>
-                          <p className={`mt-0.5 truncate text-[10px] ${effectiveSubtitle ? "text-success" : "text-text-tertiary"}`} title={effectiveSubtitle}>
-                            {effectiveSubtitle ? fileNameFromPath(effectiveSubtitle) : t("home.pairWillUseAsr")}
-                          </p>
-                        </div>
-                        <Select
-                          value={choice}
-                          onChange={(event) => handlePairChoice(mediaPath, event.target.value)}
-                          aria-label={t("home.pairSelectFor", { file: fileNameFromPath(mediaPath) })}
-                          className="h-8 text-xs"
-                        >
-                          <option value="__auto__">{t("home.pairAuto")}</option>
-                          <option value="__asr__">{t("home.pairUseAsr")}</option>
-                          {subtitleOptions.map((subtitlePath) => (
-                            <option key={subtitlePath} value={subtitlePath}>{fileNameFromPath(subtitlePath)}</option>
-                          ))}
-                        </Select>
-                      </div>
-                    );
-                  })}
-                </div>
+        {openPopover === "recipes" && (
+          <section
+            aria-label={t("home.recipeTitle")}
+            className="activity-popover absolute bottom-full left-1/2 z-40 mb-3 w-[22rem] max-w-[calc(100vw-2.5rem)] -translate-x-1/2 p-3"
+          >
+            <div className="max-h-72 space-y-1 overflow-y-auto">
+              {builtInRecipes.map((recipe) => (
+                <button
+                  key={recipe.id}
+                  type="button"
+                  onClick={() => {
+                    applyRecipe(recipe.snapshot, recipe.name);
+                    setOpenPopover(null);
+                  }}
+                  className="flex w-full items-start justify-between gap-2.5 rounded-[11px] px-3 py-2 text-left transition hover:bg-surface-overlay/75"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xs font-semibold text-text-primary">
+                      {recipe.name}
+                    </span>
+                    <span className="mt-0.5 block truncate text-[11px] text-text-tertiary">
+                      {recipe.description}
+                    </span>
+                  </span>
+                  {recipe.snapshot.review_required && (
+                    <ShieldCheck size={13} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
+                  )}
+                </button>
+              ))}
 
-                {(selectedPaths.length > visiblePairingMedia.length || pairedSubtitlePaths.length > visiblePairingSubtitles.length) && (
-                  <p className="mt-2 text-[11px] leading-5 text-text-tertiary">
-                    {t("home.pairingMore", {
-                      media: Math.max(0, selectedPaths.length - visiblePairingMedia.length),
-                      subtitles: Math.max(0, pairedSubtitlePaths.length - visiblePairingSubtitles.length),
-                    })}
-                  </p>
-                )}
-
-                {subtitlePairing.unpairedSubtitles.length > 0 && (
-                  <div className="mt-3 border-t border-border-subtle pt-2.5">
-                    <p className="text-[11px] font-semibold text-text-tertiary">
-                      {t("home.pairUnused", { count: subtitlePairing.unpairedSubtitles.length })}
-                    </p>
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {subtitlePairing.unpairedSubtitles.slice(0, 12).map((subtitlePath) => (
+              {recipes.length > 0 && (
+                <div className="my-1.5 border-t border-border-subtle pt-1.5">
+                  {recipes.map((recipe) => (
+                    <div
+                      key={recipe.id}
+                      className="flex items-center justify-between gap-2 rounded-[11px] px-3 py-2 transition hover:bg-surface-overlay/75"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          applyRecipe(recipe.snapshot, recipe.name);
+                          setOpenPopover(null);
+                        }}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <p className="truncate text-xs font-semibold text-text-primary" title={recipe.name}>
+                          {recipe.name}
+                        </p>
+                        <p className="mt-0.5 truncate text-[10px] text-text-tertiary">
+                          {t(`tasks.type.${recipe.snapshot.task_type}` as any)} · {recipe.snapshot.output_format.toUpperCase()}
+                        </p>
+                      </button>
+                      <div className="flex shrink-0 items-center gap-0.5">
                         <button
-                          key={subtitlePath}
                           type="button"
-                          onClick={() => removePairedSubtitle(subtitlePath)}
-                          title={`${t("home.removePairedSubtitle")}: ${subtitlePath}`}
-                          className="inline-flex max-w-full items-center gap-1 rounded-lg border border-border-subtle bg-surface-overlay px-2 py-1 font-mono text-[10px] text-text-secondary transition hover:border-danger/30 hover:text-danger"
+                          onClick={() => {
+                            setOpenPopover(null);
+                            openRecipeDialog("rename", recipe);
+                          }}
+                          title={t("home.renameRecipe")}
+                          aria-label={t("home.renameRecipe")}
+                          className="rounded-lg p-1.5 text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary"
                         >
-                          <span className="truncate">{fileNameFromPath(subtitlePath)}</span>
-                          <Trash2 size={11} className="shrink-0" />
+                          <Pencil size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenPopover(null);
+                            openRecipeDialog("delete", recipe);
+                          }}
+                          title={t("home.deleteRecipe")}
+                          aria-label={t("home.deleteRecipe")}
+                          className="rounded-lg p-1.5 text-text-tertiary transition hover:bg-danger/10 hover:text-danger"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-2 border-t border-border-subtle pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenPopover(null);
+                  openRecipeDialog("create");
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-[10px] py-1.5 text-xs font-medium text-text-secondary transition hover:bg-surface-overlay/80 hover:text-text-primary"
+              >
+                <Save size={12} />
+                <span>{t("home.saveCurrentRecipe")}</span>
+              </button>
+            </div>
+          </section>
+        )}
+
+        <div className="studio-command-dock">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {/* Translation & Bilingual Popover Trigger */}
+            {taskType !== "generate-only" && (
+              <button
+                type="button"
+                aria-expanded={openPopover === "translation"}
+                aria-controls="task-translation-options"
+                onClick={() => setOpenPopover((current) => (current === "translation" ? null : "translation"))}
+                className={`dock-pill ${openPopover === "translation" ? "dock-pill-active" : ""}`}
+                data-testid="translation-dock-trigger"
+              >
+                <Languages size={14} strokeWidth={1.85} />
+                <span>
+                  {targetLanguageLabel ? t(targetLanguageLabel.labelKey) : targetLanguage}
+                  {" · "}
+                  {bilingualTranslation ? t("home.subtitleContentBilingual") : t("home.subtitleContentTargetOnly")}
+                </span>
+                <ChevronDown
+                  size={12}
+                  className={`opacity-60 transition-transform duration-150 ${openPopover === "translation" ? "rotate-180" : ""}`}
+                />
+              </button>
+            )}
+
+            {/* Optional Deliverable Toggles */}
+            <div
+              id="task-delivery-options"
+              data-testid="delivery-targets"
+              title={deliveryTargets}
+              className="inline-flex items-center gap-1.5"
+            >
+              <button
+                type="button"
+                aria-pressed={enableDubbing}
+                onClick={() => {
+                  const next = !enableDubbing;
+                  setEnableDubbing(next);
+                  if (!next) setDubbingReview(false);
+                  setError("");
+                }}
+                className={`dock-pill ${enableDubbing ? "dock-pill-active" : ""}`}
+              >
+                <Volume2 size={14} strokeWidth={1.85} />
+                <span>{t("home.targetDubbing")}</span>
+              </button>
+
+              {taskType !== "translate-only" && (
+                <button
+                  type="button"
+                  aria-pressed={enableCompose}
+                  onClick={() => {
+                    setEnableCompose((prev) => !prev);
+                    setError("");
+                  }}
+                  className={`dock-pill ${enableCompose ? "dock-pill-active" : ""}`}
+                >
+                  <Film size={14} strokeWidth={1.85} />
+                  <span>{t("home.targetVideo")}</span>
+                </button>
+              )}
+            </div>
+
+            {/* Quick Recipes Popover Trigger */}
+            <button
+              type="button"
+              aria-expanded={openPopover === "recipes"}
+              onClick={() => setOpenPopover((current) => (current === "recipes" ? null : "recipes"))}
+              className={`dock-pill ${openPopover === "recipes" ? "dock-pill-active" : ""}`}
+              data-testid="recipes-dock-trigger"
+            >
+              <Bookmark size={13.5} strokeWidth={1.85} />
+              <span>{t("home.recipeTitle")}</span>
+              <ChevronDown
+                size={12}
+                className={`opacity-60 transition-transform duration-150 ${openPopover === "recipes" ? "rotate-180" : ""}`}
+              />
+            </button>
+
+            {/* Advanced Tuning Drawer Toggle */}
+            <button
+              type="button"
+              aria-expanded={showMoreSettings}
+              aria-controls="task-output-options"
+              onClick={() => setShowMoreSettings((prev) => !prev)}
+              className={`dock-pill ${showMoreSettings ? "dock-pill-active" : ""}`}
+              data-testid="more-settings-trigger"
+            >
+              <SlidersHorizontal size={13.5} strokeWidth={1.85} />
+              <span>{t("home.moreSettings")}</span>
+              {taskNeedsAsr && !modelReady && bootstrapState === "ready" && (
+                <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
+          {/* Right Primary Launch Cluster */}
+          <div className="ml-auto flex items-center gap-2">
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                taskReady
+                  ? "bg-success"
+                  : workspaceStatus === "error"
+                    ? "bg-danger"
+                    : selectedPath
+                      ? "bg-warning"
+                      : "bg-text-tertiary/35"
+              }`}
+              title={readinessHint}
+              aria-label={readinessHint}
+            />
+            {taskType !== "translate-only" && selectedPath && (
+              <Button type="button" onClick={handlePreview} disabled={creating} variant="ghost" size="sm">
+                {t("home.previewSecondary")}
+              </Button>
+            )}
+            <Button
+              type="button"
+              onClick={handleCreate}
+              disabled={creating}
+              aria-describedby={modelPrerequisiteHint ? "task-prerequisite-hint" : undefined}
+              title={modelPrerequisiteHint || pipelinePrerequisiteHint || readinessHint}
+              variant={selectedPath ? "primary" : "secondary"}
+              size="sm"
+              className="h-9 px-4"
+            >
+              <Play size={13} className="fill-current" />
+              {creating
+                ? t("home.creating")
+                : (selectedPaths.length > 1
+                  ? t("home.batchCreateTask", { count: selectedPaths.length })
+                  : t("home.createTask"))}
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Transient Recipe Status Notice */}
+      {recipeNotice && (
+        <div className="flex items-center justify-between gap-3 rounded-[14px] border border-border-subtle bg-surface-card/85 px-4 py-2 text-xs text-text-secondary" role="status">
+          <span>{recipeNotice}</span>
+          <button
+            type="button"
+            onClick={() => setRecipeNotice("")}
+            aria-label={t("common.cancel")}
+            className="text-text-tertiary transition hover:text-text-primary"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
+      {/* Quiet Workspace Recovery Strip (only when workspace bootstrap fails) */}
+      {bootstrapState === "error" && (
+        <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-text-tertiary">
+          <span>{t("home.workspaceNeedsAttention")}</span>
+          <button type="button" onClick={() => void loadWorkspace()} className="font-medium text-text-primary underline-offset-4 hover:underline">
+            {t("home.retrySetup")}
+          </button>
+          <span className="opacity-35">·</span>
+          <button type="button" onClick={() => navigate("/models")} className="font-medium text-text-primary underline-offset-4 hover:underline">
+            {t("home.openModelManage")}
+          </button>
+        </div>
+      )}
+
+      {/* Actionable Prerequisite Alerts (only when blocking a selected file) */}
+      {(modelPrerequisiteHint || pipelinePrerequisiteHint || (taskNeedsAsr && mediaMetadata?.audio_sample_rate && mediaMetadata.audio_sample_rate !== 16000)) && (
+        <div className="space-y-2">
+          {modelPrerequisiteHint && (
+            <div id="task-prerequisite-hint" className="flex flex-wrap items-center gap-2 rounded-[14px] border border-warning/25 bg-warning/10 px-4 py-2.5 text-xs text-warning">
+              <AlertCircle size={14} className="shrink-0" />
+              <span>{modelPrerequisiteHint}</span>
+              <button type="button" onClick={() => navigate("/models")} className="font-semibold underline underline-offset-2 hover:text-warning/80">
+                {t("home.openModelManage")}
+              </button>
+            </div>
+          )}
+          {pipelinePrerequisiteHint && (
+            <div className="flex flex-wrap items-center gap-2 rounded-[14px] border border-warning/25 bg-warning/10 px-4 py-2.5 text-xs text-warning" role="status">
+              <AlertCircle size={14} className="shrink-0" />
+              <span>{pipelinePrerequisiteHint}</span>
+              {enableDubbing && !dubbingReady && (
+                <button type="button" onClick={() => navigate("/models")} className="font-semibold underline underline-offset-2 hover:text-warning/80">
+                  {t("home.openModelManage")}
+                </button>
+              )}
+            </div>
+          )}
+          {taskNeedsAsr && mediaMetadata?.audio_sample_rate && mediaMetadata.audio_sample_rate !== 16000 && (
+            <div className="flex items-start gap-2 rounded-[14px] border border-warning/25 bg-warning/10 px-4 py-2.5 text-xs text-warning">
+              <AlertCircle className="mt-0.5 shrink-0" size={14} />
+              <span>{t("home.resampleHint", { rate: mediaMetadata.audio_sample_rate })}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Progressive Disclosure: Dubbing / Compose Configuration (only when toggled on) */}
+      {(enableDubbing || enableCompose) && (
+        <div className={`grid gap-4 animate-fade-in ${enableDubbing && enableCompose ? "lg:grid-cols-2" : ""}`}>
+          {enableDubbing && (
+            <Card className="p-5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[13px] font-semibold text-text-primary">{t("home.dubbingConfig")}</p>
+                <Badge variant={dubbingReady ? "success" : "warning"}>{dubbingReady ? t("home.coreReady") : t("home.coreNeedsSetup")}</Badge>
+              </div>
+              <div className="mt-3.5 space-y-3">
+                <div>
+                  <label htmlFor="pipeline-tts-target" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.dubbingEngine")}</label>
+                  <Select
+                    id="pipeline-tts-target"
+                    value={dubbingTargetId ? `${dubbingEngine}:${dubbingTargetId}` : ""}
+                    onChange={(event) => {
+                      const separator = event.target.value.indexOf(":");
+                      const kind = event.target.value.slice(0, separator) as "local" | "cloud";
+                      const id = event.target.value.slice(separator + 1);
+                      setDubbingEngine(kind);
+                      setDubbingTargetId(id);
+                      if (kind === "local") {
+                        const model = ttsModels.find((item) => item.id === id);
+                        setDubbingVoice(model?.default_voice_id ?? "");
+                      } else {
+                        const provider = ttsProviders.find((item) => item.id === id);
+                        setDubbingVoice(provider?.voice ?? "");
+                      }
+                    }}
+                  >
+                    {!dubbingTargetId && <option value="">{t("home.dubbingNoEngine")}</option>}
+                    <optgroup label={t("home.dubbingLocalModels")}>
+                      {readyTtsModels.map((model) => <option key={model.id} value={`local:${model.id}`}>{model.name}</option>)}
+                    </optgroup>
+                    <optgroup label={t("home.dubbingCloudServices")}>
+                      {ttsProviders.map((provider) => <option key={provider.id} value={`cloud:${provider.id}`}>{provider.name}{provider.text_upload_consent ? "" : ` · ${t("home.dubbingNeedsConsent")}`}</option>)}
+                    </optgroup>
+                  </Select>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_6.5rem]">
+                  <div>
+                    <label htmlFor="pipeline-tts-voice" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.dubbingVoice")}</label>
+                    {dubbingEngine === "local" && selectedTtsModel?.voices.length ? (
+                      <Select id="pipeline-tts-voice" value={dubbingVoice} onChange={(event) => setDubbingVoice(event.target.value)}>
+                        {selectedTtsModel.voices.map((voice) => <option key={voice.id} value={voice.id}>{voice.label}</option>)}
+                      </Select>
+                    ) : (
+                      <Input id="pipeline-tts-voice" value={dubbingVoice} onChange={(event) => setDubbingVoice(event.target.value)} placeholder={t("home.dubbingVoicePlaceholder")} />
+                    )}
+                  </div>
+                  <div>
+                    <label htmlFor="pipeline-tts-speed" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.dubbingSpeed")}</label>
+                    <Select id="pipeline-tts-speed" value={String(dubbingSpeed)} onChange={(event) => setDubbingSpeed(Number(event.target.value))}>
+                      <option value="0.85">0.85×</option><option value="1">1.00×</option><option value="1.15">1.15×</option><option value="1.3">1.30×</option>
+                    </Select>
+                  </div>
+                </div>
+                {dubbingEngine === "local" && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-end justify-between gap-2">
+                      <label className="text-xs font-medium text-text-secondary">{t("dubbing.localConcurrency")}</label>
+                      <span className="text-[11px] text-text-tertiary">{t("dubbing.localConcurrencySummary", { count: dubbingConcurrency })}</span>
+                    </div>
+                    <div className="apple-segmented grid w-full grid-cols-3" role="group" aria-label={t("dubbing.localConcurrency")}>
+                      {[1, 2, 3].map((count) => (
+                        <button
+                          key={count}
+                          type="button"
+                          aria-pressed={dubbingConcurrency === count}
+                          onClick={() => setDubbingConcurrency(count)}
+                          className="apple-segment-btn min-h-8 px-1.5 text-[11px]"
+                        >
+                          {t(`dubbing.localConcurrency${count}` as "dubbing.localConcurrency1")}
                         </button>
                       ))}
                     </div>
                   </div>
                 )}
-
-                <div className="mt-3 flex flex-wrap gap-3 border-t border-border-subtle pt-2.5 text-xs font-semibold">
-                  <button type="button" onClick={handleSelectPairedSubtitles} className="text-brand hover:text-brand-hover">
-                    {t("home.addPairedSubtitles")}
-                  </button>
-                  <button type="button" onClick={clearSubtitlePairing} className="text-text-tertiary hover:text-danger">
-                    {t("home.clearPairing")}
-                  </button>
-                </div>
-              </section>
-            )}
-
-            {selectedInputKind === "media" && selectedPath && (embeddedSubtitleLoading || embeddedSubtitles.length > 0 || embeddedSubtitleError) && (
-              <section className="mt-4 w-full rounded-[13px] border border-info/20 bg-info/8 p-3.5 text-left" aria-labelledby="embedded-subtitle-title">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h4 id="embedded-subtitle-title" className="text-sm font-semibold text-text-primary">{t("home.embeddedSubtitleTitle")}</h4>
-                    <p className="mt-0.5 text-xs leading-5 text-text-tertiary">{t("home.embeddedSubtitleHint")}</p>
-                  </div>
-                  {embeddedSubtitleLoading && <span className="text-xs text-text-tertiary">{t("home.embeddedSubtitleDetecting")}</span>}
-                </div>
-                {embeddedSubtitleError && <p className="mt-2 break-words text-xs text-danger">{embeddedSubtitleError}</p>}
-                {embeddedSubtitles.length > 0 && (
-                  <div className="mt-3 space-y-2">
-                    {embeddedSubtitles.map((stream) => (
-                      <div key={stream.sub_index} className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-border-subtle bg-surface-card px-3 py-2">
-                        <span className="text-xs font-medium text-text-secondary">
-                          {stream.language || t("home.embeddedSubtitleUnknownLanguage")} · {stream.codec}
-                        </span>
-                        <Button type="button" size="sm" variant="secondary" onClick={() => void handleExtractEmbeddedSubtitle(stream)}>
-                          {t("home.embeddedSubtitleExtract")}
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
-
-            {error && (
-              <div className="mt-4 flex w-full items-start gap-2 rounded-[11px] border border-danger/25 bg-danger/10 px-3.5 py-3 text-left text-sm text-danger" role="alert">
-                <AlertCircle className="mt-0.5 shrink-0" size={16} />
-                <span>{error}</span>
-              </div>
-            )}
-          </div>
-
-          <div className="compact-task-actions sm:sticky sm:top-0 sm:z-30">{compactActionBar}</div>
-
-          {/* 3. Deliverables & Pipeline Toggle Deck (Directly Accessible!) */}
-          <Card className="p-4 sm:p-5">
-            <fieldset id="task-delivery-options" tabIndex={-1} className="focus:outline-none" data-testid="delivery-targets">
-              <legend className="sr-only">{t("home.deliveryTargets")}</legend>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="font-display text-sm font-semibold text-text-primary">{t("home.chooseDeliverables")}</h3>
-                  <p className="mt-0.5 text-xs text-text-tertiary">{t("home.deliveryTargetsHint")}</p>
-                </div>
-                <Badge variant="info">{deliveryTargets}</Badge>
-              </div>
-
-              <div className={`mt-3.5 grid gap-2.5 ${taskType === "translate-only" ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
-                <div className="flex items-start gap-3 rounded-[13px] border border-success/25 bg-success/[0.06] p-3.5 text-left">
-                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] bg-success/15 text-success">
-                    <CheckCircle size={16} />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-[13px] font-semibold text-text-primary">{t("home.targetSubtitle")}</span>
-                    <span className="mt-0.5 block text-[11px] leading-4 text-text-tertiary">{t("home.targetSubtitleDesc")}</span>
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  aria-pressed={enableDubbing}
-                  onClick={() => {
-                    const next = !enableDubbing;
-                    setEnableDubbing(next);
-                    if (!next) setDubbingReview(false);
-                    setError("");
-                  }}
-                  className={`flex items-start gap-3 rounded-[13px] border p-3.5 text-left transition-all duration-150 ${
-                    enableDubbing
-                      ? "liquid-selected"
-                      : "border-border-subtle bg-surface-raised/65 hover:border-border-strong"
-                  }`}
-                >
-                  <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] ${enableDubbing ? "bg-brand/15 text-brand" : "bg-surface-overlay text-text-tertiary"}`}>
-                    <Volume2 size={16} />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-[13px] font-semibold text-text-primary">{t("home.targetDubbing")}</span>
-                    <span className="mt-0.5 block text-[11px] leading-4 text-text-tertiary">{t("home.targetDubbingDesc")}</span>
-                  </span>
-                </button>
-
-                {taskType !== "translate-only" && (
-                  <button
-                    type="button"
-                    aria-pressed={enableCompose}
-                    onClick={() => {
-                      const next = !enableCompose;
-                      setEnableCompose(next);
-                      setError("");
-                    }}
-                    className={`flex items-start gap-3 rounded-[13px] border p-3.5 text-left transition-all duration-150 ${
-                      enableCompose
-                        ? "liquid-selected"
-                        : "border-border-subtle bg-surface-raised/65 hover:border-border-strong"
-                    }`}
-                  >
-                    <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] ${enableCompose ? "bg-brand/15 text-brand" : "bg-surface-overlay text-text-tertiary"}`}>
-                      <Film size={16} />
-                    </span>
-                    <span className="min-w-0">
-                      <span className="block text-[13px] font-semibold text-text-primary">{t("home.targetVideo")}</span>
-                      <span className="mt-0.5 block text-[11px] leading-4 text-text-tertiary">{t("home.targetVideoDesc")}</span>
-                    </span>
+                {!dubbingReady && (
+                  <button type="button" onClick={() => navigate("/models")} className="text-xs font-medium text-text-primary underline-offset-4 hover:underline">
+                    {t("home.openModelManage")} <ChevronRight size={12} className="inline" />
                   </button>
                 )}
               </div>
-
-              {(enableDubbing || enableCompose) && (
-                <div className="mt-4 grid gap-3.5 border-t border-border-subtle pt-4 lg:grid-cols-2">
-                  {enableDubbing && (
-                    <div className="rounded-[13px] border border-border-subtle bg-surface-raised/75 p-4">
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-[13px] font-semibold text-text-primary">{t("home.dubbingConfig")}</p>
-                        <Badge variant={dubbingReady ? "success" : "warning"}>{dubbingReady ? t("home.coreReady") : t("home.coreNeedsSetup")}</Badge>
-                      </div>
-                      <div className="mt-3 space-y-3">
-                        <div>
-                          <label htmlFor="pipeline-tts-target" className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("home.dubbingEngine")}</label>
-                          <Select
-                            id="pipeline-tts-target"
-                            value={dubbingTargetId ? `${dubbingEngine}:${dubbingTargetId}` : ""}
-                            onChange={(event) => {
-                              const separator = event.target.value.indexOf(":");
-                              const kind = event.target.value.slice(0, separator) as "local" | "cloud";
-                              const id = event.target.value.slice(separator + 1);
-                              setDubbingEngine(kind);
-                              setDubbingTargetId(id);
-                              if (kind === "local") {
-                                const model = ttsModels.find((item) => item.id === id);
-                                setDubbingVoice(model?.default_voice_id ?? "");
-                              } else {
-                                const provider = ttsProviders.find((item) => item.id === id);
-                                setDubbingVoice(provider?.voice ?? "");
-                              }
-                            }}
-                          >
-                            {!dubbingTargetId && <option value="">{t("home.dubbingNoEngine")}</option>}
-                            <optgroup label={t("home.dubbingLocalModels")}>
-                              {readyTtsModels.map((model) => <option key={model.id} value={`local:${model.id}`}>{model.name}</option>)}
-                            </optgroup>
-                            <optgroup label={t("home.dubbingCloudServices")}>
-                              {ttsProviders.map((provider) => <option key={provider.id} value={`cloud:${provider.id}`}>{provider.name}{provider.text_upload_consent ? "" : ` · ${t("home.dubbingNeedsConsent")}`}</option>)}
-                            </optgroup>
-                          </Select>
-                        </div>
-                        <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_6.5rem]">
-                          <div>
-                            <label htmlFor="pipeline-tts-voice" className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("home.dubbingVoice")}</label>
-                            {dubbingEngine === "local" && selectedTtsModel?.voices.length ? (
-                              <Select id="pipeline-tts-voice" value={dubbingVoice} onChange={(event) => setDubbingVoice(event.target.value)}>
-                                {selectedTtsModel.voices.map((voice) => <option key={voice.id} value={voice.id}>{voice.label}</option>)}
-                              </Select>
-                            ) : (
-                              <Input id="pipeline-tts-voice" value={dubbingVoice} onChange={(event) => setDubbingVoice(event.target.value)} placeholder={t("home.dubbingVoicePlaceholder")} />
-                            )}
-                          </div>
-                          <div>
-                            <label htmlFor="pipeline-tts-speed" className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("home.dubbingSpeed")}</label>
-                            <Select id="pipeline-tts-speed" value={String(dubbingSpeed)} onChange={(event) => setDubbingSpeed(Number(event.target.value))}>
-                              <option value="0.85">0.85×</option><option value="1">1.00×</option><option value="1.15">1.15×</option><option value="1.3">1.30×</option>
-                            </Select>
-                          </div>
-                        </div>
-                        {dubbingEngine === "local" && (
-                          <div className="space-y-1.5">
-                            <div className="flex items-end justify-between gap-2">
-                              <label className="text-xs font-semibold text-text-secondary">{t("dubbing.localConcurrency")}</label>
-                              <span className="text-[11px] text-text-tertiary">{t("dubbing.localConcurrencySummary", { count: dubbingConcurrency })}</span>
-                            </div>
-                            <div className="apple-segmented grid w-full grid-cols-3" role="group" aria-label={t("dubbing.localConcurrency")}>
-                              {[1, 2, 3].map((count) => (
-                                <button
-                                  key={count}
-                                  type="button"
-                                  aria-pressed={dubbingConcurrency === count}
-                                  onClick={() => setDubbingConcurrency(count)}
-                                  className="apple-segment-btn min-h-8 px-1.5 text-[11px]"
-                                >
-                                  {t(`dubbing.localConcurrency${count}` as "dubbing.localConcurrency1")}
-                                </button>
-                              ))}
-                            </div>
-                            <p className="text-[11px] leading-4 text-text-tertiary">{t(`dubbing.localConcurrencyDesc${dubbingConcurrency}` as "dubbing.localConcurrencyDesc1")}</p>
-                          </div>
-                        )}
-                        {!dubbingReady && (
-                          <button type="button" onClick={() => navigate("/models")} className="text-xs font-semibold text-brand hover:text-brand-hover">
-                            {t("home.openModelManage")} <ChevronRight size={12} className="inline" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {enableCompose && (
-                    <div className="rounded-[13px] border border-border-subtle bg-surface-raised/75 p-4">
-                      <p className="text-[13px] font-semibold text-text-primary">{t("home.composeConfig")}</p>
-                      <div className="mt-3 space-y-3">
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <div><label htmlFor="pipeline-subtitle-mode" className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("home.composeSubtitleMode")}</label><Select id="pipeline-subtitle-mode" value={composeSoftSubtitle ? "soft" : "hard"} onChange={(event) => setComposeSoftSubtitle(event.target.value === "soft")}><option value="hard">{t("home.composeHardSubtitle")}</option><option value="soft">{t("home.composeSoftSubtitle")}</option></Select></div>
-                          <div><label htmlFor="pipeline-encoder-mode" className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("home.composeEncoder")}</label><Select id="pipeline-encoder-mode" value={composeEncoderMode} onChange={(event) => setComposeEncoderMode(event.target.value as "auto" | "cpu" | "hardware")} disabled={composeSoftSubtitle}><option value="auto">{t("home.composeEncoderAuto")}</option><option value="cpu">CPU</option><option value="hardware">{t("home.composeEncoderHardware")}</option></Select></div>
-                        </div>
-                        {!composeSoftSubtitle ? (
-                          <div>
-                            <div className="flex items-end justify-between gap-2">
-                              <label htmlFor="pipeline-subtitle-style" className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("home.composeStyle")}</label>
-                              <button type="button" onClick={() => navigate("/subtitle-merge")} className="mb-1.5 text-[11px] font-semibold text-brand hover:text-brand-hover">{t("home.manageComposeStyles")}</button>
-                            </div>
-                            <Select
-                              id="pipeline-subtitle-style"
-                              data-testid="pipeline-subtitle-style"
-                              value={composeStylePresetValue}
-                              onChange={(event) => handleComposeStyleChange(event.target.value)}
-                            >
-                              {!matchingBuiltInStyle && !matchingUserStyle && <option value="snapshot">{t("home.composeEmbeddedStyle")}</option>}
-                              <optgroup label={t("home.composeBuiltInStyles")}>
-                                {BUILT_IN_SUBTITLE_STYLE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{t(preset.nameKey)}</option>)}
-                              </optgroup>
-                              {subtitleStylePresets.length > 0 && (
-                                <optgroup label={t("home.composePersonalStyles")}>
-                                  {subtitleStylePresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
-                                </optgroup>
-                              )}
-                            </Select>
-                            <div className="mt-3 space-y-1.5">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-semibold text-text-secondary">{t("home.composePosition")}</span>
-                                <span className="text-[11px] font-semibold text-brand">{t(composeVerticalPositionLabel)}</span>
-                              </div>
-                              <div className="apple-segmented grid w-full grid-cols-3" role="radiogroup" aria-label={t("home.composePosition")}>
-                                {([
-                                  ["top", "home.composePositionTop"],
-                                  ["center", "home.composePositionCenter"],
-                                  ["bottom", "home.composePositionBottom"],
-                                ] as const).map(([position, labelKey]) => (
-                                  <button
-                                    key={position}
-                                    type="button"
-                                    role="radio"
-                                    aria-checked={composeVerticalPosition === position}
-                                    data-testid={`compose-position-${position}`}
-                                    onClick={() => handleComposeVerticalPositionChange(position)}
-                                    className="apple-segment-btn min-h-8 px-2 text-xs"
-                                  >
-                                    {t(labelKey)}
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          </div>
-                        ) : (
-                          <p className="rounded-[10px] bg-surface-overlay/75 px-3 py-2 text-xs leading-5 text-text-tertiary">{t("home.composeSoftStyleHint")}</p>
-                        )}
-                        {enableDubbing ? (
-                          <div><label htmlFor="pipeline-audio-mode" className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("home.composeAudioMode")}</label><Select id="pipeline-audio-mode" value={composeAudioMode} onChange={(event) => setComposeAudioMode(event.target.value as "replace" | "mix" | "add-track")}><option value="replace">{t("home.composeReplaceAudio")}</option><option value="mix">{t("home.composeMixAudio")}</option><option value="add-track">{t("home.composeAddTrack")}</option></Select></div>
-                        ) : (
-                          <p className="rounded-[10px] bg-surface-overlay/75 px-3 py-2 text-xs leading-5 text-text-tertiary">{t("home.composeKeepAudio")}</p>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </fieldset>
-          </Card>
-
-          {/* 4. Translation & Bilingual Configuration (Clean Inline Card when translation is active) */}
-          {taskType !== "generate-only" && (
-            <Card className="p-4 sm:p-5">
-              <section
-                id="task-translation-options"
-                tabIndex={-1}
-                aria-labelledby="task-translation-title"
-                className="focus:outline-none"
-                data-testid="translation-setup"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-3.5">
-                  <div className="flex items-center gap-2.5">
-                    <span className="liquid-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] text-brand">
-                      <Languages size={16} />
-                    </span>
-                    <div>
-                      <h3 id="task-translation-title" className="font-display text-sm font-semibold text-text-primary">
-                        {t("home.translationSetupTitle")}
-                      </h3>
-                      <p className="text-xs text-text-tertiary">{t("home.translationSetupHint")}</p>
-                    </div>
-                  </div>
-                  <Badge variant="info">{pipelineLanguage}</Badge>
-                </div>
-
-                <div className="grid gap-3.5 border-t border-border-subtle pt-3.5 md:grid-cols-[minmax(11rem,0.9fr)_minmax(0,1.2fr)]">
-                  <div>
-                    <label htmlFor="task-target-language" className="mb-1.5 block text-xs font-semibold text-text-secondary">
-                      {t("home.translationSimpleHint")}
-                    </label>
-                    <Select
-                      id="task-target-language"
-                      data-testid="task-target-language"
-                      value={targetLanguage}
-                      onChange={(event) => setTargetLanguage(event.target.value)}
-                    >
-                      {targetLanguageOptions.map(({ value, labelKey }) => (
-                        <option key={value} value={value}>{t(labelKey)} ({value})</option>
-                      ))}
-                    </Select>
-                  </div>
-
-                  <div className="space-y-2.5">
-                    <fieldset data-testid="translation-content-options">
-                      <legend className="mb-1.5 block text-xs font-semibold text-text-secondary">
-                        {t("home.subtitleModeSummary")}
-                      </legend>
-                      <div className="apple-segmented grid w-full grid-cols-2">
-                        <label className="apple-segment-btn cursor-pointer" aria-checked={!bilingualTranslation}>
-                          <input
-                            type="radio"
-                            name="translation-content-kind"
-                            value="target-only"
-                            checked={!bilingualTranslation}
-                            onChange={() => rememberTranslationContentMode("target-only")}
-                            data-testid="translation-content-target-only"
-                            className="sr-only"
-                          />
-                          <span className="truncate">{t("home.subtitleContentTargetOnly")}</span>
-                        </label>
-                        <label className="apple-segment-btn cursor-pointer" aria-checked={bilingualTranslation}>
-                          <input
-                            type="radio"
-                            name="translation-content-kind"
-                            value="bilingual"
-                            checked={bilingualTranslation}
-                            onChange={() => rememberTranslationContentMode("source-and-target")}
-                            data-testid="translation-content-bilingual"
-                            className="sr-only"
-                          />
-                          <span className="truncate">{t("home.subtitleContentBilingual")}</span>
-                        </label>
-                      </div>
-                    </fieldset>
-
-                    {bilingualTranslation && (
-                      <fieldset data-testid="translation-order-options">
-                        <legend className="mb-1.5 block text-xs font-semibold text-text-secondary">
-                          {t("home.subtitleOrder")}
-                        </legend>
-                        <div className="apple-segmented grid w-full grid-cols-2">
-                          <label className="apple-segment-btn cursor-pointer" aria-checked={bilingualOrder === "source-first"}>
-                            <input
-                              type="radio"
-                              name="translation-content-order"
-                              value="source-first"
-                              checked={bilingualOrder === "source-first"}
-                              onChange={() => rememberTranslationContentMode("source-and-target")}
-                              data-testid="translation-content-source-and-target"
-                              className="sr-only"
-                            />
-                            <span className="truncate">{t("home.subtitleContentSourceFirst")}</span>
-                          </label>
-                          <label className="apple-segment-btn cursor-pointer" aria-checked={bilingualOrder === "target-first"}>
-                            <input
-                              type="radio"
-                              name="translation-content-order"
-                              value="target-first"
-                              checked={bilingualOrder === "target-first"}
-                              onChange={() => rememberTranslationContentMode("target-and-source")}
-                              data-testid="translation-content-target-and-source"
-                              className="sr-only"
-                            />
-                            <span className="truncate">{t("home.subtitleContentTargetFirst")}</span>
-                          </label>
-                        </div>
-                      </fieldset>
-                    )}
-                  </div>
-                </div>
-              </section>
             </Card>
           )}
 
-          {/* 5. Streamlined Advanced Tuning Disclosure (Recognition Engine, Line Break, Format & Review Gates) */}
-          <Card className="new-task-output-card overflow-hidden p-0">
-            <details id="task-output-options" className="group/output">
-              <summary className="flex cursor-pointer list-none items-center gap-3 px-4 py-3.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 sm:px-5">
-                <span className="liquid-icon flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] text-brand">
-                  <Sparkles size={15} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block font-display text-sm font-semibold text-text-primary">{t("home.moreSettings")}</span>
-                  <span className="mt-0.5 block truncate text-xs text-text-tertiary">{t("home.moreSettingsHint")}</span>
-                </span>
-                <div className="hidden flex-wrap items-center justify-end gap-1.5 sm:flex">
-                  {taskNeedsAsr && <Badge variant={modelReady ? "success" : "warning"}>{engineLabels[engineId] ?? engineId}</Badge>}
-                  <Badge variant="default">{outputFormat.toUpperCase()}</Badge>
+          {enableCompose && (
+            <Card className="p-5">
+              <p className="text-[13px] font-semibold text-text-primary">{t("home.composeConfig")}</p>
+              <div className="mt-3.5 space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div><label htmlFor="pipeline-subtitle-mode" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.composeSubtitleMode")}</label><Select id="pipeline-subtitle-mode" value={composeSoftSubtitle ? "soft" : "hard"} onChange={(event) => setComposeSoftSubtitle(event.target.value === "soft")}><option value="hard">{t("home.composeHardSubtitle")}</option><option value="soft">{t("home.composeSoftSubtitle")}</option></Select></div>
+                  <div><label htmlFor="pipeline-encoder-mode" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.composeEncoder")}</label><Select id="pipeline-encoder-mode" value={composeEncoderMode} onChange={(event) => setComposeEncoderMode(event.target.value as "auto" | "cpu" | "hardware")} disabled={composeSoftSubtitle}><option value="auto">{t("home.composeEncoderAuto")}</option><option value="cpu">CPU</option><option value="hardware">{t("home.composeEncoderHardware")}</option></Select></div>
                 </div>
-                <ChevronDown size={16} className="shrink-0 text-text-tertiary transition-transform duration-200 group-open/output:rotate-180" aria-hidden="true" />
-              </summary>
-
-              <div className="space-y-5 border-t border-border-subtle p-4 sm:p-5">
-                {/* Recognition Core */}
-                {taskNeedsAsr && (
-                  <div id="task-recognition-core" tabIndex={-1} className="space-y-3 focus:outline-none">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="flex items-center gap-2 text-xs font-semibold text-text-secondary">
-                        <Cpu size={14} className="text-brand" />
-                        {t("home.coreStep")} · {recognitionSummary}
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <Badge variant={engineId === "cloud-asr" ? "info" : "success"}>
-                          {engineId === "cloud-asr" ? t("home.coreCloud") : t("home.coreLocal")}
-                        </Badge>
-                        {activeModel && (!modelReady || activeModel.status !== "downloaded") && engineId !== "custom-command" && (
-                          <button type="button" onClick={() => navigate("/models")} className="text-xs font-semibold text-brand hover:text-brand-hover">
-                            {t("home.openModelManage")} →
-                          </button>
-                        )}
-                      </div>
+                {!composeSoftSubtitle ? (
+                  <div>
+                    <div className="flex items-end justify-between gap-2">
+                      <label htmlFor="pipeline-subtitle-style" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.composeStyle")}</label>
+                      <button type="button" onClick={() => navigate("/subtitle-merge")} className="mb-1.5 text-[11px] font-medium text-text-tertiary transition hover:text-text-primary">{t("home.manageComposeStyles")}</button>
                     </div>
-                    <div className="grid gap-3 sm:grid-cols-3">
-                      <div>
-                        <label htmlFor="task-asr-engine" className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("home.asrEngine")}</label>
-                        <Select
-                          id="task-asr-engine"
-                          value={engineId}
-                          onChange={(event) => {
-                            setEngineId(event.target.value);
-                            const first = models.find((model) => model.engine_id === event.target.value);
-                            if (first) setModelId(first.id);
-                          }}
-                        >
-                          {engines.map((engine) => <option key={engine} value={engine}>{engineLabels[engine] ?? engine}</option>)}
-                        </Select>
+                    <Select
+                      id="pipeline-subtitle-style"
+                      data-testid="pipeline-subtitle-style"
+                      value={composeStylePresetValue}
+                      onChange={(event) => handleComposeStyleChange(event.target.value)}
+                    >
+                      {!matchingBuiltInStyle && !matchingUserStyle && <option value="snapshot">{t("home.composeEmbeddedStyle")}</option>}
+                      <optgroup label={t("home.composeBuiltInStyles")}>
+                        {BUILT_IN_SUBTITLE_STYLE_PRESETS.map((preset) => <option key={preset.id} value={preset.id}>{t(preset.nameKey)}</option>)}
+                      </optgroup>
+                      {subtitleStylePresets.length > 0 && (
+                        <optgroup label={t("home.composePersonalStyles")}>
+                          {subtitleStylePresets.map((preset) => <option key={preset.id} value={preset.id}>{preset.name}</option>)}
+                        </optgroup>
+                      )}
+                    </Select>
+                    <div className="mt-3 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-text-secondary">{t("home.composePosition")}</span>
+                        <span className="text-[11px] text-text-tertiary">{t(composeVerticalPositionLabel)}</span>
                       </div>
-                      <div>
-                        <label htmlFor="task-asr-model" className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("home.asrModel")}</label>
-                        <Select id="task-asr-model" value={modelId} onChange={(event) => setModelId(event.target.value)}>
-                          {engineModels.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-                        </Select>
-                      </div>
-                      <div>
-                        <label htmlFor="task-source-language" className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("home.sourceLang")}</label>
-                        <Select id="task-source-language" value={sourceLanguage} onChange={(event) => setSourceLanguage(event.target.value)}>
-                          {availableSourceLanguages.map(({ value, labelKey }) => (
-                            <option key={value} value={value}>{t(labelKey)} ({value})</option>
-                          ))}
-                        </Select>
-                      </div>
-                    </div>
-                    {engineId === "parakeet-mlx" && (
-                      <div className="flex items-start gap-2 rounded-[10px] border border-info/20 bg-info/8 px-3 py-2.5 text-xs leading-5 text-text-secondary">
-                        <Cpu size={14} className="mt-0.5 shrink-0 text-info" />
-                        <span>{t("home.parakeetNotice")}</span>
-                      </div>
-                    )}
-                    {["paraformer", "qwen3-asr", "firered-asr"].includes(engineId) && (
-                      <div className="flex items-start gap-2 rounded-[10px] border border-info/20 bg-info/8 px-3 py-2.5 text-xs leading-5 text-text-secondary">
-                        <Cpu size={14} className="mt-0.5 shrink-0 text-info" />
-                        <span>{t("home.sherpaNativeNotice")}</span>
-                      </div>
-                    )}
-                    {engineId === "cloud-asr" && (
-                      <div className="flex items-start gap-2 rounded-[10px] border border-brand/20 bg-brand-subtle px-3 py-2.5 text-xs leading-5 text-text-secondary">
-                        <Cloud size={14} className="mt-0.5 shrink-0 text-brand" />
-                        <span>{t("home.cloudAsrNotice")}</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {!taskNeedsAsr && (
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div>
-                      <label htmlFor="task-source-language" className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("home.sourceLang")}</label>
-                      <Select id="task-source-language" value={sourceLanguage} onChange={(event) => setSourceLanguage(event.target.value)}>
-                        {availableSourceLanguages.map(({ value, labelKey }) => (
-                          <option key={value} value={value}>{t(labelKey)} ({value})</option>
-                        ))}
-                      </Select>
-                    </div>
-                    <div className="flex items-center rounded-[10px] border border-border-subtle bg-surface-raised/70 px-3 py-2 text-xs text-text-secondary">
-                      {allSelectedMediaPaired ? t("home.corePairedNotRequired") : t("home.transOnlyInfo")}
-                    </div>
-                  </div>
-                )}
-
-                {/* Subtitle Line Break */}
-                <fieldset className="border-t border-border-subtle pt-4">
-                  <legend className="sr-only">{t("home.subtitleBreakLabel")}</legend>
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="text-[13px] font-semibold text-text-primary">{t("home.subtitleBreakLabel")}</p>
-                      <p className="mt-0.5 text-xs text-text-tertiary">{t("home.subtitleBreakHint")}</p>
-                    </div>
-                    <div className="apple-segmented grid shrink-0 grid-cols-3" role="radiogroup" aria-label={t("home.subtitleBreakLabel")}>
-                      {([
-                        [0, "home.subtitleBreakSmart"],
-                        [-1, "home.subtitleBreakUnlimited"],
-                        [40, "home.subtitleBreakCustom"],
-                      ] as const).map(([value, labelKey]) => {
-                        const isActive = value === 0
-                          ? maxSubtitleChars === 0
-                          : value === -1
-                            ? maxSubtitleChars === -1
-                            : maxSubtitleChars > 0;
-                        return (
+                      <div className="apple-segmented grid w-full grid-cols-3" role="radiogroup" aria-label={t("home.composePosition")}>
+                        {([
+                          ["top", "home.composePositionTop"],
+                          ["center", "home.composePositionCenter"],
+                          ["bottom", "home.composePositionBottom"],
+                        ] as const).map(([position, labelKey]) => (
                           <button
-                            key={value}
+                            key={position}
                             type="button"
                             role="radio"
-                            aria-checked={isActive}
-                            tabIndex={isActive ? 0 : -1}
-                            onKeyDown={(event) => {
-                              if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
-                              event.preventDefault();
-                              const modes = [0, -1, 40] as const;
-                              const currentMode = maxSubtitleChars === 0 ? 0 : maxSubtitleChars === -1 ? -1 : 40;
-                              const direction = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
-                              const nextIndex = (modes.indexOf(currentMode) + direction + modes.length) % modes.length;
-                              const nextMode = modes[nextIndex];
-                              setMaxSubtitleChars(nextMode === 40 ? customSubtitleChars : nextMode);
-                              const radios = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role='radio']");
-                              requestAnimationFrame(() => radios?.[nextIndex]?.focus());
-                            }}
-                            onClick={() => setMaxSubtitleChars(value === 40 ? customSubtitleChars : value)}
-                            className="apple-segment-btn px-2.5 py-1.5 text-xs"
-                            data-testid={`subtitle-break-${value === 0 ? "smart" : value === -1 ? "unlimited" : "custom"}`}
+                            aria-checked={composeVerticalPosition === position}
+                            data-testid={`compose-position-${position}`}
+                            onClick={() => handleComposeVerticalPositionChange(position)}
+                            className="apple-segment-btn min-h-8 px-2 text-xs"
                           >
-                            {t(labelKey as "home.subtitleBreakSmart" | "home.subtitleBreakUnlimited" | "home.subtitleBreakCustom")}
+                            {t(labelKey)}
                           </button>
-                        );
-                      })}
+                        ))}
+                      </div>
                     </div>
                   </div>
-                  {maxSubtitleChars > 0 && (
-                    <div className="mt-3 flex items-center gap-2 pt-2">
-                      <label htmlFor="task-max-subtitle-chars" className="text-xs font-medium text-text-secondary">{t("home.subtitleBreakCustomValue")}</label>
-                      <Input
-                        id="task-max-subtitle-chars"
-                        type="number"
-                        min={8}
-                        max={120}
-                        value={customSubtitleDraft}
-                        onChange={(event) => {
-                          const rawValue = event.target.value;
-                          if (!/^\d{0,3}$/.test(rawValue)) return;
-                          setCustomSubtitleDraft(rawValue);
-                          const parsed = Number(rawValue);
-                          if (Number.isInteger(parsed) && parsed >= 8 && parsed <= 120) {
-                            setCustomSubtitleChars(parsed);
-                            setMaxSubtitleChars(parsed);
-                          }
-                        }}
-                        onBlur={() => {
-                          const parsed = Number(customSubtitleDraft);
-                          const nextValue = Number.isFinite(parsed)
-                            ? Math.min(120, Math.max(8, Math.trunc(parsed)))
-                            : customSubtitleChars;
-                          setCustomSubtitleDraft(String(nextValue));
-                          setCustomSubtitleChars(nextValue);
-                          setMaxSubtitleChars(nextValue);
-                        }}
-                        className="h-8 w-20 text-right"
-                        data-testid="subtitle-break-custom-value"
-                      />
-                      <span className="text-xs text-text-tertiary">{t("home.subtitleBreakUnit")}</span>
-                    </div>
-                  )}
-                </fieldset>
-
-                {/* Formats & Output Name */}
-                <div className="grid gap-4 border-t border-border-subtle pt-4 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="task-output-format" className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("home.outputFormat")}</label>
-                    <Select id="task-output-format" value={outputFormat} onChange={(event) => setOutputFormat(event.target.value)}>
-                      {outputFormats.filter((format) => selectedOutputFormats.includes(format.value)).map((format) => <option key={format.value} value={format.value}>{format.label}</option>)}
-                    </Select>
-                    <div className="mt-2 flex flex-wrap gap-1.5" aria-label={t("home.outputFormats")}>
-                      {outputFormats.map((format) => (
-                        <label key={format.value} className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-raised px-2.5 py-1 text-xs text-text-secondary">
-                          <input
-                            type="checkbox"
-                            checked={selectedOutputFormats.includes(format.value)}
-                            onChange={(event) => handleOutputFormatsChange(format.value, event.target.checked)}
-                            className="h-3.5 w-3.5 accent-brand"
-                          />
-                          {format.label}
-                        </label>
-                      ))}
-                    </div>
-                    <p className="mt-1.5 text-xs text-text-tertiary">{t("home.outputFormatsHint")}</p>
-                  </div>
-                  <div>
-                    <label htmlFor="task-output-name" className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("home.outputName")}</label>
-                    <Input
-                      id="task-output-name"
-                      value={outputName}
-                      maxLength={180}
-                      onChange={(event) => setOutputName(event.target.value)}
-                      placeholder={t("home.outputNamePlaceholder")}
-                    />
-                    <p className="mt-1.5 text-xs text-text-tertiary">{t("home.outputNameHint")}</p>
-                  </div>
-                </div>
-
-                {/* Punctuation & Review Gates */}
-                <div className="grid gap-2.5 border-t border-border-subtle pt-4 sm:grid-cols-2">
-                  <label className="flex cursor-pointer items-start gap-2.5 rounded-[11px] border border-border-subtle bg-surface-raised/65 px-3 py-2.5 text-xs text-text-secondary">
-                    <input
-                      type="checkbox"
-                      checked={stripChinesePunctuation}
-                      onChange={(event) => setStripChinesePunctuation(event.target.checked)}
-                      className="mt-0.5 h-4 w-4 accent-brand"
-                    />
-                    <span>
-                      <span className="block font-semibold text-text-primary">{t("home.stripChinesePunctuation")}</span>
-                      <span className="mt-0.5 block leading-4 text-text-tertiary">{t("home.stripChinesePunctuationHint")}</span>
-                    </span>
-                  </label>
-                  <label className="flex cursor-pointer items-start gap-2.5 rounded-[11px] border border-warning/20 bg-warning/[0.06] px-3 py-2.5 text-xs text-text-secondary">
-                    <input type="checkbox" checked={reviewRequired} onChange={(event) => setReviewRequired(event.target.checked)} className="mt-0.5 h-4 w-4 accent-brand" />
-                    <ShieldCheck size={15} className="mt-0.5 shrink-0 text-warning" />
-                    <span>
-                      <span className="block font-semibold text-text-primary">{t("home.subtitleReviewGate")}</span>
-                      <span className="mt-0.5 block leading-4 text-text-tertiary">{t("home.subtitleReviewGateHint")}</span>
-                    </span>
-                  </label>
-                  {enableDubbing && (
-                    <label className="flex cursor-pointer items-start gap-2.5 rounded-[11px] border border-border-subtle bg-surface-raised/65 px-3 py-2.5 text-xs text-text-secondary sm:col-span-2">
-                      <input type="checkbox" checked={dubbingReview} onChange={(event) => setDubbingReview(event.target.checked)} className="mt-0.5 h-4 w-4 accent-brand" />
-                      <Volume2 size={15} className="mt-0.5 shrink-0 text-brand" />
-                      <span>
-                        <span className="block font-semibold text-text-primary">{t("home.dubbingReviewGate")}</span>
-                        <span className="mt-0.5 block leading-4 text-text-tertiary">{t("home.dubbingReviewGateHint")}</span>
-                      </span>
-                    </label>
-                  )}
-                </div>
-
-                {modelPrerequisiteHint && (
-                  <div id="task-prerequisite-hint" className="flex flex-wrap items-center gap-2 rounded-[11px] border border-warning/25 bg-warning/10 px-3.5 py-2.5 text-xs text-warning">
-                    <AlertCircle size={14} className="shrink-0" />
-                    <span>{modelPrerequisiteHint}</span>
-                    <button type="button" onClick={() => navigate("/models")} className="font-semibold underline underline-offset-2 hover:text-warning/80">
-                      {t("home.openModelManage")}
-                    </button>
-                  </div>
+                ) : (
+                  <p className="rounded-[10px] bg-surface-overlay/70 px-3 py-2 text-xs leading-5 text-text-tertiary">{t("home.composeSoftStyleHint")}</p>
                 )}
-
-                {pipelinePrerequisiteHint && (
-                  <div className="flex flex-wrap items-center gap-2 rounded-[11px] border border-warning/25 bg-warning/10 px-3.5 py-2.5 text-xs text-warning" role="status">
-                    <AlertCircle size={14} className="shrink-0" />
-                    <span>{pipelinePrerequisiteHint}</span>
-                    {enableDubbing && !dubbingReady && (
-                      <button type="button" onClick={() => navigate("/models")} className="font-semibold underline underline-offset-2 hover:text-warning/80">
-                        {t("home.openModelManage")}
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                {taskNeedsAsr && mediaMetadata?.audio_sample_rate && mediaMetadata.audio_sample_rate !== 16000 && (
-                  <div className="flex items-start gap-2 rounded-[11px] border border-warning/25 bg-warning/10 px-3.5 py-2.5 text-xs text-warning">
-                    <AlertCircle className="mt-0.5 shrink-0" size={14} />
-                    <span>{t("home.resampleHint", { rate: mediaMetadata.audio_sample_rate })}</span>
-                  </div>
+                {enableDubbing ? (
+                  <div><label htmlFor="pipeline-audio-mode" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.composeAudioMode")}</label><Select id="pipeline-audio-mode" value={composeAudioMode} onChange={(event) => setComposeAudioMode(event.target.value as "replace" | "mix" | "add-track")}><option value="replace">{t("home.composeReplaceAudio")}</option><option value="mix">{t("home.composeMixAudio")}</option><option value="add-track">{t("home.composeAddTrack")}</option></Select></div>
+                ) : (
+                  <p className="rounded-[10px] bg-surface-overlay/70 px-3 py-2 text-xs leading-5 text-text-tertiary">{t("home.composeKeepAudio")}</p>
                 )}
               </div>
-            </details>
-          </Card>
-
-          {/* Compact-only Recipes Deck (shown when side inspector is collapsed) */}
-          <div className="compact-task-actions">{renderRecipesDeck(false)}</div>
+            </Card>
+          )}
         </div>
+      )}
 
-        {/* Right Docked Studio Inspector (Balanced Height — Blueprint + CTA + Recipes) */}
-        <aside className="task-summary sticky top-0 space-y-4">
-          <div className="studio-inspector p-5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="font-display text-base font-semibold tracking-[-0.02em] text-text-primary">
-                {t("home.summaryTitle")}
-              </h3>
-              <span className="status-chip text-[11px] font-semibold">
-                <span
-                  className={`status-dot ${workspaceStatus === "loading" ? "status-dot-pending" : ""} ${workspaceStatus === "error" ? "status-dot-error" : ""}`}
-                  aria-hidden="true"
-                />
-                {workspaceStatusLabel}
-              </span>
+      {/* Progressive Disclosure: Advanced Tuning Drawer (only when toggled on) */}
+      {showMoreSettings && (
+        <Card id="task-output-options" className="animate-fade-in space-y-5 p-5 sm:p-6">
+          {/* Recognition Core */}
+          {taskNeedsAsr ? (
+            <div id="task-recognition-core" tabIndex={-1} className="space-y-3 focus:outline-none">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="flex items-center gap-2 text-xs font-semibold text-text-secondary">
+                  <Cpu size={14} />
+                  {t("home.coreStep")} · {recognitionSummary}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Badge variant={engineId === "cloud-asr" ? "info" : "success"}>
+                    {engineId === "cloud-asr" ? t("home.coreCloud") : t("home.coreLocal")}
+                  </Badge>
+                  {activeModel && (!modelReady || activeModel.status !== "downloaded") && engineId !== "custom-command" && (
+                    <button type="button" onClick={() => navigate("/models")} className="text-xs font-medium text-text-primary underline-offset-4 hover:underline">
+                      {t("home.openModelManage")} →
+                    </button>
+                  )}
+                </div>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="task-asr-engine" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.asrEngine")}</label>
+                  <Select
+                    id="task-asr-engine"
+                    value={engineId}
+                    onChange={(event) => {
+                      setEngineId(event.target.value);
+                      const first = models.find((model) => model.engine_id === event.target.value);
+                      if (first) setModelId(first.id);
+                    }}
+                  >
+                    {engines.map((engine) => <option key={engine} value={engine}>{engineLabels[engine] ?? engine}</option>)}
+                  </Select>
+                </div>
+                <div>
+                  <label htmlFor="task-asr-model" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.asrModel")}</label>
+                  <Select id="task-asr-model" value={modelId} onChange={(event) => setModelId(event.target.value)}>
+                    {engineModels.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
+                  </Select>
+                </div>
+                <div>
+                  <label htmlFor="task-source-language" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.sourceLang")}</label>
+                  <Select id="task-source-language" value={sourceLanguage} onChange={(event) => setSourceLanguage(event.target.value)}>
+                    {availableSourceLanguages.map(({ value, labelKey }) => (
+                      <option key={value} value={value}>{t(labelKey)} ({value})</option>
+                    ))}
+                  </Select>
+                </div>
+              </div>
+              {engineId === "parakeet-mlx" && (
+                <div className="flex items-start gap-2 rounded-[11px] border border-border-subtle bg-surface-raised/70 px-3 py-2 text-xs leading-5 text-text-secondary">
+                  <Cpu size={14} className="mt-0.5 shrink-0 text-text-tertiary" />
+                  <span>{t("home.parakeetNotice")}</span>
+                </div>
+              )}
+              {["paraformer", "qwen3-asr", "firered-asr"].includes(engineId) && (
+                <div className="flex items-start gap-2 rounded-[11px] border border-border-subtle bg-surface-raised/70 px-3 py-2 text-xs leading-5 text-text-secondary">
+                  <Cpu size={14} className="mt-0.5 shrink-0 text-text-tertiary" />
+                  <span>{t("home.sherpaNativeNotice")}</span>
+                </div>
+              )}
+              {engineId === "cloud-asr" && (
+                <div className="flex items-start gap-2 rounded-[11px] border border-border-subtle bg-surface-raised/70 px-3 py-2 text-xs leading-5 text-text-secondary">
+                  <Cloud size={14} className="mt-0.5 shrink-0 text-text-tertiary" />
+                  <span>{t("home.cloudAsrNotice")}</span>
+                </div>
+              )}
             </div>
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="task-source-language" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.sourceLang")}</label>
+                <Select id="task-source-language" value={sourceLanguage} onChange={(event) => setSourceLanguage(event.target.value)}>
+                  {availableSourceLanguages.map(({ value, labelKey }) => (
+                    <option key={value} value={value}>{t(labelKey)} ({value})</option>
+                  ))}
+                </Select>
+              </div>
+              <div className="flex items-center rounded-[11px] border border-border-subtle bg-surface-raised/60 px-3 py-2 text-xs text-text-tertiary">
+                {allSelectedMediaPaired ? t("home.corePairedNotRequired") : t("home.transOnlyInfo")}
+              </div>
+            </div>
+          )}
 
-            {bootstrapState === "error" && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button type="button" size="sm" variant="secondary" onClick={() => navigate("/models")}>
-                  {t("home.openModelManage")}
-                </Button>
-                <Button type="button" size="sm" variant="ghost" onClick={() => void loadWorkspace()}>
-                  {t("home.retrySetup")}
-                </Button>
+          {/* Subtitle Line Break */}
+          <fieldset className="border-t border-border-subtle pt-4">
+            <legend className="sr-only">{t("home.subtitleBreakLabel")}</legend>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <p className="text-[13px] font-semibold text-text-primary">{t("home.subtitleBreakLabel")}</p>
+                <p className="mt-0.5 text-xs text-text-tertiary">{t("home.subtitleBreakHint")}</p>
+              </div>
+              <div className="apple-segmented grid shrink-0 grid-cols-3" role="radiogroup" aria-label={t("home.subtitleBreakLabel")}>
+                {([
+                  [0, "home.subtitleBreakSmart"],
+                  [-1, "home.subtitleBreakUnlimited"],
+                  [40, "home.subtitleBreakCustom"],
+                ] as const).map(([value, labelKey]) => {
+                  const isActive = value === 0
+                    ? maxSubtitleChars === 0
+                    : value === -1
+                      ? maxSubtitleChars === -1
+                      : maxSubtitleChars > 0;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={isActive}
+                      tabIndex={isActive ? 0 : -1}
+                      onKeyDown={(event) => {
+                        if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+                        event.preventDefault();
+                        const modes = [0, -1, 40] as const;
+                        const currentMode = maxSubtitleChars === 0 ? 0 : maxSubtitleChars === -1 ? -1 : 40;
+                        const direction = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+                        const nextIndex = (modes.indexOf(currentMode) + direction + modes.length) % modes.length;
+                        const nextMode = modes[nextIndex];
+                        setMaxSubtitleChars(nextMode === 40 ? customSubtitleChars : nextMode);
+                        const radios = event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>("[role='radio']");
+                        requestAnimationFrame(() => radios?.[nextIndex]?.focus());
+                      }}
+                      onClick={() => setMaxSubtitleChars(value === 40 ? customSubtitleChars : value)}
+                      className="apple-segment-btn px-2.5 py-1.5 text-xs"
+                      data-testid={`subtitle-break-${value === 0 ? "smart" : value === -1 ? "unlimited" : "custom"}`}
+                    >
+                      {t(labelKey as "home.subtitleBreakSmart" | "home.subtitleBreakUnlimited" | "home.subtitleBreakCustom")}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {maxSubtitleChars > 0 && (
+              <div className="mt-3 flex items-center gap-2 pt-1">
+                <label htmlFor="task-max-subtitle-chars" className="text-xs font-medium text-text-secondary">{t("home.subtitleBreakCustomValue")}</label>
+                <Input
+                  id="task-max-subtitle-chars"
+                  type="number"
+                  min={8}
+                  max={120}
+                  value={customSubtitleDraft}
+                  onChange={(event) => {
+                    const rawValue = event.target.value;
+                    if (!/^\d{0,3}$/.test(rawValue)) return;
+                    setCustomSubtitleDraft(rawValue);
+                    const parsed = Number(rawValue);
+                    if (Number.isInteger(parsed) && parsed >= 8 && parsed <= 120) {
+                      setCustomSubtitleChars(parsed);
+                      setMaxSubtitleChars(parsed);
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = Number(customSubtitleDraft);
+                    const nextValue = Number.isFinite(parsed)
+                      ? Math.min(120, Math.max(8, Math.trunc(parsed)))
+                      : customSubtitleChars;
+                    setCustomSubtitleDraft(String(nextValue));
+                    setCustomSubtitleChars(nextValue);
+                    setMaxSubtitleChars(nextValue);
+                  }}
+                  className="h-8 w-20 text-right"
+                  data-testid="subtitle-break-custom-value"
+                />
+                <span className="text-xs text-text-tertiary">{t("home.subtitleBreakUnit")}</span>
               </div>
             )}
+          </fieldset>
 
-            <dl className="mt-4">
-              <div className="system-row">
-                <dt className="text-xs text-text-tertiary">{t("home.summaryTask")}</dt>
-                <dd className="text-right text-[13px] font-semibold text-text-primary">{activeTaskType ? t(activeTaskType.labelKey) : taskType}</dd>
+          {/* Formats & Output Name */}
+          <div className="grid gap-4 border-t border-border-subtle pt-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="task-output-format" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.outputFormat")}</label>
+              <Select id="task-output-format" value={outputFormat} onChange={(event) => setOutputFormat(event.target.value)}>
+                {outputFormats.filter((format) => selectedOutputFormats.includes(format.value)).map((format) => <option key={format.value} value={format.value}>{format.label}</option>)}
+              </Select>
+              <div className="mt-2 flex flex-wrap gap-1.5" aria-label={t("home.outputFormats")}>
+                {outputFormats.map((format) => (
+                  <label key={format.value} className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border-subtle bg-surface-raised px-2.5 py-0.5 text-xs text-text-secondary">
+                    <input
+                      type="checkbox"
+                      checked={selectedOutputFormats.includes(format.value)}
+                      onChange={(event) => handleOutputFormatsChange(format.value, event.target.checked)}
+                      className="h-3.5 w-3.5 accent-brand"
+                    />
+                    {format.label}
+                  </label>
+                ))}
               </div>
-              <div className="system-row">
-                <dt className="text-xs text-text-tertiary">{t("home.summaryLanguage")}</dt>
-                <dd className="text-right text-[13px] font-semibold text-text-primary">{pipelineLanguage}</dd>
-              </div>
-              {taskNeedsAsr && (
-                <div className="system-row">
-                  <dt className="text-xs text-text-tertiary">{t("home.coreStep")}</dt>
-                  <dd className="max-w-[11rem] truncate text-right text-[13px] font-semibold text-text-primary" title={activeModel?.name ?? engineId}>
-                    {activeModel?.name ?? (engineLabels[engineId] ?? engineId)}
-                  </dd>
-                </div>
-              )}
-              <div className="system-row">
-                <dt className="text-xs text-text-tertiary">{t("home.deliveryTargets")}</dt>
-                <dd className="max-w-[11.5rem] truncate text-right text-[13px] font-semibold text-text-primary" title={deliveryTargets}>{deliveryTargets}</dd>
-              </div>
-              <div className="system-row">
-                <dt className="text-xs text-text-tertiary">{t("home.summaryFormat")}</dt>
-                <dd className="font-mono text-[13px] font-bold uppercase text-brand">{outputFormat}</dd>
-              </div>
-            </dl>
-
-            <div className={`mt-4 flex items-start gap-2 rounded-[11px] border px-3 py-2.5 text-xs leading-5 ${taskReady ? "border-success/22 bg-success/10 text-success" : "border-warning/22 bg-warning/10 text-warning"}`}>
-              <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${taskReady ? "bg-success" : "bg-warning"}`} />
-              <span>{readinessHint}</span>
             </div>
-
-            <div className="mt-4 grid gap-2">
-              <Button
-                type="button"
-                onClick={handleCreate}
-                disabled={creating}
-                aria-describedby={modelPrerequisiteHint ? "task-prerequisite-hint" : undefined}
-                title={modelPrerequisiteHint || pipelinePrerequisiteHint || undefined}
-                variant={taskReady ? "primary" : "secondary"}
-                size="lg"
-                className="w-full"
-              >
-                <Play size={15} />
-                {creating
-                  ? t("home.creating")
-                  : (selectedPaths.length > 1
-                    ? t("home.batchCreateTask", { count: selectedPaths.length })
-                    : t("home.createTask"))}
-              </Button>
-              {taskType !== "translate-only" && selectedPath && (
-                <Button type="button" onClick={handlePreview} disabled={creating} variant="ghost" size="sm" className="w-full">
-                  {t("home.previewSecondary")}
-                </Button>
-              )}
+            <div>
+              <label htmlFor="task-output-name" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.outputName")}</label>
+              <Input
+                id="task-output-name"
+                value={outputName}
+                maxLength={180}
+                onChange={(event) => setOutputName(event.target.value)}
+                placeholder={t("home.outputNamePlaceholder")}
+              />
+              <p className="mt-1.5 text-[11px] text-text-tertiary">{t("home.outputNameHint")}</p>
             </div>
           </div>
 
-          {renderRecipesDeck(true)}
-        </aside>
-      </div>
+          {/* Punctuation & Review Gates */}
+          <div className="grid gap-2.5 border-t border-border-subtle pt-4 sm:grid-cols-2">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-[12px] border border-border-subtle bg-surface-raised/60 px-3 py-2.5 text-xs text-text-secondary">
+              <input
+                type="checkbox"
+                checked={stripChinesePunctuation}
+                onChange={(event) => setStripChinesePunctuation(event.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-brand"
+              />
+              <span>
+                <span className="block font-medium text-text-primary">{t("home.stripChinesePunctuation")}</span>
+                <span className="mt-0.5 block leading-4 text-text-tertiary">{t("home.stripChinesePunctuationHint")}</span>
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-[12px] border border-border-subtle bg-surface-raised/60 px-3 py-2.5 text-xs text-text-secondary">
+              <input type="checkbox" checked={reviewRequired} onChange={(event) => setReviewRequired(event.target.checked)} className="mt-0.5 h-4 w-4 accent-brand" />
+              <ShieldCheck size={14} className="mt-0.5 shrink-0 text-warning" />
+              <span>
+                <span className="block font-medium text-text-primary">{t("home.subtitleReviewGate")}</span>
+                <span className="mt-0.5 block leading-4 text-text-tertiary">{t("home.subtitleReviewGateHint")}</span>
+              </span>
+            </label>
+            {enableDubbing && (
+              <label className="flex cursor-pointer items-start gap-2.5 rounded-[12px] border border-border-subtle bg-surface-raised/60 px-3 py-2.5 text-xs text-text-secondary sm:col-span-2">
+                <input type="checkbox" checked={dubbingReview} onChange={(event) => setDubbingReview(event.target.checked)} className="mt-0.5 h-4 w-4 accent-brand" />
+                <Volume2 size={14} className="mt-0.5 shrink-0 text-text-secondary" />
+                <span>
+                  <span className="block font-medium text-text-primary">{t("home.dubbingReviewGate")}</span>
+                  <span className="mt-0.5 block leading-4 text-text-tertiary">{t("home.dubbingReviewGateHint")}</span>
+                </span>
+              </label>
+            )}
+          </div>
+        </Card>
+      )}
 
       <Modal
         open={Boolean(recipeDialog)}

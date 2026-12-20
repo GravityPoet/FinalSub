@@ -434,10 +434,10 @@ export default function TasksPage() {
   };
 
   return (
-    <div className="page-shell queue-page space-y-4">
-      {/* Unified Studio Queue Control Bar */}
-      <div className="content-panel flex flex-col gap-3 p-3.5 sm:p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+    <div className="page-shell queue-page space-y-5">
+      {/* Borderless Studio Queue Control Strip */}
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           {tasks.length > 0 ? (
             <div className="apple-segmented flex-wrap" role="tablist" aria-label={t("tasks.title")}>
               {([
@@ -456,15 +456,15 @@ export default function TasksPage() {
                   className="apple-segment-btn px-3 py-1.5 text-xs"
                 >
                   <span>{t(labelKey)}</span>
-                  <span className="font-mono text-[11px] opacity-75">{count}</span>
+                  <span className="font-mono text-[11px] opacity-65">{count}</span>
                 </button>
               ))}
             </div>
           ) : (
-            <span className="text-sm font-semibold text-text-secondary">{t("tasks.title")}</span>
+            <div />
           )}
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             {tasks.length > 0 && (
               <div className="relative w-48 sm:w-56">
                 <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary" />
@@ -484,8 +484,8 @@ export default function TasksPage() {
         </div>
 
         {tasks.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3">
-            <label className="inline-flex h-8 cursor-pointer select-none items-center gap-2 rounded-lg px-2 text-xs font-semibold text-text-secondary transition hover:bg-surface-overlay/70">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <label className="inline-flex h-7 cursor-pointer select-none items-center gap-2 text-xs font-medium text-text-tertiary transition hover:text-text-primary">
               <input
                 type="checkbox"
                 checked={allDeletableSelected}
@@ -552,16 +552,16 @@ export default function TasksPage() {
       )}
 
       {loading && tasks.length === 0 ? (
-        <div className="text-text-tertiary py-16 text-center text-sm">{t("tasks.loading")}</div>
+        <div className="py-20 text-center text-sm text-text-tertiary">{t("tasks.loading")}</div>
       ) : tasks.length === 0 && !loadError ? (
-        <Card className="py-16 px-6 text-center border-dashed">
-          <p className="text-lg font-semibold text-text-primary">{t("tasks.noTasks")}</p>
-          <p className="mt-2 text-sm leading-6 text-text-tertiary">
+        <div className="studio-home-stage mx-auto flex min-h-[18rem] max-w-2xl flex-col items-center justify-center px-6 py-16 text-center">
+          <p className="font-display text-lg font-semibold tracking-[-0.02em] text-text-primary">{t("tasks.noTasks")}</p>
+          <p className="mt-2 max-w-sm text-[13px] leading-relaxed text-text-tertiary">
             {t("tasks.noTasksDesc")}
           </p>
-        </Card>
+        </div>
       ) : filteredTasks.length === 0 ? (
-        <Card className="py-12 px-6 text-center border-dashed">
+        <Card className="px-6 py-14 text-center">
           <p className="text-sm font-medium text-text-secondary">{t("tasks.noMatchingTasks")}</p>
         </Card>
       ) : (
@@ -591,10 +591,8 @@ export default function TasksPage() {
             return (
               <Card
                 key={task.id}
-                className={`task-card p-4 transition-all duration-150 ${
-                  isSelected
-                    ? "border-brand bg-brand-subtle/20 shadow-sm"
-                    : "border-border-subtle bg-surface"
+                className={`task-card p-5 transition-all duration-150 ${
+                  isSelected ? "border-border-strong bg-surface-elevated" : ""
                 }`}
               >
                 <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
