@@ -827,7 +827,7 @@ export default function TranslationPage() {
       >
         <span className="truncate">{providerDisplayName(provider)}</span>
         {!provider.implemented ? (
-          <span className="shrink-0 rounded-full bg-surface-overlay px-2 py-0.5 font-mono text-[9px] uppercase text-text-tertiary">
+          <span className="shrink-0 rounded-full bg-surface-overlay px-2 py-0.5 font-mono text-xs uppercase text-text-tertiary">
             {t("translation.notImplemented")}
           </span>
         ) : isSelected ? (
@@ -1008,7 +1008,7 @@ export default function TranslationPage() {
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <h5 className="text-sm font-semibold text-text-primary">{t("translation.alignmentTitle")}</h5>
-                        <span className="rounded-md border border-brand/15 bg-brand/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-brand-text">
+                        <span className="rounded-md border border-brand/15 bg-brand/10 px-2 py-0.5 font-mono text-xs uppercase tracking-wide text-brand-text">
                           {t("translation.alignmentBadge")}
                         </span>
                       </div>
@@ -1119,11 +1119,11 @@ export default function TranslationPage() {
                   </button>
                 </div>
                 {secretDirty[field] && secrets[field]?.trim() && secrets[field] !== "••••••••" ? (
-                  <p className="mt-1.5 text-[11px] text-warning">
+                  <p className="mt-1.5 text-xs text-warning">
                     {t("translation.toSaveSecretStore")}
                   </p>
                 ) : secretConfigured[field] ? (
-                  <p className="mt-1.5 text-[11px] text-success">
+                  <p className="mt-1.5 text-xs text-success">
                     {t("translation.savedSecretStore")}
                   </p>
                 ) : null}
@@ -1175,7 +1175,7 @@ export default function TranslationPage() {
                 <p className="mt-1 max-w-3xl text-sm leading-6 text-text-tertiary">{t("translation.glossaryDesc")}</p>
               </div>
             </div>
-            <div className="flex flex-wrap gap-2 font-mono text-[10px] uppercase tracking-wide">
+            <div className="flex flex-wrap gap-2 font-mono text-xs uppercase tracking-wide">
               <span className="rounded-md border border-border-subtle bg-surface-overlay px-2.5 py-1.5 text-text-secondary">
                 {t("translation.glossaryEnabledCount", { enabled: enabledGlossaryCount, total: glossaries.length })}
               </span>
@@ -1364,7 +1364,7 @@ export default function TranslationPage() {
                         </span>
                       </div>
                       <div className="max-h-[30rem] space-y-3 overflow-y-auto pr-1">
-                      <div className="hidden grid-cols-[2rem_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_2rem] gap-2 px-3 font-mono text-[10px] uppercase tracking-wide text-text-tertiary lg:grid">
+                      <div className="hidden grid-cols-[2rem_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_2rem] gap-2 px-3 font-mono text-xs uppercase tracking-wide text-text-tertiary lg:grid">
                         <span />
                         <span>{t("translation.glossarySource")}</span>
                         <span>{t("translation.glossaryTarget")}</span>
@@ -1634,7 +1634,7 @@ export default function TranslationPage() {
             <div className="mb-1.5 flex items-center gap-1.5 text-sm font-semibold text-success">
               <CheckCircle size={15} /> {t("translation.testResult")}
               {testThinkingStatus && (
-                <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-medium ${testThinkingStatus === "disabled" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>
+                <span className={`ml-auto rounded-full px-2 py-0.5 text-xs font-medium ${testThinkingStatus === "disabled" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}>
                   {testThinkingStatus === "disabled" ? t("translation.thinkingDisabled") : t("translation.thinkingUnavailable")}
                 </span>
               )}

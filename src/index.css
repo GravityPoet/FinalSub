@@ -229,25 +229,35 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", "PingFang SC", sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, monospace;
-  --text-display: 1.55rem;
-  --text-display--line-height: 1.9rem;
+  --text-xs: 0.78125rem;
+  --text-xs--line-height: 1.15rem;
+  --text-sm: 0.875rem;
+  --text-sm--line-height: 1.35rem;
+  --text-base: 0.96875rem;
+  --text-base--line-height: 1.5rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.55rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.7rem;
+  --text-display: 1.625rem;
+  --text-display--line-height: 2.05rem;
   --text-display--letter-spacing: -0.03em;
   --text-display--font-weight: 600;
-  --text-h2: 1.08rem;
-  --text-h2--line-height: 1.4rem;
+  --text-h2: 1.125rem;
+  --text-h2--line-height: 1.5rem;
   --text-h2--letter-spacing: -0.02em;
   --text-h2--font-weight: 600;
-  --text-h3: 0.95rem;
-  --text-h3--line-height: 1.32rem;
-  --text-h3--letter-spacing: -0.014em;
+  --text-h3: 0.975rem;
+  --text-h3--line-height: 1.38rem;
+  --text-h3--letter-spacing: -0.015em;
   --text-h3--font-weight: 600;
 }
 
-/* Base & Browser Surfaces */
+/* Base & Browser Surfaces (Standard 16px root so Tailwind rem scale stays accurate; 14px macOS body) */
 :root {
   font-family: var(--font-sans);
-  font-size: 14px;
-  line-height: 1.48;
+  font-size: 16px;
+  line-height: 1.5;
   font-weight: 400;
   color: var(--color-text-primary);
   background: var(--color-app-bg);
@@ -269,6 +279,7 @@ body {
   min-width: 320px;
   min-height: 100vh;
   overflow-x: hidden;
+  font-size: 0.875rem;
   color: var(--color-text-primary);
   background: var(--color-app-bg);
   caret-color: var(--color-text-primary);
@@ -400,7 +411,7 @@ summary::-webkit-details-marker {
 
   .sidebar-section-label {
     padding: 0.7rem 0.65rem 0.3rem;
-    font-size: 0.68rem;
+    font-size: 0.75rem;
     font-weight: 600;
     letter-spacing: 0.04em;
     color: var(--color-text-tertiary);
@@ -493,7 +504,7 @@ summary::-webkit-details-marker {
 
   .app-topbar h2 {
     font-family: var(--font-display);
-    font-size: 0.94rem;
+    font-size: 0.95rem;
     font-weight: 600;
     letter-spacing: -0.02em;
     color: var(--color-text-primary);
@@ -522,7 +533,7 @@ summary::-webkit-details-marker {
     gap: 0.35rem;
     border-radius: 999px;
     padding-inline: 0.5rem;
-    font-size: 0.76rem;
+    font-size: 0.8125rem;
     font-weight: 600;
     color: var(--color-text-secondary);
     transition:
@@ -710,8 +721,8 @@ summary::-webkit-details-marker {
     justify-content: center;
     gap: 0.4rem;
     border-radius: 999px;
-    padding: 0.42rem 0.95rem;
-    font-size: 0.8rem;
+    padding: 0.44rem 0.95rem;
+    font-size: 0.8125rem;
     font-weight: 550;
     color: var(--color-text-secondary);
     transition:
@@ -866,12 +877,12 @@ summary::-webkit-details-marker {
 
   .dock-pill {
     display: inline-flex;
-    height: 2.15rem;
+    height: 2.25rem;
     align-items: center;
     gap: 0.42rem;
     border-radius: 999px;
-    padding-inline: 0.8rem;
-    font-size: 0.78rem;
+    padding-inline: 0.85rem;
+    font-size: 0.8125rem;
     font-weight: 550;
     color: var(--color-text-secondary);
     background: color-mix(in srgb, var(--color-text-primary) 5%, transparent);
@@ -1058,7 +1069,7 @@ summary::-webkit-details-marker {
     align-items: center;
     gap: 0.45rem;
     padding: 0 0.25rem 0.45rem;
-    font-size: 0.78rem;
+    font-size: 0.8125rem;
     font-weight: 600;
     color: var(--color-text-tertiary);
   }

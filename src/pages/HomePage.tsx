@@ -1369,7 +1369,7 @@ export default function HomePage() {
       : t("home.recognitionSummaryNeedsSetup"));
 
   return (
-    <div className="page-shell new-task-page mx-auto flex min-h-[calc(100dvh-5.75rem)] max-w-[49rem] flex-col justify-center gap-5 pt-1">
+    <div className="page-shell new-task-page mx-auto flex min-h-[calc(100dvh-5.75rem)] max-w-[53rem] flex-col justify-center gap-5 pt-1">
       {updateInfo && (
         <div className="liquid-control rounded-[18px] px-4 py-3">
           <div className="relative z-10 flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
@@ -1518,7 +1518,7 @@ export default function HomePage() {
                       ? t("home.batchSelected", { count: selectedPaths.length })
                       : fileNameFromPath(selectedPath)}
                   </p>
-                  <span className="rounded-full border border-border-subtle px-2 py-0.5 text-[11px] font-medium text-text-tertiary">
+                  <span className="rounded-full border border-border-subtle px-2 py-0.5 text-xs font-medium text-text-tertiary">
                     {selectedFileKind}
                   </span>
                 </div>
@@ -1556,7 +1556,7 @@ export default function HomePage() {
             </div>
 
             {mediaMetadata && selectedPaths.length === 1 && (
-              <div className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border-subtle pt-3.5 font-mono text-[11px] text-text-tertiary">
+              <div className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-t border-border-subtle pt-3.5 font-mono text-xs text-text-tertiary">
                 <span>{mediaMetadata.duration_string}</span>
                 {mediaMetadata.width > 0 && (
                   <>
@@ -1606,13 +1606,13 @@ export default function HomePage() {
                     <span
                       key={path}
                       title={path}
-                      className="max-w-full truncate rounded-full border border-border-subtle bg-surface-overlay/65 px-2.5 py-0.5 font-mono text-[11px] text-text-secondary"
+                      className="max-w-full truncate rounded-full border border-border-subtle bg-surface-overlay/65 px-2.5 py-0.5 font-mono text-xs text-text-secondary"
                     >
                       {fileNameFromPath(path)}
                     </span>
                   ))}
                   {selectedPaths.length > 6 && (
-                    <span className="rounded-full bg-surface-overlay px-2.5 py-0.5 text-[11px] font-semibold text-text-primary">
+                    <span className="rounded-full bg-surface-overlay px-2.5 py-0.5 text-xs font-semibold text-text-primary">
                       +{selectedPaths.length - 6}
                     </span>
                   )}
@@ -1683,7 +1683,7 @@ export default function HomePage() {
                   <Link2 size={13} />
                   {t("home.pairingTitle")}
                 </h4>
-                <p className="mt-0.5 text-[11px] leading-5 text-text-tertiary">{t("home.pairingHint")}</p>
+                <p className="mt-0.5 text-xs leading-5 text-text-tertiary">{t("home.pairingHint")}</p>
               </div>
               <Badge variant={asrFallbackCount === 0 ? "success" : "default"}>
                 {t("home.pairingSummary", { paired: pairedSubtitleCount, asr: asrFallbackCount })}
@@ -1702,10 +1702,10 @@ export default function HomePage() {
                 return (
                   <div key={mediaPath} className="grid items-center gap-2 rounded-[11px] border border-border-subtle bg-surface-card px-3 py-2 sm:grid-cols-[minmax(0,0.8fr)_minmax(12rem,1fr)]">
                     <div className="min-w-0">
-                      <p className="truncate font-mono text-[11px] font-semibold text-text-secondary" title={mediaPath}>
+                      <p className="truncate font-mono text-xs font-semibold text-text-secondary" title={mediaPath}>
                         {fileNameFromPath(mediaPath)}
                       </p>
-                      <p className={`mt-0.5 truncate text-[10px] ${effectiveSubtitle ? "text-success" : "text-text-tertiary"}`} title={effectiveSubtitle}>
+                      <p className={`mt-0.5 truncate text-xs ${effectiveSubtitle ? "text-success" : "text-text-tertiary"}`} title={effectiveSubtitle}>
                         {effectiveSubtitle ? fileNameFromPath(effectiveSubtitle) : t("home.pairWillUseAsr")}
                       </p>
                     </div>
@@ -1727,7 +1727,7 @@ export default function HomePage() {
             </div>
 
             {(selectedPaths.length > visiblePairingMedia.length || pairedSubtitlePaths.length > visiblePairingSubtitles.length) && (
-              <p className="mt-2 text-[11px] leading-5 text-text-tertiary">
+              <p className="mt-2 text-xs leading-5 text-text-tertiary">
                 {t("home.pairingMore", {
                   media: Math.max(0, selectedPaths.length - visiblePairingMedia.length),
                   subtitles: Math.max(0, pairedSubtitlePaths.length - visiblePairingSubtitles.length),
@@ -1737,7 +1737,7 @@ export default function HomePage() {
 
             {subtitlePairing.unpairedSubtitles.length > 0 && (
               <div className="mt-3 border-t border-border-subtle pt-2.5">
-                <p className="text-[11px] font-medium text-text-tertiary">
+                <p className="text-xs font-medium text-text-tertiary">
                   {t("home.pairUnused", { count: subtitlePairing.unpairedSubtitles.length })}
                 </p>
                 <div className="mt-2 flex flex-wrap gap-1.5">
@@ -1747,7 +1747,7 @@ export default function HomePage() {
                       type="button"
                       onClick={() => removePairedSubtitle(subtitlePath)}
                       title={`${t("home.removePairedSubtitle")}: ${subtitlePath}`}
-                      className="inline-flex max-w-full items-center gap-1 rounded-full border border-border-subtle bg-surface-overlay px-2.5 py-0.5 font-mono text-[10px] text-text-secondary transition hover:border-danger/30 hover:text-danger"
+                      className="inline-flex max-w-full items-center gap-1 rounded-full border border-border-subtle bg-surface-overlay px-2.5 py-0.5 font-mono text-xs text-text-secondary transition hover:border-danger/30 hover:text-danger"
                     >
                       <span className="truncate">{fileNameFromPath(subtitlePath)}</span>
                       <Trash2 size={10} className="shrink-0" />
@@ -1773,7 +1773,7 @@ export default function HomePage() {
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h4 id="embedded-subtitle-title" className="text-xs font-semibold text-text-primary">{t("home.embeddedSubtitleTitle")}</h4>
-                <p className="mt-0.5 text-[11px] text-text-tertiary">{t("home.embeddedSubtitleHint")}</p>
+                <p className="mt-0.5 text-xs text-text-tertiary">{t("home.embeddedSubtitleHint")}</p>
               </div>
               {embeddedSubtitleLoading && <span className="text-xs text-text-tertiary">{t("home.embeddedSubtitleDetecting")}</span>}
             </div>
@@ -1918,7 +1918,7 @@ export default function HomePage() {
                     <span className="block truncate text-xs font-semibold text-text-primary">
                       {recipe.name}
                     </span>
-                    <span className="mt-0.5 block truncate text-[11px] text-text-tertiary">
+                    <span className="mt-0.5 block truncate text-xs text-text-tertiary">
                       {recipe.description}
                     </span>
                   </span>
@@ -1946,7 +1946,7 @@ export default function HomePage() {
                         <p className="truncate text-xs font-semibold text-text-primary" title={recipe.name}>
                           {recipe.name}
                         </p>
-                        <p className="mt-0.5 truncate text-[10px] text-text-tertiary">
+                        <p className="mt-0.5 truncate text-xs text-text-tertiary">
                           {t(`tasks.type.${recipe.snapshot.task_type}` as any)} · {recipe.snapshot.output_format.toUpperCase()}
                         </p>
                       </button>
@@ -2257,7 +2257,7 @@ export default function HomePage() {
                   <div className="space-y-1.5">
                     <div className="flex items-end justify-between gap-2">
                       <label className="text-xs font-medium text-text-secondary">{t("dubbing.localConcurrency")}</label>
-                      <span className="text-[11px] text-text-tertiary">{t("dubbing.localConcurrencySummary", { count: dubbingConcurrency })}</span>
+                      <span className="text-xs text-text-tertiary">{t("dubbing.localConcurrencySummary", { count: dubbingConcurrency })}</span>
                     </div>
                     <div className="apple-segmented grid w-full grid-cols-3" role="group" aria-label={t("dubbing.localConcurrency")}>
                       {[1, 2, 3].map((count) => (
@@ -2266,7 +2266,7 @@ export default function HomePage() {
                           type="button"
                           aria-pressed={dubbingConcurrency === count}
                           onClick={() => setDubbingConcurrency(count)}
-                          className="apple-segment-btn min-h-8 px-1.5 text-[11px]"
+                          className="apple-segment-btn min-h-8 px-1.5 text-xs"
                         >
                           {t(`dubbing.localConcurrency${count}` as "dubbing.localConcurrency1")}
                         </button>
@@ -2295,7 +2295,7 @@ export default function HomePage() {
                   <div>
                     <div className="flex items-end justify-between gap-2">
                       <label htmlFor="pipeline-subtitle-style" className="mb-1.5 block text-xs font-medium text-text-secondary">{t("home.composeStyle")}</label>
-                      <button type="button" onClick={() => navigate("/subtitle-merge")} className="mb-1.5 text-[11px] font-medium text-text-tertiary transition hover:text-text-primary">{t("home.manageComposeStyles")}</button>
+                      <button type="button" onClick={() => navigate("/subtitle-merge")} className="mb-1.5 text-xs font-medium text-text-tertiary transition hover:text-text-primary">{t("home.manageComposeStyles")}</button>
                     </div>
                     <Select
                       id="pipeline-subtitle-style"
@@ -2316,7 +2316,7 @@ export default function HomePage() {
                     <div className="mt-3 space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-medium text-text-secondary">{t("home.composePosition")}</span>
-                        <span className="text-[11px] text-text-tertiary">{t(composeVerticalPositionLabel)}</span>
+                        <span className="text-xs text-text-tertiary">{t(composeVerticalPositionLabel)}</span>
                       </div>
                       <div className="apple-segmented grid w-full grid-cols-3" role="radiogroup" aria-label={t("home.composePosition")}>
                         {([
@@ -2554,7 +2554,7 @@ export default function HomePage() {
                 onChange={(event) => setOutputName(event.target.value)}
                 placeholder={t("home.outputNamePlaceholder")}
               />
-              <p className="mt-1.5 text-[11px] text-text-tertiary">{t("home.outputNameHint")}</p>
+              <p className="mt-1.5 text-xs text-text-tertiary">{t("home.outputNameHint")}</p>
             </div>
           </div>
 

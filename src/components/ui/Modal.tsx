@@ -101,7 +101,7 @@ export function Modal({
               {icon && <div className="shrink-0">{icon}</div>}
               <div className="min-w-0">
                 {eyebrow && (
-                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brand">
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">
                     {eyebrow}
                   </p>
                 )}

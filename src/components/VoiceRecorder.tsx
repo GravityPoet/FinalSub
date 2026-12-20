@@ -202,7 +202,7 @@ export function VoiceRecorder({
         </Button>
       </div>
       <div className="rounded-xl bg-surface-card p-3">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">{t("voices.recordScriptTitle")}</p>
+        <p className="text-xs font-semibold uppercase tracking-wider text-text-tertiary">{t("voices.recordScriptTitle")}</p>
         <p className="mt-1.5 text-sm leading-6 text-text-primary">{t("voices.recordScript")}</p>
       </div>
       <div className="flex items-center gap-3">

@@ -310,7 +310,7 @@ export default function ModelsPage() {
           >
             <HardDrive size={14} />
             <span>{t("models.localTab")}</span>
-            <span className="font-mono text-[11px] opacity-65">{installedModels.length}</span>
+            <span className="font-mono text-xs opacity-65">{installedModels.length}</span>
           </button>
 
           <button
@@ -375,20 +375,20 @@ export default function ModelsPage() {
                   {installedModels.slice(0, 3).map((model) => (
                     <span
                       key={model.id}
-                      className="hidden items-center gap-1 rounded-full border border-border-subtle bg-surface-raised px-2.5 py-0.5 text-[11px] font-medium text-text-secondary sm:inline-flex"
+                      className="hidden items-center gap-1 rounded-full border border-border-subtle bg-surface-raised px-2.5 py-0.5 text-xs font-medium text-text-secondary sm:inline-flex"
                     >
                       <CheckCircle size={11} className="text-success" />
                       {model.name}
                     </span>
                   ))}
                   {installedModels.length > 3 && (
-                    <span className="hidden text-[11px] text-text-tertiary sm:inline">+{installedModels.length - 3}</span>
+                    <span className="hidden text-xs text-text-tertiary sm:inline">+{installedModels.length - 3}</span>
                   )}
                 </div>
 
                 {storageLayout && (
                   <div className="flex items-center gap-1.5 text-text-tertiary">
-                    <span className="max-w-[14rem] truncate font-mono text-[11px]" title={storageLayout.storage_root}>
+                    <span className="max-w-[14rem] truncate font-mono text-xs" title={storageLayout.storage_root}>
                       {storageLayout.storage_root || t("settings.storageRootLabel")}
                     </span>
                     <ChevronDown size={14} className="transition-transform duration-200 group-open/storage:rotate-180" />
@@ -415,7 +415,7 @@ export default function ModelsPage() {
                               : t("settings.storageSourceDefault")}
                         </Badge>
                       </div>
-                      <div className="mt-1 truncate font-mono text-[11px] text-text-tertiary" title={resolved.path}>{resolved.path}</div>
+                      <div className="mt-1 truncate font-mono text-xs text-text-tertiary" title={resolved.path}>{resolved.path}</div>
                     </div>
                   ))}
                 </div>
@@ -446,14 +446,14 @@ export default function ModelsPage() {
                         {model.languages.slice(0, 6).map((lang) => (
                           <span
                             key={lang}
-                            className="rounded-full bg-surface-overlay/75 px-2 py-0.5 text-[10px] font-medium text-text-tertiary"
+                            className="rounded-full bg-surface-overlay/75 px-2 py-0.5 text-xs font-medium text-text-tertiary"
                           >
                             {lang}
                           </span>
                         ))}
                       </div>
                       <p className="mt-1 text-xs leading-5 text-text-secondary">{model.description}</p>
-                      <p className="mt-2 truncate text-[11px] text-text-tertiary">
+                      <p className="mt-2 truncate text-xs text-text-tertiary">
                         <span className="font-mono">{modelSourceLabel(model, t("models.sourceRuntime"))}</span>
                         {" · "}
                         <span>
@@ -563,7 +563,7 @@ export default function ModelsPage() {
                         )}
                       </div>
                       {Boolean(downloadInfo.bytes_per_second) && (
-                        <div className="flex justify-end gap-2 font-mono text-[11px] text-text-tertiary">
+                        <div className="flex justify-end gap-2 font-mono text-xs text-text-tertiary">
                           <span>{((downloadInfo.bytes_per_second ?? 0) / 1024 / 1024).toFixed(1)} MB/s</span>
                           {downloadInfo.eta_seconds != null && <span>ETA {downloadInfo.eta_seconds}s</span>}
                         </div>

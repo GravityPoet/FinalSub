@@ -382,7 +382,7 @@ export default function ProofreadFileList({
                       {file.fileName}
                     </div>
                     {file.videoPath && (
-                      <Badge variant="info" className="mt-1 text-[9px] px-1.5 py-0">
+                      <Badge variant="info" className="mt-1 text-xs px-1.5 py-0">
                         {t('proofread.list.associatedVideo')}
                       </Badge>
                     )}
@@ -395,7 +395,7 @@ export default function ProofreadFileList({
                             {formatFileName(file.selectedSource || '')}
                           </span>
                           {file.sourceLanguage && (
-                            <Badge variant="default" className="text-[10px] px-1.5 py-0">
+                            <Badge variant="default" className="text-xs px-1.5 py-0">
                               {getLanguageName(file.sourceLanguage, locale)}
                             </Badge>
                           )}

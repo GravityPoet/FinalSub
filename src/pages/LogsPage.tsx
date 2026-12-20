@@ -297,7 +297,7 @@ export default function LogsPage() {
               {entries.map((entry, index) => (
                 <div key={entry.timestamp + "-" + index} role="listitem" className="grid gap-2 px-4 py-3 transition hover:bg-surface-overlay sm:grid-cols-[auto_7rem_minmax(0,1fr)_minmax(0,12rem)] sm:items-start sm:px-5">
                   <span className="mt-0.5">{levelIcon(entry.level)}</span>
-                  <span className="font-mono text-[11px] text-text-tertiary">{formatTimestamp(entry.timestamp, locale)}</span>
+                  <span className="font-mono text-xs text-text-tertiary">{formatTimestamp(entry.timestamp, locale)}</span>
                   <p className="min-w-0 whitespace-pre-wrap break-words text-sm leading-6 text-text-primary">{entry.message}</p>
                   <span className="truncate text-xs text-text-tertiary" title={entry.task_id ?? undefined}>
                     {entry.task_id ? taskNames.get(entry.task_id) ?? entry.task_id : t("logs.system")}

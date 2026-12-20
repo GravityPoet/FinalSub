@@ -382,7 +382,7 @@ function CreateVoiceDialog({
     >
         <div className="z-10 flex shrink-0 items-start justify-between gap-4 border-b border-border-subtle bg-surface-raised px-5 py-4">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brand">{t("voices.wizardEyebrow", { current: step })}</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">{t("voices.wizardEyebrow", { current: step })}</p>
             <h2 id="create-voice-title" className="mt-1 font-display text-h2 font-bold text-text-primary">{engine !== "zipvoice" ? t("voices.createCloudTitle") : t("voices.createTitle")}</h2>
           </div>
           <Button type="button" variant="ghost" size="sm" onClick={() => void close()} disabled={busy}><X size={16} /> {t("common.close")}</Button>
@@ -487,7 +487,7 @@ function CreateVoiceDialog({
               {subtitleCues.length > 0 && <div className="space-y-3 rounded-2xl border border-brand/20 bg-brand/5 p-4">
                 <div className="flex items-start gap-2"><FileText size={17} className="mt-0.5 shrink-0 text-brand" /><div><p className="text-sm font-semibold text-text-primary">{t("voices.subtitleCues")}</p><p className="mt-1 text-xs leading-5 text-text-tertiary">{t("voices.subtitleCueHint")}</p></div></div>
                 <div className="grid max-h-52 gap-2 overflow-y-auto pr-1">
-                  {subtitleCues.map((cue, index) => <button key={`${cue.start_ms}-${index}`} type="button" onClick={() => void chooseSubtitleCue(index)} className="flex items-start gap-3 rounded-xl border border-border-subtle bg-surface-card px-3 py-2.5 text-left transition hover:border-brand/40 hover:bg-surface-raised"><span className="w-12 shrink-0 font-mono text-[11px] text-brand">{(cue.start_ms / 1000).toFixed(1)}s</span><span className="line-clamp-2 text-xs leading-5 text-text-secondary">{cue.text}</span></button>)}
+                  {subtitleCues.map((cue, index) => <button key={`${cue.start_ms}-${index}`} type="button" onClick={() => void chooseSubtitleCue(index)} className="flex items-start gap-3 rounded-xl border border-border-subtle bg-surface-card px-3 py-2.5 text-left transition hover:border-brand/40 hover:bg-surface-raised"><span className="w-12 shrink-0 font-mono text-xs text-brand">{(cue.start_ms / 1000).toFixed(1)}s</span><span className="line-clamp-2 text-xs leading-5 text-text-secondary">{cue.text}</span></button>)}
                 </div>
               </div>}
               <div className="grid gap-4 rounded-2xl border border-border-subtle bg-surface-card p-4 sm:grid-cols-2">
@@ -512,10 +512,10 @@ function CreateVoiceDialog({
                     {previewUrl ? <audio controls preload="metadata" src={previewUrl} className="h-9 max-w-full" /> : <span className="text-xs text-text-tertiary">{t("voices.previewInApp")}</span>}
                   </div>
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    <div className="rounded-xl bg-surface-overlay p-3"><p className="font-mono text-base font-semibold text-text-primary">{(prepared.quality.speech_ms / 1000).toFixed(1)}s</p><p className="text-[11px] text-text-tertiary">{t("voices.speechTime")}</p></div>
-                    <div className="rounded-xl bg-surface-overlay p-3"><p className="font-mono text-base font-semibold text-text-primary">{Math.round(prepared.quality.speech_ratio * 100)}%</p><p className="text-[11px] text-text-tertiary">{t("voices.speechRatio")}</p></div>
-                    <div className="rounded-xl bg-surface-overlay p-3"><p className="font-mono text-base font-semibold text-text-primary">{prepared.quality.snr_db.toFixed(0)} dB</p><p className="text-[11px] text-text-tertiary">SNR</p></div>
-                    <div className="rounded-xl bg-surface-overlay p-3"><p className="font-mono text-base font-semibold text-text-primary">{prepared.quality.rms_db.toFixed(0)} dB</p><p className="text-[11px] text-text-tertiary">RMS</p></div>
+                    <div className="rounded-xl bg-surface-overlay p-3"><p className="font-mono text-base font-semibold text-text-primary">{(prepared.quality.speech_ms / 1000).toFixed(1)}s</p><p className="text-xs text-text-tertiary">{t("voices.speechTime")}</p></div>
+                    <div className="rounded-xl bg-surface-overlay p-3"><p className="font-mono text-base font-semibold text-text-primary">{Math.round(prepared.quality.speech_ratio * 100)}%</p><p className="text-xs text-text-tertiary">{t("voices.speechRatio")}</p></div>
+                    <div className="rounded-xl bg-surface-overlay p-3"><p className="font-mono text-base font-semibold text-text-primary">{prepared.quality.snr_db.toFixed(0)} dB</p><p className="text-xs text-text-tertiary">SNR</p></div>
+                    <div className="rounded-xl bg-surface-overlay p-3"><p className="font-mono text-base font-semibold text-text-primary">{prepared.quality.rms_db.toFixed(0)} dB</p><p className="text-xs text-text-tertiary">RMS</p></div>
                   </div>
                   {prepared.quality.issues.length === 0 ? (
                     <p className="flex items-start gap-2 text-xs leading-5 text-success"><CheckCircle2 size={15} className="mt-0.5 shrink-0" /> {t("voices.qualityPassed")}</p>
@@ -679,7 +679,7 @@ function CloudVoiceRecoveryDialog({
     >
         <div className="flex shrink-0 items-start justify-between gap-4 border-b border-border-subtle px-5 py-4">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-brand">{t("voices.recoveryEyebrow")}</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-brand">{t("voices.recoveryEyebrow")}</p>
             <h2 id="recover-cloud-voice-title" className="mt-1 font-display text-h2 font-bold text-text-primary">{t("voices.recoveryTitle")}</h2>
             <p className="mt-1 text-sm leading-6 text-text-tertiary">{t("voices.recoveryDesc")}</p>
           </div>
@@ -713,7 +713,7 @@ function CloudVoiceRecoveryDialog({
                     <div className="grid gap-2 sm:grid-cols-2">
                       {remoteVoices.map((voice) => {
                         const linked = linkedRemoteIds.has(voice.voice_id);
-                        return <button key={voice.voice_id} type="button" disabled={linked} onClick={() => chooseRemoteVoice(voice)} className={`rounded-xl border px-3 py-3 text-left transition ${voice.voice_id === voiceId ? "liquid-selected border-brand/30" : "border-border-subtle bg-surface-raised hover:bg-surface-overlay"} ${linked ? "cursor-not-allowed opacity-45" : ""}`}><span className="block truncate text-sm font-semibold text-text-primary">{voice.name}</span><span className="mt-1 block truncate font-mono text-[11px] text-text-tertiary">{linked ? t("voices.alreadyLinked") : voice.voice_id}</span></button>;
+                        return <button key={voice.voice_id} type="button" disabled={linked} onClick={() => chooseRemoteVoice(voice)} className={`rounded-xl border px-3 py-3 text-left transition ${voice.voice_id === voiceId ? "liquid-selected border-brand/30" : "border-border-subtle bg-surface-raised hover:bg-surface-overlay"} ${linked ? "cursor-not-allowed opacity-45" : ""}`}><span className="block truncate text-sm font-semibold text-text-primary">{voice.name}</span><span className="mt-1 block truncate font-mono text-xs text-text-tertiary">{linked ? t("voices.alreadyLinked") : voice.voice_id}</span></button>;
                       })}
                     </div>
                   )}
@@ -888,7 +888,7 @@ export default function VoiceProfilesPage() {
               className="apple-segment-btn min-h-8 px-3 text-xs"
             >
               <span>{value === "all" ? t("voices.allTab") : value === "local" ? t("voices.localTab") : t("voices.cloudTab")}</span>
-              <span className="font-mono text-[11px] opacity-65">
+              <span className="font-mono text-xs opacity-65">
                 {value === "all" ? profiles.length : value === "local" ? localProfiles.length : cloudProfiles.length}
               </span>
             </button>

@@ -780,7 +780,7 @@ export default function DubbingPage() {
                       <p className="truncate font-mono text-xs font-semibold text-text-primary" title={item.subtitle_path}>
                         {item.subtitle_path.split(/[\\/]/).pop() || item.subtitle_path}
                       </p>
-                      <p className="mt-0.5 text-[11px] text-text-tertiary">
+                      <p className="mt-0.5 text-xs text-text-tertiary">
                         {item.ready_cues}/{item.total_cues} · {formatBytes(item.disk_bytes)} · {new Date(item.updated_at).toLocaleString()}
                       </p>
                     </div>
@@ -1028,7 +1028,7 @@ export default function DubbingPage() {
                   }`}
                 >
                   <span>{t(labelKey)}</span>
-                  <span className="font-mono text-[11px] opacity-80">{count}</span>
+                  <span className="font-mono text-xs opacity-80">{count}</span>
                 </button>
               ))}
             </div>
@@ -1312,7 +1312,7 @@ function CueCard({
         #{cue.index + 1}
         {onSeek && <Play size={11} className="text-brand opacity-70 transition group-hover:opacity-100" />}
       </span>
-      <span className="mt-1 block font-mono text-[11px] leading-5 text-text-tertiary">{formatTime(cue.start_ms)}<br />{formatTime(cue.end_ms)}</span>
+      <span className="mt-1 block font-mono text-xs leading-5 text-text-tertiary">{formatTime(cue.start_ms)}<br />{formatTime(cue.end_ms)}</span>
     </>
   );
 
@@ -1342,7 +1342,7 @@ function CueCard({
             {alignment && (
               <span
                 data-testid={`dubbing-alignment-action-${cue.index}`}
-                className={`inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-[0.08em] ${alignment.className}`}
+                className={`inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-[0.08em] ${alignment.className}`}
               >
                 <WandSparkles size={12} /> {alignment.label}
               </span>

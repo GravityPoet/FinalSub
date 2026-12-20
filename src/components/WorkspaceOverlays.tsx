@@ -197,7 +197,7 @@ function CommandPalette({ compact = false }: { compact?: boolean }) {
                         </span>
                       </span>
                       {shortcut <= 9 && (
-                        <kbd className="font-mono text-[10px] text-text-tertiary">
+                        <kbd className="font-mono text-xs text-text-tertiary">
                           {MOD_KEY}
                           {shortcut}
                         </kbd>
@@ -281,7 +281,7 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
       >
         <CircleGauge size={15} />
         {activeCount > 0 && (
-          <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-text-primary px-1 font-mono text-[10px] font-bold leading-none text-surface-card">
+          <span className="inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-text-primary px-1 font-mono text-[12px] font-bold leading-none text-surface-card">
             {activeCount}
           </span>
         )}
@@ -361,11 +361,11 @@ export function ActivityCenter({ compact = false }: { compact?: boolean }) {
                   <span className="block truncate text-xs font-medium text-text-primary">
                     {task.media_name}
                   </span>
-                  <span className="mt-0.5 block truncate text-[11px] text-text-tertiary">
+                  <span className="mt-0.5 block truncate text-xs text-text-tertiary">
                     {task.status_message}
                   </span>
                 </span>
-                <span className="font-mono text-[11px] text-text-tertiary">
+                <span className="font-mono text-xs text-text-tertiary">
                   {Math.round(task.progress * 100)}%
                 </span>
               </button>

@@ -466,7 +466,7 @@ Only respond with the translated/improved text, nothing else.`;
                 {shouldShowTranslation && <option value="target">{t('proofread.toolbar.scopeTarget')}</option>}
               </Select>
             </div>
-            {matchCount > 0 && <p className="text-[10px] text-warning font-medium">{t('proofread.toolbar.matchCount').replace('{count}', String(matchCount))}</p>}
+            {matchCount > 0 && <p className="text-xs text-warning font-medium">{t('proofread.toolbar.matchCount').replace('{count}', String(matchCount))}</p>}
             <div className="flex justify-end gap-2 pt-1">
               <Button
                 variant="secondary"
@@ -512,7 +512,7 @@ Only respond with the translated/improved text, nothing else.`;
               <div className="flex bg-surface-raised p-0.5 rounded-lg border border-border-subtle">
                 <button
                   onClick={() => setOffsetDirection('forward')}
-                  className={`flex-1 py-1 rounded-md text-[10px] font-medium transition-all cursor-pointer ${
+                  className={`flex-1 py-1 rounded-md text-xs font-medium transition-all cursor-pointer ${
                     offsetDirection === 'forward' ? 'bg-surface text-text-primary shadow-sm border border-border-subtle/50' : 'text-text-tertiary'
                   }`}
                 >
@@ -520,7 +520,7 @@ Only respond with the translated/improved text, nothing else.`;
                 </button>
                 <button
                   onClick={() => setOffsetDirection('backward')}
-                  className={`flex-1 py-1 rounded-md text-[10px] font-medium transition-all cursor-pointer ${
+                  className={`flex-1 py-1 rounded-md text-xs font-medium transition-all cursor-pointer ${
                     offsetDirection === 'backward' ? 'bg-surface text-text-primary shadow-sm border border-border-subtle/50' : 'text-text-tertiary'
                   }`}
                 >
@@ -577,7 +577,7 @@ Only respond with the translated/improved text, nothing else.`;
         </button>
         {showMerge && (
           <div className="absolute top-10 left-0 z-40 bg-surface/95 border border-border-default p-4 rounded-xl shadow-lg w-80 text-xs space-y-3.5 backdrop-blur-md">
-            <div className="p-3 bg-surface-overlay rounded-lg border border-border-subtle text-[10px] text-text-secondary leading-relaxed">
+            <div className="p-3 bg-surface-overlay rounded-lg border border-border-subtle text-xs text-text-secondary leading-relaxed">
               {t('proofread.toolbar.mergeDesc')}
             </div>
             <div className="grid grid-cols-2 gap-3.5">
@@ -706,7 +706,7 @@ Only respond with the translated/improved text, nothing else.`;
             <div className="space-y-1.5">
               <label className="text-text-secondary font-medium">{t('proofread.toolbar.selectAiService')}</label>
               {aiProviders.length === 0 ? (
-                <div className="p-2 border border-border-subtle text-[10px] text-text-tertiary italic rounded bg-surface-overlay">
+                <div className="p-2 border border-border-subtle text-xs text-text-tertiary italic rounded bg-surface-overlay">
                   {t('proofread.toolbar.toastNoServiceInSettings')}
                 </div>
               ) : (
@@ -729,7 +729,7 @@ Only respond with the translated/improved text, nothing else.`;
                 <label className="text-text-secondary font-medium">{t('proofread.toolbar.customPrompt')}</label>
                 <button
                   onClick={() => setShowCustomPrompt(!showCustomPrompt)}
-                  className="text-[10px] text-brand hover:underline cursor-pointer"
+                  className="text-xs text-brand hover:underline cursor-pointer"
                 >
                   {showCustomPrompt ? t('proofread.toolbar.hideCustom') : t('proofread.toolbar.showCustom')}
                 </button>
@@ -738,7 +738,7 @@ Only respond with the translated/improved text, nothing else.`;
                 <Textarea
                   value={customPrompt}
                   onChange={(e) => handlePromptChange(e.target.value)}
-                  className="font-mono text-[10px] min-h-[120px] py-1.5 px-2.5"
+                  className="font-mono text-xs min-h-[120px] py-1.5 px-2.5"
                 />
               )}
             </div>

@@ -665,21 +665,21 @@ Only output the optimized translation, nothing else.`;
 
                       <div className="flex-1 min-w-0 space-y-2.5">
                         <div className="flex items-center gap-2">
-                          <span className="text-[10px] font-mono bg-surface-overlay text-text-secondary px-2 py-0.5 rounded border border-border-subtle">
+                          <span className="text-xs font-mono bg-surface-overlay text-text-secondary px-2 py-0.5 rounded border border-border-subtle">
                             #{result.index + 1}
                           </span>
                           {result.status === 'success' ? (
                             result.optimizedTarget !== result.originalTarget ? (
-                              <span className="text-[10px] bg-success/10 text-success border border-success/20 px-2 py-0.5 rounded font-medium">
+                              <span className="text-xs bg-success/10 text-success border border-success/20 px-2 py-0.5 rounded font-medium">
                                 {t('proofread.batchAi.optimized')}
                               </span>
                             ) : (
-                              <span className="text-[10px] bg-surface-overlay text-text-tertiary px-2 py-0.5 rounded font-medium border border-border-subtle">
+                              <span className="text-xs bg-surface-overlay text-text-tertiary px-2 py-0.5 rounded font-medium border border-border-subtle">
                                 {t('proofread.batchAi.noChange')}
                               </span>
                             )
                           ) : (
-                            <span className="text-[10px] bg-danger/10 text-danger border border-danger/20 px-2 py-0.5 rounded font-medium">
+                            <span className="text-xs bg-danger/10 text-danger border border-danger/20 px-2 py-0.5 rounded font-medium">
                               {t('proofread.batchAi.failed')}
                             </span>
                           )}
@@ -693,11 +693,11 @@ Only output the optimized translation, nothing else.`;
                           result.optimizedTarget !== result.originalTarget && (
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                               <div className="p-3 bg-surface-raised rounded-xl text-xs border border-border-subtle">
-                                <div className="text-[10px] text-text-tertiary mb-1.5">{t('proofread.batchAi.originalTarget')}</div>
+                                <div className="text-xs text-text-tertiary mb-1.5">{t('proofread.batchAi.originalTarget')}</div>
                                 <div className="text-text-secondary font-medium">{result.originalTarget || t('proofread.batchAi.emptyText')}</div>
                               </div>
                               <div className="p-3 bg-brand-subtle rounded-xl text-xs border border-brand/15">
-                                <div className="text-[10px] text-brand-text mb-1.5">{t('proofread.batchAi.optimizedTarget')}</div>
+                                <div className="text-xs text-brand-text mb-1.5">{t('proofread.batchAi.optimizedTarget')}</div>
                                 <div className="text-brand-text font-medium">{result.optimizedTarget}</div>
                               </div>
                             </div>

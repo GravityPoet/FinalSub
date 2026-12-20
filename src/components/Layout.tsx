@@ -310,7 +310,7 @@ export default function Layout() {
               key={to}
               to={to}
               aria-current={isActive ? "page" : undefined}
-              className={`flex min-h-[3.1rem] min-w-0 flex-col items-center justify-center gap-1 rounded-[14px] px-0.5 text-[10px] font-medium transition ${
+              className={`flex min-h-[3.1rem] min-w-0 flex-col items-center justify-center gap-1 rounded-[14px] px-0.5 text-[12px] font-medium transition ${
                 isActive
                   ? "nav-item-active text-text-primary"
                   : "text-text-tertiary hover:text-text-primary"

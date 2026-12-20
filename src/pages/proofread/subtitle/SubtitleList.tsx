@@ -198,7 +198,7 @@ const SubtitleList: React.FC<SubtitleListProps> = ({
               }`}
               onClick={() => onSubtitleClick(index)}
             >
-              <div className="flex flex-wrap justify-between items-center gap-2 text-[10px] text-text-secondary">
+              <div className="flex flex-wrap justify-between items-center gap-2 text-xs text-text-secondary">
                 <div className="flex flex-wrap items-center gap-1.5 font-medium">
                   {isFailed && <AlertTriangle className="h-3.5 w-3.5 text-danger" />}
                   {isEditingTime ? (
@@ -216,7 +216,7 @@ const SubtitleList: React.FC<SubtitleListProps> = ({
                           if (e.key === 'Escape') setEditingTimeIndex(null);
                         }}
                         aria-label="Start time"
-                        className="w-28 rounded border border-border-default bg-app-bg px-1.5 py-0.5 font-mono text-[11px] text-text-primary focus:border-brand focus:outline-none"
+                        className="w-28 rounded border border-border-default bg-app-bg px-1.5 py-0.5 font-mono text-xs text-text-primary focus:border-brand focus:outline-none"
                       />
                       <span className="font-mono text-text-tertiary">→</span>
                       <input
@@ -228,7 +228,7 @@ const SubtitleList: React.FC<SubtitleListProps> = ({
                           if (e.key === 'Escape') setEditingTimeIndex(null);
                         }}
                         aria-label="End time"
-                        className="w-28 rounded border border-border-default bg-app-bg px-1.5 py-0.5 font-mono text-[11px] text-text-primary focus:border-brand focus:outline-none"
+                        className="w-28 rounded border border-border-default bg-app-bg px-1.5 py-0.5 font-mono text-xs text-text-primary focus:border-brand focus:outline-none"
                       />
                       <button
                         type="button"
@@ -248,7 +248,7 @@ const SubtitleList: React.FC<SubtitleListProps> = ({
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
-                      {timeError && <span className="text-[10px] text-danger">{timeError}</span>}
+                      {timeError && <span className="text-xs text-danger">{timeError}</span>}
                     </div>
                   ) : (
                     <button
@@ -266,7 +266,7 @@ const SubtitleList: React.FC<SubtitleListProps> = ({
                     </button>
                   )}
                   {isCurrent && (
-                    <span className="ml-1 rounded border border-border-default bg-brand-subtle px-1.5 py-0.5 text-[9px] text-brand-text">
+                    <span className="ml-1 rounded border border-border-default bg-brand-subtle px-1.5 py-0.5 text-xs text-brand-text">
                       {t(
                         isPlaying &&
                           playbackTime >= (subtitle.startTimeInSeconds ?? 0) &&
@@ -277,7 +277,7 @@ const SubtitleList: React.FC<SubtitleListProps> = ({
                     </span>
                   )}
                   {isFailed && (
-                    <span className="ml-1 rounded border border-danger/30 bg-danger/15 px-1.5 py-0.5 text-[9px] text-danger">
+                    <span className="ml-1 rounded border border-danger/30 bg-danger/15 px-1.5 py-0.5 text-xs text-danger">
                       {t('proofread.list.emptyTranslation')}
                     </span>
                   )}

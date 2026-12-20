@@ -78,7 +78,7 @@ function AssColorControl({
           className="h-9 min-w-0 flex-1 font-mono text-xs"
         />
       </div>
-      <div className="mt-1.5 flex items-center gap-2 text-[11px] text-text-tertiary">
+      <div className="mt-1.5 flex items-center gap-2 text-xs text-text-tertiary">
         <span>{opacityLabel}</span>
         <input
           type="range"
@@ -791,7 +791,7 @@ export default function SubtitleMergePage() {
                     </span>
                     <span
                       data-testid="video-encoder-status"
-                      className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold ${
+                      className={`rounded-full border px-2.5 py-1 font-mono text-xs font-semibold ${
                         encoderInfo?.available
                           ? "border-success/20 bg-success/10 text-success"
                           : "border-border-subtle bg-surface-elevated text-text-tertiary"

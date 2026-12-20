@@ -504,7 +504,7 @@ export function CloudAsrPanel({ onSaved }: CloudAsrPanelProps) {
               <Cloud size={21} strokeWidth={1.8} />
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand">
+              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-brand">
                 {t("models.cloudEyebrow")}
               </p>
               <h3 className="mt-1 font-display text-xl font-semibold tracking-tight text-text-primary">

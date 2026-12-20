@@ -119,7 +119,7 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
                 key={rate}
                 type="button"
                 onClick={() => setPlaybackRate(rate)}
-                className={`rounded-md px-1.5 py-0.5 font-mono text-[11px] font-semibold transition ${
+                className={`rounded-md px-1.5 py-0.5 font-mono text-xs font-semibold transition ${
                   Math.abs(playbackRate - rate) < 0.01
                     ? 'bg-brand text-white'
                     : 'text-text-tertiary hover:bg-surface-overlay hover:text-text-primary'
