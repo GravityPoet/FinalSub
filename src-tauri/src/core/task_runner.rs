@@ -46,6 +46,10 @@ const TRANSLATION_PROGRESS_END: f32 = 0.95;
 const AI_TRANSLATION_MAX_BATCH_CHARS: usize = 4_000;
 const ECHO_SIMILARITY_THRESHOLD: f64 = 0.75;
 const ALIGNMENT_REPAIR_MAX_ATTEMPTS: usize = 3;
+/// 每批附带前后几条字幕给模型参考，让人名、称呼和说到一半的句子接得上
+const NEARBY_CUES_BEFORE: usize = 5;
+const NEARBY_CUES_AFTER: usize = 2;
+const NEARBY_MAX_CHARS: usize = 800;
 
 enum TranslationAttemptResult {
     Success(String, String),
@@ -1200,6 +1204,7 @@ async fn run_task_impl(
         let batch_translation_enabled = translation_supports_batch(provider_info.as_ref());
         let mut next_cue_index = start_cue_index;
         let mut unresolved_total = 0usize;
+        let mut send_nearby = true;
         while next_cue_index < total_cues {
             if check_cancelled(cancel_rx) {
                 handle_translation_stop(
@@ -1338,7 +1343,7 @@ async fn run_task_impl(
             } else {
                 (next_cue_index + 1).min(total_cues)
             };
-            if batch_translation_enabled && batch_end - next_cue_index > 1 {
+            if batch_translation_enabled && batch_size > 1 {
                 let source_texts = track.cues[next_cue_index..batch_end]
                     .iter()
                     .map(|cue| cue.text.clone())
@@ -1365,10 +1370,15 @@ async fn run_task_impl(
                     enable_thinking: Some(enable_thinking),
                 };
 
+                let nearby = send_nearby
+                    .then(|| {
+                        nearby_cues(&source_track.cues, &track.cues, next_cue_index, batch_end)
+                    })
+                    .flatten();
                 match translate_aligned_batch(
                     &batch_req,
                     &source_texts,
-                    &structured_output,
+                    nearby.as_deref(),
                     echo_anchoring,
                     retry_times,
                     cancel_rx,
@@ -1385,6 +1395,10 @@ async fn run_task_impl(
                                 &format!("当前批次已切换到备用翻译服务 {}", report.provider),
                             )
                             .await;
+                        }
+                        if report.alignment_retry_used && nearby.is_some() {
+                            // 模型分不清参考和正文，后面就不再附带，免得每批都要重来一次
+                            send_nearby = false;
                         }
                         unresolved_total += report.unresolved;
                         for (offset, translated_text) in report.translations.into_iter().enumerate()
@@ -3070,17 +3084,49 @@ fn save_translation_checkpoint(path: &Path, track: &SubtitleTrack, completed_cue
     let _ = std::fs::write(path, checkpoint.to_srt());
 }
 
+/// 这一批前面几条的原文和译文、后面几条的原文。离得越近越先放进来，太长就不放了。
+fn nearby_cues(source: &[Cue], translated: &[Cue], start: usize, end: usize) -> Option<String> {
+    let mut room = NEARBY_MAX_CHARS;
+    let mut fits = |text: &str| {
+        let chars = text.chars().count();
+        let fits = chars <= room;
+        room = if fits { room - chars } else { 0 };
+        fits
+    };
+    let mut earlier = (start.saturating_sub(NEARBY_CUES_BEFORE)..start)
+        .rev()
+        .map(|index| (&source[index].text, &translated[index].text))
+        .filter(|(_, translation)| !translation.contains(TRANSLATION_FAILED_PLACEHOLDER))
+        .take_while(|(source, translation)| fits(source) && fits(translation))
+        .map(|(source, translation)| {
+            serde_json::json!({ "source": source, "translation": translation })
+        })
+        .collect::<Vec<_>>();
+    earlier.reverse();
+    let later = source[end..]
+        .iter()
+        .take(NEARBY_CUES_AFTER)
+        .map(|cue| &cue.text)
+        .take_while(|text| fits(text))
+        .collect::<Vec<_>>();
+    (!earlier.is_empty() || !later.is_empty())
+        .then(|| serde_json::json!({ "earlier": earlier, "later": later }).to_string())
+}
+
 fn build_batch_translation_prompt(
     source_language: &str,
     target_language: &str,
     source_texts: &[String],
+    nearby: Option<&str>,
     echo_anchoring: bool,
     alignment_retry: bool,
 ) -> (String, Vec<String>) {
     let mut input = serde_json::Map::new();
     let mut keys = Vec::with_capacity(source_texts.len());
+    // JSON 对象按文字排序，"10" 会排到 "2" 前面，模型看到的字幕就乱了。编号位数一致才按先后排。
+    let first_key = if source_texts.len() < 10 { 1 } else { 10 };
     for (offset, source_text) in source_texts.iter().enumerate() {
-        let key = (offset + 1).to_string();
+        let key = (first_key + offset).to_string();
         keys.push(key.clone());
         input.insert(key, serde_json::Value::String(source_text.clone()));
     }
@@ -3100,12 +3146,21 @@ This is a strict alignment retry: copy each src from its own key and never merge
     } else {
         ""
     };
+    let nearby = nearby
+        .map(|cues| {
+            format!(
+                "\n\nSubtitles right before and after this batch, for reference only. \
+Keep names, terms, forms of address and tone consistent with the earlier translations. \
+Never translate, repeat, or return these:\n{cues}"
+            )
+        })
+        .unwrap_or_default();
     let prompt = format!(
-        "Translate each JSON value from {source_language} to {target_language}. \
+        "Translate each value of the input JSON from {source_language} to {target_language}. \
 {output_contract} Return only one valid JSON object with exactly the same keys. \
 Do not add Markdown fences, comments, explanations, thinking, or extra keys. \
 Preserve line breaks inside each value and never merge, split, or reorder subtitle entries.\
-{retry_notice}\n\nInput JSON:\n{input_json}"
+{retry_notice}{nearby}\n\nInput JSON:\n{input_json}"
     );
 
     (prompt, keys)
@@ -3342,7 +3397,7 @@ Context JSON:\n{}",
 async fn translate_aligned_batch(
     base_request: &TranslateRequest,
     source_texts: &[String],
-    structured_output: &str,
+    nearby: Option<&str>,
     echo_anchoring: bool,
     retry_times: u32,
     cancel_rx: &mut tokio::sync::watch::Receiver<bool>,
@@ -3358,13 +3413,13 @@ async fn translate_aligned_batch(
             &base_request.source_language,
             &base_request.target_language,
             source_texts,
+            nearby.filter(|_| alignment_attempt == 0),
             echo_anchoring,
             alignment_attempt > 0,
         );
         expected_keys = keys;
         let mut request = base_request.clone();
         request.text = prompt;
-        request.structured_output = Some(structured_output.to_string());
         request.response_json_schema = Some(make_batch_translation_schema(
             &expected_keys,
             echo_anchoring,
@@ -3411,7 +3466,6 @@ async fn translate_aligned_batch(
                 &base_request.target_language,
                 echo_anchoring,
             );
-            request.structured_output = Some(structured_output.to_string());
             request.response_json_schema = Some(make_batch_translation_schema(
                 std::slice::from_ref(&key),
                 echo_anchoring,
@@ -4040,7 +4094,8 @@ mod tests {
     #[test]
     fn batch_translation_prompt_and_response_preserve_key_alignment() {
         let sources = vec!["Hello".to_string(), "World".to_string()];
-        let (prompt, keys) = build_batch_translation_prompt("en", "zh", &sources, true, false);
+        let (prompt, keys) =
+            build_batch_translation_prompt("en", "zh", &sources, None, true, false);
         let parsed = parse_batch_translation_response(
             "```json\n{\"1\":{\"src\":\"Hello\",\"tr\":\"你好\"},\"2\":{\"src\":\"World\",\"tr\":\"世界\"}}\n```",
             &keys,
@@ -4054,6 +4109,90 @@ mod tests {
         assert!(validated.flagged.is_empty());
         assert_eq!(validated.accepted["1"], "你好");
         assert_eq!(validated.accepted["2"], "世界");
+    }
+
+    #[test]
+    fn a_full_batch_reaches_the_model_in_spoken_order() {
+        let sources = (1..=50)
+            .map(|line| format!("line {line}"))
+            .collect::<Vec<_>>();
+        let (prompt, keys) =
+            build_batch_translation_prompt("en", "zh", &sources, None, true, false);
+        let schema = make_batch_translation_schema(&keys, true).to_string();
+        let in_order = |text: &str, items: &[String]| {
+            let found = items
+                .iter()
+                .map(|item| text.find(&format!("\"{item}\"")).unwrap())
+                .collect::<Vec<_>>();
+            found.windows(2).all(|pair| pair[0] < pair[1])
+        };
+
+        assert!(in_order(&prompt, &sources));
+        assert!(in_order(&schema, &keys));
+    }
+
+    #[test]
+    fn nearby_cues_keep_the_closest_lines_and_skip_failures() {
+        let cues = |texts: &[&str]| {
+            texts
+                .iter()
+                .map(|text| Cue {
+                    index: 1,
+                    start_ms: 0,
+                    end_ms: 1_000,
+                    text: text.to_string(),
+                })
+                .collect::<Vec<_>>()
+        };
+        let source = cues(&["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"]);
+        let translated = cues(&[
+            "1",
+            "2",
+            TRANSLATION_FAILED_PLACEHOLDER,
+            "4",
+            "5",
+            "6",
+            "七",
+            "八",
+            "九",
+            "十",
+        ]);
+        let nearby = |start, end| -> serde_json::Value {
+            serde_json::from_str(&nearby_cues(&source, &translated, start, end).unwrap()).unwrap()
+        };
+
+        let middle = nearby(6, 7);
+        assert_eq!(
+            middle["earlier"],
+            serde_json::json!([
+                { "source": "二", "translation": "2" },
+                { "source": "四", "translation": "4" },
+                { "source": "五", "translation": "5" },
+                { "source": "六", "translation": "6" },
+            ])
+        );
+        assert_eq!(middle["later"], serde_json::json!(["八", "九"]));
+        assert_eq!(nearby(0, 9)["later"], serde_json::json!(["十"]));
+        assert!(nearby_cues(&source, &translated, 0, 10).is_none());
+
+        // 太长的字幕不会撑大请求，离得近的先放
+        let long = "长".repeat(NEARBY_MAX_CHARS);
+        let source = cues(&["一", &long, "三", "四"]);
+        let translated = cues(&["1", "2", "3", "四"]);
+        let nearby = nearby_cues(&source, &translated, 3, 4).unwrap();
+        assert!(nearby.contains("三") && !nearby.contains("长") && !nearby.contains("一"));
+    }
+
+    #[test]
+    fn nearby_cues_stay_apart_from_the_lines_to_translate() {
+        let sources = vec!["Hello".to_string()];
+        let nearby = r#"{"earlier":[],"later":["World"]}"#;
+        let (prompt, keys) =
+            build_batch_translation_prompt("en", "zh", &sources, Some(nearby), true, false);
+        let (reference, input) = prompt.split_once("\n\nInput JSON:\n").unwrap();
+        assert!(reference.contains(nearby));
+        assert_eq!(input, r#"{"1":"Hello"}"#);
+        assert_eq!(keys, ["1"]);
     }
 
     #[test]
