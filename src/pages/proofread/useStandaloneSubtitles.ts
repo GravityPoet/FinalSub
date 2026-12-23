@@ -35,12 +35,6 @@ export interface SubtitleDraft {
   reviewVersion?: string;
   backups?: string[];
 }
-export function isSubtitleDraft(value: unknown): value is SubtitleDraft {
-  if (!value || typeof value !== 'object') return false;
-  const data = value as Partial<SubtitleDraft>;
-  const cues = (items: unknown): items is Subtitle[] => Array.isArray(items) && items.every((cue) => cue && typeof cue.id === 'string' && typeof cue.startEndTime === 'string' && Array.isArray(cue.content) && cue.content.every((line: unknown) => typeof line === 'string') && (cue.sourceContent === undefined || typeof cue.sourceContent === 'string') && (cue.targetContent === undefined || typeof cue.targetContent === 'string'));
-  return cues(data.subtitles) && cues(data.lastSavedSubtitles) && typeof data.dirty === 'boolean' && !!data.originalContents && typeof data.originalContents === 'object' && Object.values(data.originalContents).every((text) => typeof text === 'string');
-}
 const copyCues = (cues: Subtitle[]) => cues.map((cue) => ({ ...cue, content: [...cue.content] }));
 
 interface StandaloneSubtitlesConfig {

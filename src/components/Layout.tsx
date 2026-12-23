@@ -10,6 +10,7 @@ import { useTheme } from "../lib/theme";
 import { useGlassLens } from "../lib/useGlassLens";
 import { useOverlayTitlebar } from "../lib/useOverlayTitlebar";
 import { useWorkspaceCloseFlush } from "../lib/workspaceDraft";
+import { ProofreadWorkspaceProvider } from "../pages/proofread/workspace";
 import { LightField } from "./LightField";
 import { ToolbarSlotsContext, type ToolbarSlots } from "./PageToolbar";
 import { ToastProvider } from "./ui/Toast";
@@ -352,9 +353,11 @@ export default function Layout() {
   useEffect(revealWindow, []);
   return (
     <TaskFeedProvider>
-      <ToastProvider>
-        <Frame />
-      </ToastProvider>
+      <ProofreadWorkspaceProvider>
+        <ToastProvider>
+          <Frame />
+        </ToastProvider>
+      </ProofreadWorkspaceProvider>
     </TaskFeedProvider>
   );
 }

@@ -8,6 +8,7 @@ import SubtitleList from './subtitle/SubtitleList';
 import SubtitleEditToolbar from './subtitle/SubtitleEditToolbar';
 import QualityPanel, { useSubtitleQuality } from './QualityPanel';
 import type { PendingFile } from './proofreadUtils';
+import { reviewCues } from './workspace';
 import { Page, PageToolbar } from '../../components/PageToolbar';
 import { ActionMenu } from '../../components/ui/ActionMenu';
 import { Button } from '../../components/ui/Button';
@@ -100,12 +101,7 @@ export default function ProofreadEditor({ file, active, onDraftChange, onMarkCom
 
   const publish = async (taskId: string) => {
     if (!reviewVersion.current) throw new Error(t('quality.changed'));
-    reviewVersion.current = await publishTaskReview(taskId, subtitles.map((cue) => ({
-      start_ms: Math.round((cue.startTimeInSeconds || 0) * 1000),
-      end_ms: Math.round((cue.endTimeInSeconds || 0) * 1000),
-      source: cue.sourceContent ?? cue.content.join('\n'),
-      target: bilingual ? cue.targetContent ?? '' : null,
-    })), reviewVersion.current);
+    reviewVersion.current = await publishTaskReview(taskId, reviewCues(subtitles, bilingual), reviewVersion.current);
     return markSaved();
   };
 

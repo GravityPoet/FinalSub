@@ -21,7 +21,9 @@ import {
   revealItemInDir,
   type Task,
 } from "../lib/tauri";
+import { awaitsSubtitleReview } from "../lib/stages";
 import { useTaskFeed } from "../lib/taskFeed";
+import { useProofreadWorkspace } from "./proofread/workspace";
 import { TaskLogModal } from "./tasks/TaskLogModal";
 import { TaskRow, canDeleteTask, type TaskActions } from "./tasks/TaskRow";
 
@@ -43,6 +45,7 @@ export default function TasksPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const { tasks, loaded, refreshing, error: loadError, refresh, apply, remove } = useTaskFeed();
+  const { unsent, submitEdits, forgetTasks } = useProofreadWorkspace();
   const [filter, setFilter] = useState<GroupId | "all">("all");
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -72,6 +75,7 @@ export default function TasksPage() {
   const selectable = groups.flatMap((group) => group.tasks).filter(canDeleteTask);
   const selectedReviewIds = selected.filter((task) => task.status === "review").map((task) => task.id);
   const pendingDelete = (pendingDeleteIds ?? []).map((id) => byId.get(id)).filter((task): task is Task => Boolean(task));
+  const unsentDeletes = pendingDelete.filter((task) => unsent.has(task.id)).length;
 
   useEffect(refresh, [refresh]);
 
@@ -103,7 +107,15 @@ export default function TasksPage() {
   const approve = async (taskIds: string[]) => {
     if (taskIds.length === 0) return;
     setApprovingIds(taskIds);
-    await run("approve task", () => approveTasks(taskIds));
+    await run("approve task", async () => {
+      const proofread = taskIds.filter((id) => { const task = byId.get(id); return task && awaitsSubtitleReview(task); });
+      // 在校对页改过、还没提交的，连同修改一起交上去；有流水线的任务交上去就会自己接着跑
+      const rest = new Set(taskIds);
+      for (const id of proofread) if (await submitEdits(id) && byId.get(id)?.pipeline) rest.delete(id);
+      const approved = rest.size > 0 ? await approveTasks([...rest]) : undefined;
+      forgetTasks(proofread);
+      return approved;
+    });
     setApprovingIds([]);
     setSelectedIds((current) => current.filter((id) => !taskIds.includes(id)));
   };
@@ -122,6 +134,7 @@ export default function TasksPage() {
         ? [await deleteTask(pendingDeleteIds[0])]
         : await deleteTasks(pendingDeleteIds);
       remove(deleted);
+      forgetTasks(deleted);
       setPendingDeleteIds(null);
       if (selecting) leaveSelection();
     } catch (reason) {
@@ -232,6 +245,7 @@ export default function TasksPage() {
                     selected={selectedIds.includes(task.id)}
                     onSelect={() => setSelectedIds((current) => (current.includes(task.id) ? current.filter((id) => id !== task.id) : [...current, task.id]))}
                     approving={approvingIds.includes(task.id)}
+                    unsent={unsent.has(task.id)}
                     actions={actions}
                   />
                 ))}
@@ -285,6 +299,7 @@ export default function TasksPage() {
             {pendingDelete.length > 3 && <li className="font-normal text-text-tertiary">{t("tasks.andMore", { count: pendingDelete.length - 3 })}</li>}
           </ul>
         )}
+        {unsentDeletes > 0 && <Notice tone="warning" className="mt-3">{t("tasks.deleteUnsent", { count: unsentDeletes })}</Notice>}
         {deleteError && <Notice tone="danger" className="mt-3">{deleteError}</Notice>}
       </Modal>
 

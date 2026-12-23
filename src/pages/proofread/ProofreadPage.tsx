@@ -6,16 +6,14 @@ import ProofreadFileList from './ProofreadFileList';
 import ProofreadEditor from './ProofreadEditor';
 import type { ProofreadTask } from './types';
 import { loadPendingFileFromItem, pendingFileToSaveFormat, type PendingFile } from './proofreadUtils';
-import { isSubtitleDraft, type SubtitleDraft } from './useStandaloneSubtitles';
+import type { SubtitleDraft } from './useStandaloneSubtitles';
+import { useProofreadWorkspace, type ProofreadWorkspace, type WorkflowStage } from './workspace';
 import { Page } from '../../components/PageToolbar';
 import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import { Notice } from '../../components/ui/Notice';
 import { useI18n } from '../../lib/i18n';
 import { getTaskReviewSource, loadProofreadTasks, saveProofreadTasks } from '../../lib/tauri';
-import { useWorkspaceDraft } from '../../lib/workspaceDraft';
-
-type WorkflowStage = 'import' | 'list' | 'edit';
 
 export async function getProofreadTasks(): Promise<ProofreadTask[]> {
   const raw = await loadProofreadTasks();
@@ -29,23 +27,6 @@ export async function getProofreadTasks(): Promise<ProofreadTask[]> {
 
 export async function persistProofreadTasks(tasks: ProofreadTask[]): Promise<void> {
   await saveProofreadTasks(JSON.stringify(tasks));
-}
-
-interface ProofreadWorkspace {
-  /** 旧版本的标签页状态，只为读得懂旧草稿而保留 */
-  activeTab: 'new' | 'history'; stage: WorkflowStage; pendingFiles: PendingFile[];
-  currentEditIndex: number; savedTaskId: string | null; taskName: string; importType: 'video' | 'subtitle';
-}
-const emptyWorkspace: ProofreadWorkspace = { activeTab: 'new', stage: 'import', pendingFiles: [], currentEditIndex: -1, savedTaskId: null, taskName: '', importType: 'video' };
-function validWorkspace(value: unknown): value is ProofreadWorkspace {
-  if (!value || typeof value !== 'object') return false;
-  const data = value as Partial<ProofreadWorkspace>;
-  return (data.activeTab === 'new' || data.activeTab === 'history') && ['import', 'list', 'edit'].includes(data.stage ?? '')
-    && typeof data.taskName === 'string' && (data.savedTaskId === null || typeof data.savedTaskId === 'string')
-    && (data.importType === 'video' || data.importType === 'subtitle') && Number.isInteger(data.currentEditIndex)
-    && Array.isArray(data.pendingFiles) && data.pendingFiles.every((file) => file && typeof file.id === 'string' && typeof file.fileName === 'string' && Array.isArray(file.detectedSubtitles)
-      && (file.draft === undefined || isSubtitleDraft(file.draft)))
-    && (data.stage !== 'edit' || (data.currentEditIndex! >= 0 && data.currentEditIndex! < data.pendingFiles.length));
 }
 
 const stem = (name: string | undefined) => name?.replace(/\.[^.]+$/, '') ?? '';
@@ -65,7 +46,7 @@ export default function ProofreadPage() {
   const [params] = useSearchParams();
   const active = pathname === '/proofread';
   const originTaskId = active ? params.get('task') : null;
-  const { draft: workspace, setDraft, ready, error: workspaceError, retry } = useWorkspaceDraft('proofread', emptyWorkspace, validWorkspace);
+  const { draft: workspace, setDraft, ready, error: workspaceError, retry, unsent, forgetTasks } = useProofreadWorkspace();
   const { stage, pendingFiles, currentEditIndex, savedTaskId, taskName, importType } = workspace;
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState('');
@@ -76,35 +57,35 @@ export default function ProofreadPage() {
   workspaceRef.current = workspace;
 
   const ownFiles = useMemo(() => pendingFiles.filter((file) => !file.originTaskId), [pendingFiles]);
-  const queueDraftIds = useMemo(
-    () => pendingFiles.filter((file) => file.originTaskId && file.draft?.dirty).map((file) => file.originTaskId as string),
-    [pendingFiles],
-  );
+  const queueDraftIds = useMemo(() => [...unsent.keys()], [unsent]);
   const patch = useCallback((update: Partial<ProofreadWorkspace>) => setDraft((previous) => ({ ...previous, ...update })), [setDraft]);
 
   useEffect(() => {
     if (!ready || !originTaskId) return;
-    const cached = workspaceRef.current.pendingFiles.findIndex((file) => file.originTaskId === originTaskId && file.draft);
-    if (cached >= 0) { patch({ currentEditIndex: cached, stage: 'edit' }); return; }
     let current = true;
+    const shown = workspaceRef.current;
     setOpenError('');
-    setOpening(true);
+    setOpening(shown.stage !== 'edit' || shown.pendingFiles[shown.currentEditIndex]?.originTaskId !== originTaskId);
     getTaskReviewSource(originTaskId).then((source) => {
       if (!current) return;
       const file: PendingFile = {
-        id: originTaskId, originTaskId, originTaskVersion: source.version, reviewSourceContent: source.source_content, reviewTargetContent: source.target_content || undefined,
+        id: crypto.randomUUID(), originTaskId, originTaskVersion: source.version, reviewSourceContent: source.source_content, reviewTargetContent: source.target_content || undefined,
         fileName: (source.media_path || source.source_path).split(/[\\/]/).pop() || '', videoPath: source.media_path || undefined,
         selectedSource: source.source_path, selectedTarget: source.target_path || undefined, sourceLanguage: source.source_language, targetLanguage: source.target_language,
         detectedSubtitles: [], status: 'proofreading',
       };
-      setDraft((previous) => ({
-        ...previous, stage: 'edit', currentEditIndex: 0,
-        pendingFiles: [file, ...previous.pendingFiles.filter((item) => item.originTaskId !== originTaskId)],
-      }));
+      setDraft((previous) => {
+        const held = previous.pendingFiles.findIndex((item) => item.originTaskId === originTaskId);
+        const draft = previous.pendingFiles[held]?.draft;
+        // 有没提交的修改，或者手上这份就是最新的，接着用；否则换成任务现在的字幕
+        if (draft && (draft.dirty || draft.reviewVersion === source.version)) return { ...previous, stage: 'edit', currentEditIndex: held };
+        const others = previous.pendingFiles.filter((item) => item.originTaskId !== originTaskId && (!item.originTaskId || item.draft?.dirty));
+        return { ...previous, stage: 'edit', currentEditIndex: 0, pendingFiles: [file, ...others] };
+      });
     }).catch((error) => { if (current) setOpenError(String(error)); })
       .finally(() => { if (current) setOpening(false); });
-    return () => { current = false; };
-  }, [originTaskId, ready, patch, setDraft]);
+    return () => { current = false; setOpening(false); };
+  }, [originTaskId, ready, setDraft]);
 
   // 地址里的任务参数用完就清掉，否则再点同一个任务不会重新打开
   const leaveEditor = useCallback((nextStage: WorkflowStage) => {
@@ -255,7 +236,11 @@ export default function ProofreadPage() {
               onDraftChange={(draft: SubtitleDraft) => updateFile(currentFile.id, { draft })}
               onMarkComplete={() => finishFile(currentFile.id)}
               onReleased={() => releaseTask(currentFile.id)}
-              onBack={() => leaveEditor(currentFile.originTaskId || ownFiles.length === 0 ? 'import' : 'list')}
+              onBack={() => {
+                leaveEditor(currentFile.originTaskId || ownFiles.length === 0 ? 'import' : 'list');
+                // 没改过的队列字幕不留副本，下次打开取任务里最新的
+                if (currentFile.originTaskId && !currentFile.draft?.dirty) forgetTasks([currentFile.originTaskId]);
+              }}
             />
           ) : stage !== 'import' && ownFiles.length > 0 ? (
             <ProofreadFileList

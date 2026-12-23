@@ -32,6 +32,8 @@ interface TaskRowProps {
   selected: boolean;
   onSelect: () => void;
   approving: boolean;
+  /** 在校对页改过，还没提交 */
+  unsent: boolean;
   actions: TaskActions;
 }
 
@@ -83,7 +85,7 @@ function approveLabel(task: Task): TranslationKey {
   return task.pipeline ? "tasks.approveAndContinue" : "tasks.approveTask";
 }
 
-export function TaskRow({ task, expanded, onToggle, selecting, selected, onSelect, approving, actions }: TaskRowProps) {
+export function TaskRow({ task, expanded, onToggle, selecting, selected, onSelect, approving, unsent, actions }: TaskRowProps) {
   const { t, locale } = useI18n();
   const outputs = taskOutputs(task);
   const deletable = canDeleteTask(task);
@@ -95,7 +97,7 @@ export function TaskRow({ task, expanded, onToggle, selecting, selected, onSelec
   };
 
   const summary = waiting
-    ? t(reviewCopy(task).title)
+    ? [t(reviewCopy(task).title), unsent && t("proofread.start.draft")].filter(Boolean).join(" · ")
     : task.status === "error"
       ? (task.error || task.status_message).split("\n")[0]
       : task.status === "running"

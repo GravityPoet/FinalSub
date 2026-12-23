@@ -618,10 +618,11 @@ fn waveform_points(pcm: &[u8]) -> Vec<u8> {
     let levels = pcm
         .chunks(WAVEFORM_SAMPLE_RATE / WAVEFORM_POINTS_PER_SECOND * 2)
         .map(|chunk| {
-            let samples = chunk.chunks_exact(2);
+            let (samples, _) = chunk.as_chunks::<2>();
             let count = samples.len().max(1) as f64;
             let energy: f64 = samples
-                .map(|pair| f64::from(i16::from_le_bytes([pair[0], pair[1]])) / 32_768.0)
+                .iter()
+                .map(|pair| f64::from(i16::from_le_bytes(*pair)) / 32_768.0)
                 .map(|sample| sample * sample)
                 .sum();
             (energy / count).sqrt()
@@ -716,8 +717,9 @@ fn db_from_energy(energy: f64, count: usize) -> f64 {
 /// 遇上从头说到尾的素材，剩下的只有开口那一下，会把人声当成噪声。
 fn noise_floor_db(samples: &[f32]) -> f64 {
     const FRAME: usize = VAD_SAMPLE_RATE as usize / 50;
-    let mut frames = samples
-        .chunks_exact(FRAME)
+    let (frames, _) = samples.as_chunks::<FRAME>();
+    let mut frames = frames
+        .iter()
         .map(|frame| frame.iter().map(|value| f64::from(*value).powi(2)).sum())
         .collect::<Vec<f64>>();
     frames.sort_by(f64::total_cmp);
