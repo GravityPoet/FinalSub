@@ -142,6 +142,7 @@ pub fn run() {
             commands::list_dubbing_sessions,
             commands::delete_dubbing_session,
             commands::update_dubbing_cue,
+            commands::set_dubbing_spoken_half,
             commands::export_dubbing_subtitle,
             commands::write_back_dubbing_subtitle,
             commands::synthesize_dubbing_cue,

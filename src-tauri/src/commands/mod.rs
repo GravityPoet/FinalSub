@@ -27,8 +27,8 @@ use crate::core::tts::{
     DubbingSessionSummary, DubbingSubtitleWriteResult, DubbingSynthesizeCueRequest,
     LinkCloudVoiceProfileRequest, LocalTtsSynthesisRequest, PrepareVoiceSampleRequest,
     PreparedDubbingCue, PreparedVoiceSample, RetrainCloudVoiceProfileRequest,
-    SaveTtsProviderRequest, TtsModelInfo, TtsModelStatus, TtsProviderProfile, TtsSynthesisResult,
-    UpdateDubbingCueRequest, VoiceProfile, VoiceSourceInfo, VoiceSubtitleCue,
+    SaveTtsProviderRequest, SpokenHalf, TtsModelInfo, TtsModelStatus, TtsProviderProfile,
+    TtsSynthesisResult, UpdateDubbingCueRequest, VoiceProfile, VoiceSourceInfo, VoiceSubtitleCue,
 };
 use crate::state::AppState;
 use tauri_plugin_fs::FsExt;
@@ -939,6 +939,19 @@ pub fn update_dubbing_cue(
     request: UpdateDubbingCueRequest,
 ) -> Result<DubbingSession, String> {
     crate::core::tts::update_dubbing_cue(&state.app_config_dir, request)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn set_dubbing_spoken_half(
+    state: State<'_, AppState>,
+    session_id: String,
+    spoken: SpokenHalf,
+) -> Result<DubbingSession, String> {
+    if !state.tts_controls.read().await.is_empty() {
+        return Err("配音合成正在运行，请完成或取消后再切换语言".into());
+    }
+    crate::core::tts::set_dubbing_spoken_half(&state.app_config_dir, &session_id, spoken)
         .map_err(|error| error.to_string())
 }
 

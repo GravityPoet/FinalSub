@@ -1,3 +1,4 @@
+mod bilingual;
 mod download;
 mod dubbing;
 mod engine;
@@ -9,6 +10,7 @@ mod volcengine;
 mod volcengine_clone;
 mod worker;
 
+pub use bilingual::SpokenHalf;
 pub(crate) use download::download_model_impl;
 pub use engine::{LocalTtsSynthesisRequest, TtsSynthesisResult};
 pub(crate) use models::find_spec;
@@ -41,10 +43,10 @@ pub(crate) use dubbing::synthesis_speed_for_alignment;
 pub use dubbing::{
     accept_dubbing_overflow, complete_dubbing_cue, create_dubbing_session, delete_dubbing_session,
     export_dubbing_audio, export_dubbing_subtitle, fail_dubbing_cue, get_dubbing_session,
-    list_dubbing_sessions, prepare_dubbing_cue, recheck_dubbing_cue, update_dubbing_cue,
-    write_back_dubbing_subtitle, DubbingAlignmentAction, DubbingCue, DubbingCueCompletion,
-    DubbingCueStatus, DubbingEngineSelection, DubbingRecheckDecision, DubbingRunConfig,
-    DubbingSession, DubbingSessionSummary, DubbingSubtitleWriteResult, DubbingSynthesizeCueRequest,
-    PreparedDubbingCue, UpdateDubbingCueRequest,
+    list_dubbing_sessions, prepare_dubbing_cue, recheck_dubbing_cue, set_dubbing_spoken_half,
+    update_dubbing_cue, write_back_dubbing_subtitle, DubbingAlignmentAction, DubbingCue,
+    DubbingCueCompletion, DubbingCueStatus, DubbingEngineSelection, DubbingRecheckDecision,
+    DubbingRunConfig, DubbingSession, DubbingSessionSummary, DubbingSubtitleWriteResult,
+    DubbingSynthesizeCueRequest, PreparedDubbingCue, UpdateDubbingCueRequest,
 };
 pub(crate) use models::resolve_ready_model;

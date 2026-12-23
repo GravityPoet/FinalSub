@@ -26,12 +26,14 @@ import {
   releaseLocalTtsBatchWorkers,
   revealItemInDir,
   saveDialog,
+  setDubbingSpokenHalf,
   synthesizeDubbingCue,
   updateDubbingCue,
   writeBackDubbingSubtitle,
   type DubbingCue,
   type DubbingEngineSelection,
   type DubbingSession,
+  type SpokenHalf,
 } from "../../lib/tauri";
 import VideoPlayer from "../proofread/subtitle/VideoPlayer";
 import { useVideoPlayer } from "../proofread/useVideoPlayer";
@@ -39,7 +41,7 @@ import { DubbingCueRow, type CueRowHandlers } from "./DubbingCueRow";
 import { VoiceOptions, VoiceSettings } from "./VoiceSettings";
 import { exportPath, isQueueSubtitle, sessionName } from "./session";
 import { useDubAudio } from "./useDubAudio";
-import { madeWith, numSteps, ownVoice, resolveVoice, textLanguage, type VoiceCatalog, type VoiceChoice } from "./voice";
+import { fitLanguage, madeWith, numSteps, ownVoice, resolveVoice, spokenLanguage, type VoiceCatalog, type VoiceChoice } from "./voice";
 
 const WINDOW_STEP = 150;
 
@@ -92,13 +94,14 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
   const [voiceCue, setVoiceCue] = useState<DubbingCue | null>(null);
   const [voiceDraft, setVoiceDraft] = useState("");
   const [writeBackOpen, setWriteBackOpen] = useState(false);
+  const [askHalf, setAskHalf] = useState<SpokenHalf | null>(null);
   const requests = useRef(new Set<string>());
   const stopped = useRef(false);
   const list = useRef<HTMLDivElement>(null);
   const skipScroll = useRef(false);
 
   const resolved = useMemo(() => resolveVoice(choice, catalog), [catalog, choice]);
-  const language = useMemo(() => textLanguage(cues), [cues]);
+  const language = useMemo(() => spokenLanguage(session), [session]);
   const counts = useMemo(() => Object.fromEntries(
     (Object.keys(MATCHES) as CueFilter[]).map((key) => [key, cues.filter(MATCHES[key]).length]),
   ) as Record<CueFilter, number>, [cues]);
@@ -239,6 +242,18 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
   const update = async (cue: DubbingCue, change: { text?: string; voice_id?: string }) => {
     try {
       onSession(await updateDubbingCue({ session_id: session.id, cue_index: cue.index, ...change }));
+    } catch (error) {
+      showToast("error", String(error));
+    }
+  };
+
+  /** 双语字幕换一种语言念，声音也跟着换成会说它的 */
+  const speakHalf = async (half: SpokenHalf) => {
+    setAskHalf(null);
+    try {
+      const switched = await setDubbingSpokenHalf(session.id, half);
+      onSession(switched);
+      onChoice(fitLanguage(choice, catalog, spokenLanguage(switched)));
     } catch (error) {
       showToast("error", String(error));
     }
@@ -488,6 +503,8 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
               resolved={resolved}
               onChange={onChoice}
               language={language}
+              bilingual={session.bilingual}
+              onSpokenHalf={(half) => (hasDub ? setAskHalf(half) : void speakHalf(half))}
               disabled={locked}
               redoCount={redoable.length}
               onRedo={() => void generate(redoable)}
@@ -519,6 +536,22 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
           <Input value={voiceDraft} onChange={(event) => setVoiceDraft(event.target.value)} placeholder={resolved.voice || t("dubbing.voiceId")} aria-label={t("dubbing.voiceId")} spellCheck={false} />
         )}
         <p className="field-hint mt-2">{t("dubbing.ownVoiceHint")}</p>
+      </Modal>
+
+      <Modal
+        open={askHalf !== null}
+        onClose={() => setAskHalf(null)}
+        title={t("dubbing.switchLanguageTitle")}
+        size="sm"
+        closeLabel={t("common.close")}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setAskHalf(null)}>{t("common.cancel")}</Button>
+            <Button variant="primary" onClick={() => { if (askHalf) void speakHalf(askHalf); }}>{t("dubbing.switchLanguage")}</Button>
+          </>
+        }
+      >
+        <p className="text-sm leading-6 text-text-secondary">{t("dubbing.switchLanguageDesc")}</p>
       </Modal>
 
       <Modal

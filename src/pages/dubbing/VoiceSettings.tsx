@@ -9,7 +9,7 @@ import { Segmented } from "../../components/ui/Segmented";
 import { useI18n } from "../../lib/i18n";
 import { languageLabelKey } from "../../lib/languages";
 import { modelDisplayName, voiceDisplayName } from "../../lib/modelNames";
-import { openDialog, type TtsModelInfo, type TtsVoice } from "../../lib/tauri";
+import { openDialog, type DubbingSession, type SpokenHalf, type TtsModelInfo, type TtsVoice } from "../../lib/tauri";
 import { baseName } from "../../lib/files";
 import { fitLanguage, fluency, pickSource, readyCloneModel, type ResolvedVoice, type VoiceCatalog, type VoiceChoice } from "./voice";
 
@@ -31,15 +31,20 @@ export function VoiceOptions({ voices }: { voices: TtsVoice[] }) {
 
 const AND = { zh: "和", en: " and ", ja: "と" } as const;
 
-/** 声音和要念的语言对不上时提醒一句：有口音只是小字，根本不会说用警示。 */
-export function LanguageNotice({ model, voice, language }: { model: TtsModelInfo; voice: string; language: string }) {
-  const { t, locale } = useI18n();
-  const fit = fluency(model, voice, language);
-  if (fit === "fluent") return null;
-  const name = (code: string) => {
+function useLanguageName() {
+  const { t } = useI18n();
+  return (code: string) => {
     const key = languageLabelKey(code.split("-")[0]);
     return key ? t(key) : code;
   };
+}
+
+/** 声音和要念的语言对不上时提醒一句：有口音只是小字，根本不会说用警示。 */
+export function LanguageNotice({ model, voice, language }: { model: TtsModelInfo; voice: string; language: string }) {
+  const { t, locale } = useI18n();
+  const name = useLanguageName();
+  const fit = fluency(model, voice, language);
+  if (fit === "fluent") return null;
   return fit === "accent" ? (
     <p className="field-hint">
       {t("dubbing.accentHint", { voice: name(model.voices.find(({ id }) => id === voice)?.language ?? ""), language: name(language) })}
@@ -51,20 +56,44 @@ export function LanguageNotice({ model, voice, language }: { model: TtsModelInfo
   );
 }
 
+/** 双语字幕只念一种语言，另一种留在字幕里。 */
+function SpokenLanguage({ bilingual, onChange }: { bilingual: NonNullable<DubbingSession["bilingual"]>; onChange: (half: SpokenHalf) => void }) {
+  const { t } = useI18n();
+  const name = useLanguageName();
+  const { upper, lower, spoken } = bilingual;
+  return (
+    <Field label={t("dubbing.spokenLanguage")} hint={spoken === "both" ? undefined : t("dubbing.spokenLanguageHint")}>
+      <Segmented
+        label={t("dubbing.spokenLanguage")}
+        value={spoken}
+        onChange={onChange}
+        testId="dubbing-spoken-language"
+        options={[
+          { value: "upper", label: upper ? name(upper) : t("dubbing.upperLine") },
+          { value: "lower", label: lower ? name(lower) : t("dubbing.lowerLine") },
+          { value: "both", label: t("dubbing.bothLines") },
+        ]}
+      />
+    </Field>
+  );
+}
+
 interface VoiceSettingsProps {
   catalog: VoiceCatalog;
   choice: VoiceChoice;
   resolved: ResolvedVoice;
   onChange: (choice: VoiceChoice) => void;
-  /** 这份字幕的语言，认不出来是空的 */
+  /** 要念的语言，认不出来是空的 */
   language: string;
+  bilingual: DubbingSession["bilingual"];
+  onSpokenHalf: (half: SpokenHalf) => void;
   disabled: boolean;
   /** 已经用别的声音生成过的句数，大于 0 时给出重做按钮 */
   redoCount: number;
   onRedo: () => void;
 }
 
-export function VoiceSettings({ catalog, choice, resolved, onChange, language, disabled, redoCount, onRedo }: VoiceSettingsProps) {
+export function VoiceSettings({ catalog, choice, resolved, onChange, language, bilingual, onSpokenHalf, disabled, redoCount, onRedo }: VoiceSettingsProps) {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
   const { models, providers, profiles } = catalog;
@@ -106,6 +135,8 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, language, d
         <span className="min-w-0 flex-1 truncate text-[13px] text-text-secondary">{summary}</span>
         <ChevronDown size={16} className={`flex-none text-text-tertiary transition-transform ${folded ? "" : "rotate-180"}`} aria-hidden="true" />
       </button>
+
+      {bilingual && <SpokenLanguage bilingual={bilingual} onChange={onSpokenHalf} />}
 
       <Field
         label={t("dubbing.source")}

@@ -10,6 +10,7 @@ use std::time::Duration;
 use crate::core::subtitle::{Cue, SubtitleTrack};
 use crate::error::{FinalSubError, Result};
 
+use super::bilingual::{self, BilingualDubbing, SpokenHalf};
 use super::models::{find_spec, TtsModelFamily};
 use super::openai_realtime::is_realtime_model;
 use super::providers::{find_provider, TtsProviderProfile, TtsProviderProtocol};
@@ -119,6 +120,9 @@ pub struct DubbingSession {
     /// 旧版本会把整体声音抄进每一句的 `voice_id`；为真表示只剩单独指定的声音。
     #[serde(default)]
     pub own_voices_only: bool,
+    /// 双语字幕念哪一半；`cues` 里始终是完整的两种文字，写回时不会丢。
+    #[serde(default)]
+    pub bilingual: Option<BilingualDubbing>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -517,6 +521,14 @@ pub fn create_dubbing_session(
             )));
         }
     }
+    let target = crate::core::settings::load_settings(app_config_dir)
+        .map(|settings| settings.target_language)
+        .unwrap_or_default();
+    let bilingual = bilingual::detect(
+        track.cues.iter().map(|cue| cue.text.as_str()),
+        &subtitle,
+        &target,
+    );
     let now = chrono::Utc::now().to_rfc3339();
     let session = DubbingSession {
         version: SESSION_VERSION,
@@ -534,6 +546,7 @@ pub fn create_dubbing_session(
         calibration: DubbingRateCalibration::default(),
         calibration_scope: None,
         own_voices_only: true,
+        bilingual,
     };
     let cues_dir = session_dir(app_config_dir, &session.id)?.join("cues");
     std::fs::create_dir_all(cues_dir)?;
@@ -569,6 +582,18 @@ fn load_session_raw_with_recovery(
             }
         }
         session.own_voices_only = true;
+    }
+    if session.bilingual.is_none() {
+        // 旧版本把两种语言都念了；先维持原样，由用户自己改成只念一种。
+        session.bilingual = bilingual::detect(
+            session.cues.iter().map(|cue| cue.text.as_str()),
+            Path::new(&session.subtitle_path),
+            "",
+        )
+        .map(|track| BilingualDubbing {
+            spoken: SpokenHalf::Both,
+            ..track
+        });
     }
     if recover_incomplete {
         for cue in &mut session.cues {
@@ -765,6 +790,62 @@ fn validate_cue_voice(value: &str) -> Result<Option<String>> {
     Ok(Some(voice.to_string()))
 }
 
+/// 送去合成的文字：双语字幕只取要念的那一半。
+fn spoken_text(bilingual: Option<&BilingualDubbing>, text: &str) -> String {
+    bilingual.map_or_else(|| text.to_string(), |track| track.spoken_text(text))
+}
+
+/// 作废这一句已经生成的声音，等着重新生成。
+fn discard_cue_audio(cue: &mut DubbingCue, cues_dir: &Path) -> Result<()> {
+    let wav = cues_dir.join(format!("{:05}.wav", u64::from(cue.index) + 1));
+    if wav.is_file() {
+        std::fs::remove_file(&wav)?;
+    }
+    cue.status = DubbingCueStatus::Pending;
+    cue.synthesized_ms = None;
+    cue.applied_speed = None;
+    cue.ratio = None;
+    cue.estimated_ms = None;
+    cue.planned_speed = None;
+    cue.alignment_action = None;
+    cue.resynthesized = false;
+    cue.wav_path = None;
+    cue.error = None;
+    Ok(())
+}
+
+/// 双语字幕改念另一种语言；要念的文字变了的句子需要重新生成。
+pub fn set_dubbing_spoken_half(
+    app_config_dir: &Path,
+    session_id: &str,
+    spoken: SpokenHalf,
+) -> Result<DubbingSession> {
+    let mut session = load_session_raw(app_config_dir, session_id)?;
+    let Some(before) = session.bilingual.clone() else {
+        return Err(FinalSubError::Validation("这份字幕只有一种语言".into()));
+    };
+    if before.spoken != spoken {
+        let after = BilingualDubbing {
+            spoken,
+            ..before.clone()
+        };
+        let cues_dir = session_dir(app_config_dir, &session.id)?.join("cues");
+        for cue in &mut session.cues {
+            if before.spoken_text(&cue.text) != after.spoken_text(&cue.text) {
+                discard_cue_audio(cue, &cues_dir)?;
+            }
+        }
+        session.bilingual = Some(after);
+        // 换了语言，之前量出来的语速和导出的音频都不算数了。
+        session.calibration = DubbingRateCalibration::default();
+        session.output_path = None;
+        session.updated_at = chrono::Utc::now().to_rfc3339();
+        save_session(app_config_dir, &session)?;
+    }
+    refresh_source_state(&mut session);
+    Ok(session)
+}
+
 pub fn update_dubbing_cue(
     app_config_dir: &Path,
     request: UpdateDubbingCueRequest,
@@ -778,15 +859,8 @@ pub fn update_dubbing_cue(
         .map(validate_cue_voice)
         .transpose()?
         .flatten();
-    let cue_file_number = session
-        .cues
-        .get(cue_position)
-        .ok_or_else(|| FinalSubError::Validation("配音字幕行不存在".into()))?
-        .index
-        .checked_add(1)
-        .ok_or_else(|| FinalSubError::Validation("配音字幕行索引无效".into()))?;
     let cues_dir = session_dir(app_config_dir, &session.id)?.join("cues");
-    let expected_wav = cues_dir.join(format!("{cue_file_number:05}.wav"));
+    let bilingual = session.bilingual.as_ref();
     let cue = session
         .cues
         .get_mut(cue_position)
@@ -797,30 +871,22 @@ pub fn update_dubbing_cue(
         ));
     }
     let text_changed = next_text.as_ref().is_some_and(|text| text != &cue.text);
-    let changed = text_changed || request.voice_id.is_some() && next_voice != cue.voice_id;
-    if !changed {
+    let voice_changed = request.voice_id.is_some() && next_voice != cue.voice_id;
+    if !text_changed && !voice_changed {
         return Ok(session);
     }
-    if expected_wav.is_file() {
-        std::fs::remove_file(&expected_wav)?;
-    }
+    let spoken_before = spoken_text(bilingual, &cue.text);
     if let Some(text) = next_text {
         cue.text = text;
     }
     if request.voice_id.is_some() {
         cue.voice_id = next_voice;
     }
-    cue.status = DubbingCueStatus::Pending;
-    cue.synthesized_ms = None;
-    cue.applied_speed = None;
-    cue.ratio = None;
-    cue.estimated_ms = None;
-    cue.planned_speed = None;
-    cue.alignment_action = None;
-    cue.resynthesized = false;
-    cue.wav_path = None;
-    cue.error = None;
-    session.output_path = None;
+    // 双语字幕只改了不念的那一半，声音还是对的，不用重做。
+    if voice_changed || spoken_text(bilingual, &cue.text) != spoken_before {
+        discard_cue_audio(cue, &cues_dir)?;
+        session.output_path = None;
+    }
     if text_changed {
         session.subtitle_dirty = true;
     }
@@ -1176,8 +1242,9 @@ pub fn prepare_dubbing_cue(
         session.calibration = DubbingRateCalibration::default();
         session.calibration_scope = Some(scope);
     }
+    let text = spoken_text(session.bilingual.as_ref(), &source_cue.text);
     let estimated_natural_ms =
-        calibrated_estimate_ms(estimate_duration_ms(&source_cue.text), session.calibration);
+        calibrated_estimate_ms(estimate_duration_ms(&text), session.calibration);
     let estimated_at_global_speed = (estimated_natural_ms as f64 / config.global_speed as f64)
         .round()
         .max(1.0) as u64;
@@ -1196,7 +1263,6 @@ pub fn prepare_dubbing_cue(
     let output = session_dir(app_config_dir, &session.id)?
         .join("cues")
         .join(format!("{:05}.wav", source_cue.index + 1));
-    let text = source_cue.text.clone();
     let cue = session
         .cues
         .get_mut(position)
@@ -1983,6 +2049,120 @@ mod tests {
             reference_text: None,
             num_steps: None,
         }
+    }
+
+    /// 每句上英下中，外加一句只有中文的；三句都放上已生成的声音。
+    fn bilingual_session(config: &TempDir) -> DubbingSession {
+        let subtitle = config.path().join("talk.finalsub.zh.bilingual.srt");
+        std::fs::write(
+            &subtitle,
+            "1\n00:00:01,000 --> 00:00:02,000\nHello there\n大家好\n\n\
+             2\n00:00:03,000 --> 00:00:04,000\nThank you\n谢谢\n\n\
+             3\n00:00:05,000 --> 00:00:06,000\n再见\n",
+        )
+        .unwrap();
+        let mut session =
+            create_dubbing_session(config.path(), subtitle.to_str().unwrap(), None).unwrap();
+        let cues_dir = session_dir(config.path(), &session.id)
+            .unwrap()
+            .join("cues");
+        for cue in &mut session.cues {
+            let wav = cues_dir.join(format!("{:05}.wav", cue.index + 1));
+            std::fs::write(&wav, b"wav").unwrap();
+            cue.status = DubbingCueStatus::Ready;
+            cue.wav_path = Some(wav.to_string_lossy().to_string());
+        }
+        save_session(config.path(), &session).unwrap();
+        session
+    }
+
+    #[test]
+    fn a_bilingual_subtitle_is_dubbed_in_the_translation_and_written_back_whole() {
+        let config = TempDir::new().unwrap();
+        let session = bilingual_session(&config);
+        assert_eq!(
+            session.bilingual.as_ref().unwrap().spoken,
+            SpokenHalf::Lower
+        );
+
+        let edit = |text: &str| {
+            update_dubbing_cue(
+                config.path(),
+                UpdateDubbingCueRequest {
+                    session_id: session.id.clone(),
+                    cue_index: 0,
+                    text: Some(text.into()),
+                    voice_id: None,
+                },
+            )
+            .unwrap()
+        };
+        // 只改了不念的英文，声音还能用；改了中文就要重做。
+        assert!(edit("Hello, everyone\n大家好").cues[0].wav_path.is_some());
+        let edited = edit("Hello, everyone\n各位好");
+        assert!(edited.cues[0].wav_path.is_none());
+        assert!(edited.cues[1].wav_path.is_some());
+
+        let prepared =
+            prepare_dubbing_cue(config.path(), &cue_request(&session.id, 0, "10")).unwrap();
+        assert_eq!(prepared.text, "各位好");
+        assert_eq!(
+            prepared.estimated_natural_ms,
+            estimate_duration_ms("各位好")
+        );
+
+        // 会话重新读一遍，不再有句子停在“正在合成”。
+        let reread = load_session_raw(config.path(), &session.id).unwrap();
+        save_session(config.path(), &reread).unwrap();
+        write_back_dubbing_subtitle(config.path(), &session.id).unwrap();
+        let written = std::fs::read_to_string(&session.subtitle_path).unwrap();
+        assert!(written.contains("Hello, everyone\n各位好"), "{written}");
+        assert!(written.contains("Thank you\n谢谢"), "{written}");
+    }
+
+    #[test]
+    fn switching_the_spoken_language_redoes_only_the_lines_that_change() {
+        let config = TempDir::new().unwrap();
+        let session = bilingual_session(&config);
+        let switched =
+            set_dubbing_spoken_half(config.path(), &session.id, SpokenHalf::Upper).unwrap();
+        let kept: Vec<bool> = switched
+            .cues
+            .iter()
+            .map(|cue| cue.wav_path.is_some())
+            .collect();
+        assert_eq!(kept, [false, false, true]);
+        assert_eq!(switched.cues[0].text, "Hello there\n大家好");
+        assert!(!switched.subtitle_dirty);
+        assert!(!Path::new(session.cues[0].wav_path.as_ref().unwrap()).exists());
+
+        let prepared =
+            prepare_dubbing_cue(config.path(), &cue_request(&session.id, 1, "10")).unwrap();
+        assert_eq!(prepared.text, "Thank you");
+
+        let plain = two_line_session(&config);
+        assert!(plain.bilingual.is_none());
+        assert!(set_dubbing_spoken_half(config.path(), &plain.id, SpokenHalf::Upper).is_err());
+    }
+
+    #[test]
+    fn bilingual_sessions_from_older_versions_keep_what_they_read() {
+        let config = TempDir::new().unwrap();
+        let session = bilingual_session(&config);
+        let mut saved = serde_json::to_value(&session).unwrap();
+        saved.as_object_mut().unwrap().remove("bilingual");
+        std::fs::write(
+            session_path(config.path(), &session.id).unwrap(),
+            saved.to_string(),
+        )
+        .unwrap();
+
+        let loaded = get_dubbing_session(config.path(), &session.id).unwrap();
+        assert_eq!(loaded.bilingual.unwrap().spoken, SpokenHalf::Both);
+        assert!(loaded.cues.iter().all(|cue| cue.wav_path.is_some()));
+        let prepared =
+            prepare_dubbing_cue(config.path(), &cue_request(&session.id, 0, "10")).unwrap();
+        assert_eq!(prepared.text, "Hello there\n大家好");
     }
 
     #[test]

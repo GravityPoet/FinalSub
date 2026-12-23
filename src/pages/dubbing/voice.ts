@@ -3,6 +3,7 @@ import type {
   DubbingCue,
   DubbingEngineSelection,
   DubbingRunConfig,
+  DubbingSession,
   TtsModelInfo,
   TtsProviderProfile,
   VoiceProfile,
@@ -74,6 +75,11 @@ export function textLanguage(cues: Pick<DubbingCue, "text">[]): string {
     if (language) votes.set(language, (votes.get(language) ?? 0) + 1);
   }
   return [...votes].sort((left, right) => right[1] - left[1])[0]?.[0] ?? "";
+}
+
+/** 配音要念的语言；双语字幕只看要念的那一半。 */
+export function spokenLanguage({ cues, bilingual }: Pick<DubbingSession, "cues" | "bilingual">): string {
+  return bilingual && bilingual.spoken !== "both" ? bilingual[bilingual.spoken] : textLanguage(cues);
 }
 
 export function readyCloneModel(models: TtsModelInfo[]): TtsModelInfo | null {

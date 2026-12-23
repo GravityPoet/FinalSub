@@ -578,6 +578,9 @@ export interface UpdateDubbingCueRequest {
   voice_id?: string;
 }
 
+/** 双语字幕念哪一半：上面一行、下面一行，或都念 */
+export type SpokenHalf = "upper" | "lower" | "both";
+
 export interface DubbingSession {
   version: number;
   id: string;
@@ -593,6 +596,8 @@ export interface DubbingSession {
   subtitle_dirty: boolean;
   calibration: DubbingRateCalibration;
   calibration_scope: string | null;
+  /** 只有双语字幕才有：上下各是什么语言（分不清时为空），现在念哪一半 */
+  bilingual: { upper: string; lower: string; spoken: SpokenHalf } | null;
 }
 
 export interface DubbingSubtitleWriteResult {
@@ -992,6 +997,10 @@ export async function updateDubbingCue(
   request: UpdateDubbingCueRequest,
 ): Promise<DubbingSession> {
   return invoke("update_dubbing_cue", { request });
+}
+
+export async function setDubbingSpokenHalf(sessionId: string, spoken: SpokenHalf): Promise<DubbingSession> {
+  return invoke("set_dubbing_spoken_half", { sessionId, spoken });
 }
 
 export async function exportDubbingSubtitle(
@@ -1979,6 +1988,15 @@ function mockLogDate(timestamp: string): string {
 
 function createMockDubbingSession(subtitlePath = "<HOME>/Subtitles/demo.srt"): DubbingSession {
   const now = new Date().toISOString();
+  const bilingual = subtitlePath.includes("bilingual");
+  const english = [
+    "Welcome to the FinalSub dubbing workbench.",
+    "This line is longer on purpose, to show what happens when it overruns its slot.",
+    "Local models never upload your text.",
+    "Online services only receive text after you allow them.",
+    "Overlapping subtitles keep their own timing.",
+    "Finally, export a WAV or an MP3.",
+  ];
   const texts = [
     "欢迎来到 FinalSub 配音工作台。",
     "这一行故意更长，用来展示超过时间槽位后的人工确认流程。",
@@ -1997,7 +2015,7 @@ function createMockDubbingSession(subtitlePath = "<HOME>/Subtitles/demo.srt"): D
       index,
       start_ms: 1000 + index * 2600,
       end_ms: 3100 + index * 2600,
-      text,
+      text: bilingual ? `${english[index]}\n${text}` : text,
       status: "pending",
       overlap: index === 3,
       voice_id: null,
@@ -2023,6 +2041,7 @@ function createMockDubbingSession(subtitlePath = "<HOME>/Subtitles/demo.srt"): D
       total_measured_equivalent_ms: 0,
     },
     calibration_scope: null,
+    bilingual: bilingual ? { upper: "en", lower: "zh", spoken: "lower" } : null,
   };
 }
 
@@ -2752,6 +2771,13 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
       };
       return mockDubbingSessionState;
     }
+    case "set_dubbing_spoken_half":
+      mockDubbingSessionState ??= createMockDubbingSession();
+      mockDubbingSessionState = {
+        ...createMockDubbingSession(mockDubbingSessionState.subtitle_path),
+        bilingual: mockDubbingSessionState.bilingual && { ...mockDubbingSessionState.bilingual, spoken: args?.spoken as SpokenHalf },
+      };
+      return mockDubbingSessionState;
     case "export_dubbing_subtitle":
       return String(args?.outputPath ?? "<HOME>/Downloads/demo.finalsub-edited.srt");
     case "write_back_dubbing_subtitle":
