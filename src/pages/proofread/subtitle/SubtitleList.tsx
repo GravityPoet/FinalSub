@@ -99,6 +99,7 @@ const CueRow = memo(function CueRow({ cue, index, isLast, current, bilingual, fa
       className="cue-row"
       data-current={current || undefined}
       data-bilingual={bilingual || undefined}
+      data-timing={editingTime !== null || undefined}
       onClick={(event) => {
         if (!current && !(event.target as HTMLElement).closest('textarea, input, button')) handlers.current.onSelect(index);
       }}
@@ -111,7 +112,7 @@ const CueRow = memo(function CueRow({ cue, index, isLast, current, bilingual, fa
       </button>
 
       {editingTime ? (
-        <div className="cue-time-edit relative z-10 -mr-6 flex w-[116px] flex-col gap-1" onKeyDown={(event) => {
+        <div className="cue-time-edit flex w-[116px] flex-col gap-1" onKeyDown={(event) => {
           if (event.key === 'Enter') commitTime();
           if (event.key === 'Escape') { event.stopPropagation(); setEditingTime(null); }
         }}>

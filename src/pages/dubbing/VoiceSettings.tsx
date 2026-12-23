@@ -8,9 +8,10 @@ import { Notice } from "../../components/ui/Notice";
 import { Segmented } from "../../components/ui/Segmented";
 import { useI18n } from "../../lib/i18n";
 import { languageLabelKey } from "../../lib/languages";
-import { openDialog, type TtsVoice } from "../../lib/tauri";
+import { modelDisplayName, voiceDisplayName } from "../../lib/modelNames";
+import { openDialog, type TtsModelInfo, type TtsVoice } from "../../lib/tauri";
 import { baseName } from "../../lib/files";
-import { pickSource, readyCloneModel, type ResolvedVoice, type VoiceCatalog, type VoiceChoice } from "./voice";
+import { fitLanguage, fluency, pickSource, readyCloneModel, type ResolvedVoice, type VoiceCatalog, type VoiceChoice } from "./voice";
 
 /** 声音多的模型按语言分组，不用在上百个名字里翻。 */
 export function VoiceOptions({ voices }: { voices: TtsVoice[] }) {
@@ -20,7 +21,7 @@ export function VoiceOptions({ voices }: { voices: TtsVoice[] }) {
     for (const voice of voices) byLanguage.set(voice.language, [...(byLanguage.get(voice.language) ?? []), voice]);
     return [...byLanguage];
   }, [voices]);
-  const option = (voice: TtsVoice) => <option key={voice.id} value={voice.id}>{locale === "zh" ? voice.label : voice.label_en || voice.label}</option>;
+  const option = (voice: TtsVoice) => <option key={voice.id} value={voice.id}>{voiceDisplayName(voice, locale)}</option>;
   if (groups.length < 2) return voices.map(option);
   return groups.map(([language, items]) => {
     const key = languageLabelKey(language.split("-")[0]);
@@ -28,19 +29,43 @@ export function VoiceOptions({ voices }: { voices: TtsVoice[] }) {
   });
 }
 
+const AND = { zh: "和", en: " and ", ja: "と" } as const;
+
+/** 声音和要念的语言对不上时提醒一句：有口音只是小字，根本不会说用警示。 */
+export function LanguageNotice({ model, voice, language }: { model: TtsModelInfo; voice: string; language: string }) {
+  const { t, locale } = useI18n();
+  const fit = fluency(model, voice, language);
+  if (fit === "fluent") return null;
+  const name = (code: string) => {
+    const key = languageLabelKey(code.split("-")[0]);
+    return key ? t(key) : code;
+  };
+  return fit === "accent" ? (
+    <p className="field-hint">
+      {t("dubbing.accentHint", { voice: name(model.voices.find(({ id }) => id === voice)?.language ?? ""), language: name(language) })}
+    </p>
+  ) : (
+    <Notice tone="warning">
+      {t("dubbing.cannotSpeak", { model: modelDisplayName(model, locale), known: model.languages.map(name).join(AND[locale]), language: name(language) })}
+    </Notice>
+  );
+}
+
 interface VoiceSettingsProps {
   catalog: VoiceCatalog;
   choice: VoiceChoice;
   resolved: ResolvedVoice;
   onChange: (choice: VoiceChoice) => void;
+  /** 这份字幕的语言，认不出来是空的 */
+  language: string;
   disabled: boolean;
   /** 已经用别的声音生成过的句数，大于 0 时给出重做按钮 */
   redoCount: number;
   onRedo: () => void;
 }
 
-export function VoiceSettings({ catalog, choice, resolved, onChange, disabled, redoCount, onRedo }: VoiceSettingsProps) {
-  const { t } = useI18n();
+export function VoiceSettings({ catalog, choice, resolved, onChange, language, disabled, redoCount, onRedo }: VoiceSettingsProps) {
+  const { t, locale } = useI18n();
   const navigate = useNavigate();
   const { models, providers, profiles } = catalog;
   const { model, provider, profile, problem } = resolved;
@@ -52,9 +77,10 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, disabled, r
   // 窄窗里声音设置在字幕表上方，选好了就收成一行，不挡着字幕
   const [unfolded, setUnfolded] = useState(false);
   const folded = !unfolded && !problem;
+  const spoken = !profile && model && !model.clone_only ? model.voices.find((voice) => voice.id === choice.voice) : undefined;
   const summary = [
-    profile?.name ?? model?.name ?? provider?.name,
-    !profile && model && !model.clone_only && model.voices.find((voice) => voice.id === choice.voice)?.label,
+    profile?.name ?? (model ? modelDisplayName(model, locale) : provider?.name),
+    spoken && voiceDisplayName(spoken, locale),
   ].filter(Boolean).join(" · ");
 
   const chooseReference = async () => {
@@ -86,7 +112,7 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, disabled, r
         htmlFor="dubbing-source"
         hint={provider ? t("dubbing.cloudHint") : model ? t("dubbing.localHint") : undefined}
       >
-        <Select id="dubbing-source" value={choice.source} onChange={(event) => onChange(pickSource(choice, event.target.value, catalog))}>
+        <Select id="dubbing-source" value={choice.source} onChange={(event) => onChange(fitLanguage(pickSource(choice, event.target.value, catalog), catalog, language))}>
           {!choice.source && <option value="">{t("dubbing.chooseSource")}</option>}
           {profiles.length > 0 && (
             <optgroup label={t("nav.voices")}>
@@ -95,7 +121,7 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, disabled, r
           )}
           {(speaking.length > 0 || cloneModel) && (
             <optgroup label={t("dubbing.sourceLocal")}>
-              {speaking.map((item) => <option key={item.id} value={`local:${item.id}`}>{item.name}</option>)}
+              {speaking.map((item) => <option key={item.id} value={`local:${item.id}`}>{modelDisplayName(item, locale)}</option>)}
               {cloneModel && <option value={`local:${cloneModel.id}`}>{t("dubbing.sourceReference")}</option>}
             </optgroup>
           )}
@@ -120,6 +146,8 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, disabled, r
           </Select>
         </Field>
       )}
+
+      {model && <LanguageNotice model={model} voice={resolved.voice} language={language} />}
 
       {!profile && provider && (
         <Field label={t("dubbing.voiceId")} htmlFor="dubbing-voice" hint={provider.protocol === "edge-tts" ? t("dubbing.edgeFallbackTip") : undefined}>

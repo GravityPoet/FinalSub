@@ -16,7 +16,7 @@ import {
 } from "../lib/tauri";
 import { DubbingStart } from "./dubbing/DubbingStart";
 import { DubbingWorkbench } from "./dubbing/DubbingWorkbench";
-import { NO_VOICE, choiceFromConfig, defaultChoice, pickSource, type VoiceCatalog, type VoiceChoice } from "./dubbing/voice";
+import { NO_VOICE, choiceFromConfig, defaultChoice, fitLanguage, pickSource, textLanguage, type VoiceCatalog, type VoiceChoice } from "./dubbing/voice";
 
 const LAST_SESSION_KEY = "finalsub:last-dubbing-session";
 
@@ -57,7 +57,9 @@ export default function DubbingPage() {
   const show = useCallback((next: DubbingSession, voices: VoiceCatalog) => {
     setError("");
     setSession(next);
-    if (next.last_config) setChoice(choiceFromConfig(next.last_config, voices));
+    const config = next.last_config;
+    // 新字幕接着用上次的声音，除非它不会说这种语言
+    setChoice((current) => (config ? choiceFromConfig(config, voices) : fitLanguage(current, voices, textLanguage(next.cues))));
     localStorage.setItem(LAST_SESSION_KEY, next.id);
   }, []);
 

@@ -12,6 +12,7 @@ import { Segmented } from "../../components/ui/Segmented";
 import { useToast } from "../../components/ui/Toast";
 import { baseName } from "../../lib/files";
 import { useI18n } from "../../lib/i18n";
+import { voiceDisplayName } from "../../lib/modelNames";
 import { awaitsDubbingReview } from "../../lib/stages";
 import { useTaskFeed } from "../../lib/taskFeed";
 import {
@@ -38,7 +39,7 @@ import { DubbingCueRow, type CueRowHandlers } from "./DubbingCueRow";
 import { VoiceOptions, VoiceSettings } from "./VoiceSettings";
 import { exportPath, isQueueSubtitle, sessionName } from "./session";
 import { useDubAudio } from "./useDubAudio";
-import { madeWith, numSteps, ownVoice, resolveVoice, type VoiceCatalog, type VoiceChoice } from "./voice";
+import { madeWith, numSteps, ownVoice, resolveVoice, textLanguage, type VoiceCatalog, type VoiceChoice } from "./voice";
 
 const WINDOW_STEP = 150;
 
@@ -75,7 +76,7 @@ interface DubbingWorkbenchProps {
 }
 
 export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice, active, onBack, onRestart, busyRef }: DubbingWorkbenchProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const navigate = useNavigate();
   const { showToast } = useToast();
   const { tasks, apply } = useTaskFeed();
@@ -97,6 +98,7 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
   const skipScroll = useRef(false);
 
   const resolved = useMemo(() => resolveVoice(choice, catalog), [catalog, choice]);
+  const language = useMemo(() => textLanguage(cues), [cues]);
   const counts = useMemo(() => Object.fromEntries(
     (Object.keys(MATCHES) as CueFilter[]).map((key) => [key, cues.filter(MATCHES[key]).length]),
   ) as Record<CueFilter, number>, [cues]);
@@ -244,10 +246,10 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
 
   const voiceName = useCallback((cue: DubbingCue) => {
     const id = ownVoice(cue, resolved, catalog);
-    return catalog.profiles.find((profile) => id && profile.cloud_voice_id === id)?.name
-      ?? resolved.model?.voices.find((voice) => voice.id === id)?.label
-      ?? id;
-  }, [catalog, resolved]);
+    const own = catalog.profiles.find((profile) => id && profile.cloud_voice_id === id);
+    const builtIn = resolved.model?.voices.find((voice) => voice.id === id);
+    return own?.name ?? (builtIn ? voiceDisplayName(builtIn, locale) : id);
+  }, [catalog, resolved, locale]);
 
   const handlers = useRef<CueRowHandlers>(null!);
   handlers.current = {
@@ -485,6 +487,7 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
               choice={choice}
               resolved={resolved}
               onChange={onChoice}
+              language={language}
               disabled={locked}
               redoCount={redoable.length}
               onRedo={() => void generate(redoable)}

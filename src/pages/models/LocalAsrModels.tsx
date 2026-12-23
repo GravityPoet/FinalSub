@@ -76,7 +76,7 @@ export function LocalAsrModels({ local }: { local: LocalModels }) {
         return (
           <ModelRow
             key={model.id}
-            name={model.name.replace(/（[^）]*）$/, "")}
+            name={model.name}
             summary={best ? t(best) : model.description}
             sizeMb={model.size_mb}
             installed={installed}

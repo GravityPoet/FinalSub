@@ -8,7 +8,7 @@ import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
 import { useI18n, type TranslationKey } from "../../lib/i18n";
 import { engineLabel, formatWhen, languageLabelKey } from "../../lib/languages";
-import { STAGE_ICONS, awaitsDubbingReview, awaitsSubtitleReview, reviewRoute, taskOutputs } from "../../lib/stages";
+import { STAGE_ICONS, awaitsDubbingReview, awaitsSubtitleReview, reviewRoute, taskOutputs, taskProgressText } from "../../lib/stages";
 import type { Task } from "../../lib/tauri";
 
 export interface TaskActions {
@@ -101,7 +101,7 @@ export function TaskRow({ task, expanded, onToggle, selecting, selected, onSelec
     : task.status === "error"
       ? (task.error || task.status_message).split("\n")[0]
       : task.status === "running"
-        ? task.status_message
+        ? taskProgressText(task, t, locale)
         : [t(`tasks.status.${task.status}` as TranslationKey), formatWhen(task.updated_at || task.created_at, locale)].join(" · ");
 
   const main: ReactNode = waiting && (awaitsSubtitleReview(task) || task.pipeline?.dubbing_session_id) ? (

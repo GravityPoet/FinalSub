@@ -93,7 +93,7 @@ export function engineLabel(id: string, t: Translate): string {
   return typeof name === "string" ? name : t(name.key);
 }
 
-export function stripMarkdownSummary(raw: string, maxLen = 120): string {
+function plainSummary(raw: string, maxLen: number): string {
   const plain = raw
     .replace(/```[\s\S]*?```/g, " ")
     .replace(/`([^`]+)`/g, "$1")
@@ -105,6 +105,14 @@ export function stripMarkdownSummary(raw: string, maxLen = 120): string {
     .replace(/\s+/g, " ")
     .trim();
   return plain.length > maxLen ? `${plain.slice(0, maxLen)}…` : plain;
+}
+
+/** 发布说明里中英文各有一大段：只取界面语言那段开头的介绍，认不出就从头截。 */
+export function releaseSummary(notes: string, locale: string, maxLen: number): string {
+  const heading = locale === "zh" ? "中文" : "English";
+  const section = notes.split(/^##[ \t]+/m).find((part) => part.startsWith(heading));
+  const intro = section?.split(/\r?\n/).slice(1).find((line) => line.trim());
+  return plainSummary(intro ?? notes, maxLen);
 }
 
 /** 和访达一样按 1000 进位 */

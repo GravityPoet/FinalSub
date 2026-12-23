@@ -16,7 +16,7 @@ function isTheme(value: string | null): value is Theme {
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => {
     const saved = localStorage.getItem("finalsub-theme");
-    return isTheme(saved) ? saved : "dark"; // dark-first
+    return isTheme(saved) ? saved : "light"; // 没选过就用日间
   });
 
   const setTheme = (newTheme: Theme) => {

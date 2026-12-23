@@ -4,13 +4,13 @@ import { Button } from "../../components/ui/Button";
 import { Row } from "../../components/ui/Field";
 import { Progress } from "../../components/ui/Progress";
 import { useI18n } from "../../lib/i18n";
-import { stripMarkdownSummary } from "../../lib/languages";
+import { releaseSummary } from "../../lib/languages";
 import { checkForUpdate, downloadAndInstallUpdate, getAppInfo, openUrl, type AppUpdateEvent, type UpdateInfo } from "../../lib/tauri";
 import { reasonText } from "../../lib/useProblem";
 
 /** 现在是哪个版本、有没有新的；有就在这里直接装。 */
 export function UpdateRow() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [version, setVersion] = useState("");
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [checking, setChecking] = useState(false);
@@ -61,7 +61,7 @@ export function UpdateRow() {
       ) : update ? (
         <>
           <span className="font-medium text-text-primary">{t("settings.updateAvailable", { version: update.latest_version })}</span>
-          {update.body && <span className="block">{stripMarkdownSummary(update.body, 120)}</span>}
+          {update.body && <span className="block">{releaseSummary(update.body, locale, 120)}</span>}
           {downloaded !== null && <Progress className="mt-2" label={t("home.updateDownloadProgress")} value={downloaded} />}
         </>
       ) : undefined}

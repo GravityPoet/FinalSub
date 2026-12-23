@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from "react";
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect } from "react";
 import { getSettings } from "./tauri";
 
 const zh = {
@@ -461,6 +461,7 @@ const zh = {
   "home.blockNoService": "没选翻译服务",
   "home.translationServiceNone": "还没选翻译服务，做到翻译这一步会失败。",
   "home.chooseService": "去选一个",
+  "home.blockDubLanguage": "不会说{language}",
 
   // TasksPage
   "tasks.title": "任务队列",
@@ -672,9 +673,9 @@ const zh = {
   "translation.batchSize": "每次翻几行",
   "translation.concurrency": "同时发几个请求",
   "translation.requestInterval": "两次请求隔多久（毫秒）",
-  "translation.enableProxy": "翻译时走代理",
+  "translation.enableProxy": "使用代理",
   "translation.proxyUrl": "代理地址",
-  "translation.proxyHint": "支持 http:// 和 https:// 地址。",
+  "translation.proxyHint": "翻译、云端听写和下载模型时都走它。支持 http:// 和 https:// 地址。",
   "translation.proxyTest": "测试",
   "translation.proxyTesting": "测试中…",
   "translation.proxyMissing": "请先填写代理地址",
@@ -1575,6 +1576,8 @@ const zh = {
   "dubbing.referenceTextLabel": "录音里说了什么",
   "dubbing.lines": "{count} 句",
   "dubbing.redoAll": "用现在的声音重做 {count} 句",
+  "dubbing.accentHint": "这是{voice}音色，念{language}可能有口音。",
+  "dubbing.cannotSpeak": "{model} 只会说{known}，念不了{language}。请换成会说{language}的在线服务。",
   "merge.opacityLabel": "不透明度",
   "merge.audioTrackCount": "{count} 条音轨",
   "merge.anchor.1": "左下",
@@ -2117,6 +2120,7 @@ const en = {
   "home.blockNoService": "No service chosen",
   "home.translationServiceNone": "No translation service is chosen yet, so the task will fail at the translation step.",
   "home.chooseService": "Choose one",
+  "home.blockDubLanguage": "Can’t speak {language}",
 
   // TasksPage
   "tasks.title": "Queue",
@@ -2328,9 +2332,9 @@ const en = {
   "translation.batchSize": "Lines per request",
   "translation.concurrency": "Requests at once",
   "translation.requestInterval": "Pause between requests (ms)",
-  "translation.enableProxy": "Use a proxy for translation",
+  "translation.enableProxy": "Use a proxy",
   "translation.proxyUrl": "Proxy URL",
-  "translation.proxyHint": "Works with http:// and https:// addresses.",
+  "translation.proxyHint": "Used for translation, cloud transcription, and model downloads. Works with http:// and https:// addresses.",
   "translation.proxyTest": "Test",
   "translation.proxyTesting": "Testing…",
   "translation.proxyMissing": "Enter the proxy address first",
@@ -3231,6 +3235,8 @@ const en = {
   "dubbing.referenceTextLabel": "What the Recording Says",
   "dubbing.lines": "{count}",
   "dubbing.redoAll": "Redo {count} Lines with This Voice",
+  "dubbing.accentHint": "This is a {voice} voice, so its {language} may have an accent.",
+  "dubbing.cannotSpeak": "{model} only speaks {known}, so it can’t read {language}. Choose an online service that speaks {language}.",
   "merge.opacityLabel": "Opacity",
   "merge.audioTrackCount": "{count} tracks",
   "merge.anchor.1": "Bottom left",
@@ -3626,7 +3632,7 @@ const ja: Record<keyof typeof zh, string> = {
   "translation.batchSize": "1 回に送る行数",
   "translation.concurrency": "同時リクエスト数",
   "translation.requestInterval": "リクエストの間隔（ミリ秒）",
-  "translation.enableProxy": "翻訳にプロキシを使う",
+  "translation.enableProxy": "プロキシを使う",
   "translation.proxyTest": "テスト",
   "translation.proxyTesting": "テスト中…",
   "translation.proxyMissing": "先にプロキシのアドレスを入力してください",
@@ -3882,6 +3888,7 @@ const ja: Record<keyof typeof zh, string> = {
   "home.blockNoService": "サービス未選択",
   "home.translationServiceNone": "翻訳サービスが未選択のため、翻訳の段階で失敗します。",
   "home.chooseService": "選択する",
+  "home.blockDubLanguage": "{language}に非対応",
   "tasks.status.all": "すべて",
   "tasks.status.running": "実行中",
   "tasks.status.completed": "完了",
@@ -3985,7 +3992,7 @@ const ja: Record<keyof typeof zh, string> = {
   "translation.userPromptPlaceholder": "例：次の {source} 字幕を {target} へ翻訳してください：\n{text}",
   "translation.promptTokensHint": "{source}、{target}、{text} は原文の言語、訳文の言語、字幕本文を表します。{text} がない場合、本文は末尾に追加されます。",
   "translation.proxyUrl": "プロキシ URL",
-  "translation.proxyHint": "http:// と https:// に対応しています。",
+  "translation.proxyHint": "翻訳、クラウド文字起こし、モデルのダウンロードで使います。http:// と https:// に対応しています。",
   "translation.modelPlaceholder": "例：gpt-4o-mini",
   "translation.keyPlaceholder": "ここに貼り付け",
   "translation.hideKey": "隠す",
@@ -4858,6 +4865,8 @@ const ja: Record<keyof typeof zh, string> = {
   "dubbing.referenceTextLabel": "録音で話している内容",
   "dubbing.lines": "{count} 行",
   "dubbing.redoAll": "この声で {count} 行を作り直す",
+  "dubbing.accentHint": "{voice}の音色なので、{language}には訛りが出ることがあります。",
+  "dubbing.cannotSpeak": "{model} が話せるのは{known}だけで、{language}は読み上げられません。{language}に対応したオンラインサービスを選んでください。",
   "merge.opacityLabel": "不透明度",
   "merge.audioTrackCount": "{count} トラック",
   "merge.anchor.1": "左下",
@@ -4966,6 +4975,11 @@ const I18nContext = createContext<I18nContextProps | undefined>(undefined);
 
 export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [locale, setLocale] = useState<Locale>(() => detectSystemLocale());
+
+  // 读屏软件的嗓音、汉字用哪国字形、按语言走的样式都看这个标记
+  useLayoutEffect(() => {
+    document.documentElement.lang = locale === "zh" ? "zh-CN" : locale;
+  }, [locale]);
 
   const loadLang = () => {
     getSettings()

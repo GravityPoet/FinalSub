@@ -1,5 +1,5 @@
 import { AudioLines, Captions, Clapperboard, FileVideo, Languages, type LucideIcon } from "lucide-react";
-import type { TranslationKey } from "./i18n";
+import type { Locale, TranslationKey } from "./i18n";
 import type { PipelineStageKind, Task } from "./tauri";
 
 /** 颜色语义：同一种产物在侧栏、首页轨道、队列进度和工作台里始终是同一个颜色。 */
@@ -59,6 +59,13 @@ export function railStages(task: Task): RailStage[] {
     progress: state === "done" || state === "review" ? 1 : task.progress,
     message: task.status_message,
   }];
+}
+
+/** 任务此刻在做什么。后端的进度说明只有中文，其他语言界面按阶段和百分比说。 */
+export function taskProgressText(task: Task, t: (key: TranslationKey) => string, locale: Locale): string {
+  if (locale === "zh") return task.status_message;
+  const stage = task.status === "running" ? railStages(task).find((item) => item.state === "running") : undefined;
+  return stage ? `${t(stage.label)} ${Math.round(stage.progress * 100)}%` : t(`tasks.status.${task.status}` as TranslationKey);
 }
 
 /** 停在字幕校对关卡（没有流水线的旧任务也走校对页）。 */

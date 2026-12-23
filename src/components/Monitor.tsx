@@ -88,7 +88,7 @@ export function Monitor({ path, name, kind, metadata, active, dragActive, style,
 
   return (
     <div className={`monitor-deck ${dragActive ? "monitor-drop" : ""}`}>
-      <div className={`monitor ${path ? "" : "monitor-empty"}`}>
+      <div className={`monitor ${path ? "" : "monitor-empty"}`} data-picture={playable || undefined}>
         <div className="monitor-frame" style={{ "--frame-ratio": ratio } as CSSProperties}>
           {url && (
             <video

@@ -42,6 +42,40 @@ export const NO_VOICE: VoiceChoice = {
   source: "", voice: "", speed: 1, referenceAudio: "", referenceText: "", quality: "standard", concurrency: 1,
 };
 
+const sameLanguage = (left: string, right: string) => left.split("-")[0] === right.split("-")[0];
+
+/** 声音说不说得了要念的语言：说得顺 | 有口音 | 模型根本不会。还不知道念什么时不下结论。 */
+export function fluency(model: TtsModelInfo, voiceId: string, language: string): "fluent" | "accent" | "cannot" {
+  if (!language || language === "auto") return "fluent";
+  if (!model.languages.some((item) => sameLanguage(item, language))) return "cannot";
+  const voice = model.voices.find(({ id }) => id === voiceId);
+  return voice && !sameLanguage(voice.language, language) ? "accent" : "fluent";
+}
+
+/** 本机模型里该用谁来念：原来的会说就不动，否则换成会说这种语言的，都不会才用模型的默认音色。 */
+export function voiceFor(model: TtsModelInfo, language: string, current = ""): string {
+  const speakers = model.voices.filter((voice) => sameLanguage(voice.language, language)).map(({ id }) => id);
+  const usable = speakers.length > 0 ? speakers : model.voices.map(({ id }) => id);
+  return [current, model.default_voice_id].find((id) => usable.includes(id)) ?? usable[0] ?? model.default_voice_id;
+}
+
+const SCRIPTS: ReadonlyArray<readonly [language: string, letters: RegExp]> = [
+  ["ja", /[\u3040-\u30ff]/],
+  ["ko", /[\uac00-\ud7af]/],
+  ["zh", /[\u3400-\u9fff]/],
+  ["en", /[a-z]/i],
+];
+
+/** 字幕是哪种语言，按文字认，多数说了算；拉丁字母的先当英文，认不出就空着。 */
+export function textLanguage(cues: Pick<DubbingCue, "text">[]): string {
+  const votes = new Map<string, number>();
+  for (const { text } of cues.slice(0, 200)) {
+    const language = SCRIPTS.find(([, letters]) => letters.test(text))?.[0];
+    if (language) votes.set(language, (votes.get(language) ?? 0) + 1);
+  }
+  return [...votes].sort((left, right) => right[1] - left[1])[0]?.[0] ?? "";
+}
+
 export function readyCloneModel(models: TtsModelInfo[]): TtsModelInfo | null {
   return models.find((model) => model.status === "ready" && model.clone_only) ?? null;
 }
@@ -64,6 +98,12 @@ export function pickSource(choice: VoiceChoice, source: string, { models, provid
     ? models.find((model) => model.id === id)?.default_voice_id
     : source.startsWith("cloud:") ? providers.find((provider) => provider.id === id)?.voice : "";
   return { ...choice, source, voice: voice ?? "" };
+}
+
+/** 本机模型的音色要会说这份字幕的语言；我的音色和在线服务不动。 */
+export function fitLanguage(choice: VoiceChoice, { models }: VoiceCatalog, language: string): VoiceChoice {
+  const model = models.find((item) => !item.clone_only && choice.source === `local:${item.id}`);
+  return model ? { ...choice, voice: voiceFor(model, language, choice.voice) } : choice;
 }
 
 /** 重新打开一次配音时，恢复上次用的声音。 */

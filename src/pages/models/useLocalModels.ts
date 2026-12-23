@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useToast } from "../../components/ui/Toast";
 import { useI18n } from "../../lib/i18n";
+import { modelDisplayName } from "../../lib/modelNames";
 import {
   cancelModelDownload,
   cancelTtsModelDownload,
@@ -31,7 +32,7 @@ const pickOne = (selected: string | string[] | null) => Array.isArray(selected) 
 
 /** 本机上的听写模型和配音模型：扫描、下载、导入、删除都在这里，两张列表和左侧的数量共用。 */
 export function useLocalModels() {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { showToast } = useToast();
   const [asr, setAsr] = useState<AsrModelInfo[]>([]);
   const [tts, setTts] = useState<TtsModelInfo[]>([]);
@@ -50,14 +51,15 @@ export function useLocalModels() {
   const refresh = useCallback(async () => {
     setScanning(true);
     const [asrModels, ttsModels, storage] = await Promise.allSettled([scanModels(), listTtsModels(), getStorageLayout()]);
-    if (asrModels.status === "fulfilled") setAsr(asrModels.value.filter((model) => !["custom-command", "cloud-asr"].includes(model.engine_id)));
-    if (ttsModels.status === "fulfilled") setTts(ttsModels.value);
+    const named = <M extends { id: string; name: string }>(models: M[]) => models.map((model) => ({ ...model, name: modelDisplayName(model, locale) }));
+    if (asrModels.status === "fulfilled") setAsr(named(asrModels.value.filter((model) => !["custom-command", "cloud-asr"].includes(model.engine_id))));
+    if (ttsModels.status === "fulfilled") setTts(named(ttsModels.value));
     if (storage.status === "fulfilled") setLayout(storage.value);
     const failed = [asrModels, ttsModels].find((result) => result.status === "rejected");
     if (failed) setError(t("models.scanFailed", { error: reasonText(failed.reason) }));
     setScanning(false);
     setReady(true);
-  }, [t]);
+  }, [t, locale]);
   useEffect(() => { void refresh(); }, [refresh]);
 
   useTauriEvent<ModelDownloadProgress>("model-download-updated", (progress) => {

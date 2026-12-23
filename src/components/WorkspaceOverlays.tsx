@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useComposeActivity } from "../lib/composeActivity";
 import { type TranslationKey, useI18n } from "../lib/i18n";
-import { awaitsDubbingReview, awaitsSubtitleReview, reviewRoute, type StageTone } from "../lib/stages";
+import { awaitsDubbingReview, awaitsSubtitleReview, reviewRoute, taskProgressText, type StageTone } from "../lib/stages";
 import { useTaskFeed } from "../lib/taskFeed";
 import { useDialogFocus } from "../lib/useDialogFocus";
 import { surgeLight } from "./LightField";
@@ -206,7 +206,7 @@ const STATUS_TONES: Record<string, string> = { done: "success", error: "danger",
 
 export function ActivityCenter() {
   const composeActivity = useComposeActivity();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const navigate = useNavigate();
   const { tasks } = useTaskFeed();
   const [open, setOpen] = useState(false);
@@ -294,7 +294,7 @@ export function ActivityCenter() {
               <span className="nav-icon"><span className="status-dot" data-tone={STATUS_TONES[task.status]} /></span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate font-medium">{task.media_name}</span>
-                <span className="block truncate text-xs text-text-tertiary">{task.status_message}</span>
+                <span className="block truncate text-xs text-text-tertiary">{taskProgressText(task, t, locale)}</span>
               </span>
               {task.status === "review"
                 ? <span className="tag" data-tone="warning">{t("activity.handle")}</span>

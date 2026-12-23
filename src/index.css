@@ -23,7 +23,7 @@
   --color-surface-raised: #f1f1f3;
   --color-surface-overlay: #e6e6ea;
   --color-field: #ffffff;
-  --color-lane: #ededf0;
+  --color-lane: #f5f5f8;
   --color-monitor: #ffffff;
   --scene: linear-gradient(160deg, #b4bfd2, #8a96ad);
 
@@ -379,6 +379,12 @@ summary::-webkit-details-marker {
      弹层会被旁边的面板盖住，身后的模糊也会失效 */
   .app-content .sheet {
     animation: sheet-enter var(--duration-spring) var(--spring) backwards;
+  }
+
+  /* 多栏页面由整个工作区一起升起，里面的面板不再各升各的：滚动区里的面板往下偏一点
+     就会顶出滚动条，系统设成“始终显示滚动条”时，每次切页左栏都会先窄一截再弹回去 */
+  :is(.workbench, .split) .sheet {
+    animation: none;
   }
 
   /* 直接写在玻璃上的次要文字要比实底上更重，身后的光怎么变都读得清 */
@@ -739,7 +745,7 @@ summary::-webkit-details-marker {
     height: 100%;
     min-height: 0;
     gap: var(--gutter);
-    animation: page-enter 240ms ease-out backwards;
+    animation: page-enter 240ms ease-out backwards, sheet-enter var(--duration-spring) var(--spring) backwards;
   }
 
   .workbench-main {
@@ -843,7 +849,7 @@ summary::-webkit-details-marker {
     height: 100%;
     min-height: 0;
     gap: var(--gutter);
-    animation: page-enter 240ms ease-out backwards;
+    animation: page-enter 240ms ease-out backwards, sheet-enter var(--duration-spring) var(--spring) backwards;
   }
 
   .split-list {
@@ -2300,6 +2306,16 @@ summary::-webkit-details-marker {
     box-shadow: none;
   }
 
+  /* 日间画面区是白的，画面顶着边、两侧又露白会像没对齐：四周留一圈白，像照片放在白卡纸上 */
+  html:not(.dark) .monitor-deck > .monitor[data-picture] {
+    padding: 12px 12px 2px;
+  }
+
+  html:not(.dark) .monitor-deck > .monitor[data-picture] video {
+    border-radius: var(--radius-lg);
+    box-shadow: 0 0 0 1px var(--color-border-subtle);
+  }
+
   .monitor-controls {
     display: flex;
     height: 38px;
@@ -2323,6 +2339,11 @@ summary::-webkit-details-marker {
     border-top: 1px solid var(--color-border-subtle);
   }
 
+  /* 外文的轨道名更长，要能整个显示 */
+  .track:where(:not(:lang(zh))) {
+    grid-template-columns: 178px minmax(0, 1fr);
+  }
+
   .tracks > .track:first-child {
     border-top: 0;
   }
@@ -2339,7 +2360,7 @@ summary::-webkit-details-marker {
   }
 
   .track[data-selected="true"] > .track-head {
-    background: color-mix(in srgb, var(--color-text-primary) 9%, transparent);
+    background: color-mix(in srgb, var(--stage) 11%, transparent);
   }
 
   .track-lane {
@@ -2748,23 +2769,30 @@ summary::-webkit-details-marker {
     container: cues / inline-size;
   }
 
-  /* 放不下文字时只留图标，名字在悬停提示里；外文词长，提早收 */
+  /* 放不下文字时只留图标，名字在悬停提示里；各语言的字长不同，收起的时机也不同 */
   @container tools (max-width: 540px) {
     .tool-label {
       display: none;
     }
   }
 
-  @container tools (max-width: 760px) {
-    .tool-label:not(:lang(zh)) {
+  @container tools (max-width: 556px) {
+    .tool-label:lang(ja) {
+      display: none;
+    }
+  }
+
+  @container tools (max-width: 644px) {
+    .tool-label:lang(en) {
       display: none;
     }
   }
 
   .cue-row {
+    --cue-time-width: 88px;
     position: relative;
     display: grid;
-    grid-template-columns: 34px 88px minmax(0, 1fr) 30px;
+    grid-template-columns: 34px var(--cue-time-width) minmax(0, 1fr) 30px;
     align-items: start;
     gap: 4px 8px;
     border-bottom: 1px solid var(--color-border-subtle);
@@ -2773,7 +2801,12 @@ summary::-webkit-details-marker {
   }
 
   .cue-row[data-bilingual="true"] {
-    grid-template-columns: 34px 88px minmax(0, 1fr) minmax(0, 1fr) 30px;
+    grid-template-columns: 34px var(--cue-time-width) minmax(0, 1fr) minmax(0, 1fr) 30px;
+  }
+
+  /* 改时间的输入框比平时的时间宽，这一列要让出来，不能压在字幕上 */
+  .cue-row[data-timing="true"] {
+    --cue-time-width: 116px;
   }
 
   /* 双语时要改的多半是译文，原文退后一档 */
@@ -2783,7 +2816,9 @@ summary::-webkit-details-marker {
 
   @container cues (max-width: 760px) {
     .cue-row[data-bilingual="true"] {
-      grid-template-columns: 34px 88px minmax(0, 1fr) 30px;
+      grid-template-columns: 34px var(--cue-time-width) minmax(0, 1fr) 30px;
+      /* 左边变高时只撑下面一行，原文和译文始终挨着 */
+      grid-template-rows: auto 1fr;
       row-gap: 0;
     }
 
