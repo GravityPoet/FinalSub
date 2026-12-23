@@ -12,20 +12,16 @@
     <a href="#quick-start"><img src="https://img.shields.io/badge/macOS_12%2B-Apple_Silicon-111827?style=flat-square&logo=apple&logoColor=white" alt="macOS 12+ Apple Silicon" /></a>
   </p>
   <p>
-    <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download v1.0.15 for macOS (Apple Silicon)</strong></a>
+    <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download v1.0.17 for macOS (Apple Silicon)</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#sponsor-finalsub"><strong>☕ Sponsor &amp; Priority Support</strong></a>
   </p>
 </div>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/proofread-en-dark.webp" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/proofread-en-light.webp" />
-    <img src="./docs/screenshots/proofread-en-dark.webp" alt="FinalSub bilingual subtitle proofread workbench with synced video player" width="100%" />
-  </picture>
+  <img src="./docs/screenshots/home-en-light.webp" alt="FinalSub New Task screen: a video preview above five tracks for source, subtitles, translation, dubbing, and final video, with settings for the selected track on the right" width="100%" />
   <br />
-  <em>Timeline-linked bilingual proofread workbench — real-time video sync, millisecond cue editing, and automated quality review.</em>
+  <em>One source, five tracks: switch on the subtitles, translation, dubbing, or final video you need.</em>
 </p>
 
 ---
@@ -34,12 +30,12 @@
 
 Subtitling and dubbing videos today forces an ugly trade-off. Online SaaS studios charge per minute and demand you upload unreleased footage to third-party servers, while open-source scripts trap you in Python, Conda, CMake, and FFmpeg dependency hell—still leaving you juggling four separate apps from transcription to final render.
 
-**FinalSub collapses the entire post-production chain into one ~45 MB native desktop app.** Bundled `Whisper.cpp` (Metal GPU) and static `FFmpeg` sidecars let you transcribe, translate, proofread, dub, and export on your own machine—offline once models are ready, with opt-in cloud engines whenever you need them.
+**FinalSub collapses the entire post-production chain into one native desktop app with a ~48 MB download.** Bundled `Whisper.cpp` (Metal GPU) and static `FFmpeg` sidecars let you transcribe, translate, proofread, dub, and export on your own machine—offline once models are ready, with opt-in cloud engines whenever you need them.
 
 | What Matters | FinalSub | DIY CLI & Python Scripts | Online SaaS Subtitle Tools |
 | :--- | :--- | :--- | :--- |
 | **Ongoing Cost** | **Free app; zero local API metering** (use local GPU + Ollama; pay only for optional cloud APIs you choose) | Free code, high maintenance & debugging time | Recurring monthly subscriptions & per-minute overage fees |
-| **Setup Friction** | **Unzip, approve once, run** (bundled `whisper-cli`, `ffmpeg`, Silero VAD; signed in-app updates) | Install Python, Conda, Homebrew, FFmpeg, model loaders | Fast start, locked into browser uploads & exports |
+| **Setup Friction** | **Drag to Applications, approve once, run** (bundled `whisper-cli`, `ffmpeg`, Silero VAD; signed in-app updates) | Install Python, Conda, Homebrew, FFmpeg, model loaders | Fast start, locked into browser uploads & exports |
 | **Data Privacy** | **Local-first on your Mac**; cloud ASR/TTS require explicit upload consent | Local if configured right | Footage uploaded to external servers by default |
 | **Subtitle Reliability** | **JSON-locked batches + multi-glossary hints + targeted partial retries** | Frequent line drops, timestamp drift, manual SRT fixes | Varies; limited glossary control on lower tiers |
 | **Workflow Scope** | **One app:** ASR → Translation → Proofread → AI Dubbing → FFmpeg Export | Stitched across 3–5 separate scripts & video editors | Often splits translation, voice cloning, and video rendering into separate add-ons |
@@ -59,40 +55,40 @@ Subtitling and dubbing videos today forces an ugly trade-off. Online SaaS studio
 ### 3. Resumable AI Dubbing & Studio FFmpeg Composition
 **Go from raw footage—or an existing subtitle file—to a dubbed, styled video master in one queue.** Generate and align up to 10,000 cues per resumable session with per-line voice overrides, reusable `.svoice` voice profiles, and automatic `atempo` timing fit (flagging cues over 1.5× for review). Export directly through bundled static FFmpeg with **sidechain auto-ducking** under voiceovers, visual ASS subtitle style presets, lossless soft-muxed `MKV` or hard-burned `MP4`, VideoToolbox hardware H.264 with automatic CPU fallback, idle-sleep prevention, and optional human review gates before dubbing or final render.
 
-| New Task Studio | Resumable AI Dubbing Workbench |
+| Video-Linked Bilingual Proofreading | Resumable Line-by-Line AI Dubbing |
 | :---: | :---: |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/home-en-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/home-en-light.webp" /><img src="./docs/screenshots/home-en-dark.webp" alt="FinalSub New Task studio with 3-step deliverable workflow" width="100%" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/dubbing-en-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/dubbing-en-light.webp" /><img src="./docs/screenshots/dubbing-en-dark.webp" alt="FinalSub AI Dubbing workbench with synced video reference and cue timing alignment" width="100%" /></picture> |
-| *3-step deliverable workflow with local ASR readiness and one-click preview.* | *Per-line synthesis, timing-slot alignment, voice overrides, and linked video preview.* |
+| <img src="./docs/screenshots/proofread-en-light.webp" alt="FinalSub proofreading screen: source and translation edited line by line, with the synced picture and subtitle checks on the right" width="100%" /> | <img src="./docs/screenshots/dubbing-en-light.webp" alt="FinalSub dubbing workbench: each line shows how long it takes to speak, a line that runs over offers to speed up, with the synced picture and voice settings on the right" width="100%" /> |
+| *Edit source and translation side by side while the picture follows; lines that are too long or too fast to read are flagged for you.* | *See how long every line takes to speak, fix the ones that run over, and give any single line its own voice.* |
 
 ---
 
 ## Quick Start
 
-**Prerequisites:** macOS 12+ on Apple Silicon (`arm64`), ~45 MB disk space for the app, plus disk space for the local models you choose. No Python, Conda, or Homebrew required for bundled native engines (optional `uv` only if you enable Parakeet MLX V2).
+**Prerequisites:** macOS 12+ on Apple Silicon (`arm64`), a ~48 MB download that takes about 280 MB once installed, plus disk space for the local models you choose. No Python, Conda, or Homebrew required for bundled native engines (optional `uv` only if you enable Parakeet MLX V2).
 
-1. **Download & verify integrity** — grab `FinalSub-1.0.15-macos-arm64-self-signed.dmg` and its matching `.sha256` file from the [Latest Release](https://github.com/GravityPoet/FinalSub/releases/latest), then verify in Terminal:
+1. **Download & verify integrity** — grab `FinalSub-1.0.17-macos-arm64-self-signed.dmg` and its matching `.sha256` file from the [Latest Release](https://github.com/GravityPoet/FinalSub/releases/latest), then verify in Terminal:
 
 ```bash
 cd ~/Downloads
-shasum -a 256 -c FinalSub-1.0.15-macos-arm64-self-signed.dmg.sha256
+shasum -a 256 -c FinalSub-1.0.17-macos-arm64-self-signed.dmg.sha256
 ```
 
 Expected output:
 
 ```text
-FinalSub-1.0.15-macos-arm64-self-signed.dmg: OK
+FinalSub-1.0.17-macos-arm64-self-signed.dmg: OK
 ```
 
 2. **Install & approve once** — open the DMG, drag `FinalSub.app` into `/Applications`, and launch it. Because Apple Developer ID notarization is pending, macOS prompts once per fresh DMG install: click **Open Anyway** under **System Settings → Privacy & Security → Security** (full steps & pinned certificate fingerprint in [Self-Signed macOS Install Guide](./docs/macos-self-signed-install.md)). Starting with v1.0.12, future releases update inside the app via signed **Install & Restart**.
-3. **Run your first project** — drop a video, audio, or subtitle file into FinalSub, choose **Generate & Translate** (or **Generate Only** / **Translate Only**), pick your languages and models, and click **Start processing**.
+3. **Run your first project** — drop a video, audio, or subtitle file into FinalSub. Five tracks sit under the picture: **Source, Subtitles, Translation, Dubbing, and Final video**. Switch on the ones you want and click a track to adjust it on the right, then click **Start processing** (or press `⌘↩`). Turn on **Pause to proofread** or **Pause to listen** if you want the task to stop there for your approval.
 
-> **Common quick fix:** If a model download stalls on your network, open **Settings** to configure a mirror or HTTP/HTTPS proxy—FinalSub retries downloads automatically and verifies pinned SHA-256 checksums before installation. Never disable Gatekeeper or install third-party root certificates.
+> **Common quick fix:** If an official model host is unreachable, FinalSub switches to a mirror automatically and verifies pinned SHA-256 checksums before installation. If downloads still stall, enter an HTTP/HTTPS proxy under **Translation → Backup & network** and try again. Never disable Gatekeeper or install third-party root certificates.
 
 ---
 
 ## Who Gets the Most Out of FinalSub
 
-- **YouTube, Bilibili & Course Creators** — Localize long videos into bilingual subtitles or dubbed tracks every week using saved task recipes and style presets, without watching per-minute SaaS credits evaporate.
+- **YouTube, Bilibili & Course Creators** — Localize long videos into bilingual subtitles or dubbed tracks every week using saved presets and subtitle styles, without watching per-minute SaaS credits evaporate.
 - **Privacy-First Professionals & Teams** — Process confidential interviews, legal recordings, product briefings, and unreleased demos strictly on-device with zero mandatory uploads.
 - **Localization & Dubbing Power Users** — Replace fragile multi-tool scripts with a persistent queue, dual human review gates, terminology glossaries, and 10,000-cue resumable dubbing sessions.
 
@@ -165,7 +161,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 <summary><strong>Architecture &amp; Core Tech Stack</strong></summary>
 
 - **Desktop Core:** [Tauri 2](https://tauri.app/) + Rust (`tokio`, `reqwest` with `rustls`, `chacha20poly1305`, `opencc-fmmseg`, `keepawake`)
-- **Frontend UI:** [React 19](https://react.dev/) + TypeScript + Tailwind CSS 4 + trilingual interface (Chinese, English, Japanese)
+- **Frontend UI:** [React 19](https://react.dev/) + TypeScript + Tailwind CSS 4 + trilingual interface (Chinese, English, Japanese) + light and dark appearance
 - **Bundled Native Runtimes:** [Whisper.cpp](https://github.com/ggml-org/whisper.cpp) `v1.9.6` + [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) `2.0.3` + Silero VAD `v5.1.2` + static [FFmpeg](https://ffmpeg.org/) (`7.1.1` arm64 / `8.0` x86_64)
 
 </details>
@@ -173,5 +169,5 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 ---
 
 <p align="center">
-  <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download FinalSub v1.0.15 for macOS (Apple Silicon)</strong></a>
+  <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download FinalSub v1.0.17 for macOS (Apple Silicon)</strong></a>
 </p>

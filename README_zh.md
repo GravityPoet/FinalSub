@@ -12,20 +12,16 @@
     <a href="#60-秒快速上手"><img src="https://img.shields.io/badge/macOS_12%2B-Apple_Silicon-111827?style=flat-square&logo=apple&logoColor=white" alt="macOS 12+ Apple Silicon" /></a>
   </p>
   <p>
-    <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ 下载 macOS v1.0.15（Apple Silicon）</strong></a>
+    <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ 下载 macOS v1.0.17（Apple Silicon）</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#赞助支持与商业咨询"><strong>☕ 赞助支持与商业咨询</strong></a>
   </p>
 </div>
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/proofread-zh-dark.webp" />
-    <source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/proofread-zh-light.webp" />
-    <img src="./docs/screenshots/proofread-zh-dark.webp" alt="FinalSub 视频联动双语字幕校对工作台界面" width="100%" />
-  </picture>
+  <img src="./docs/screenshots/home-zh-light.webp" alt="FinalSub 新建任务界面：画面预览下方是原片、字幕、译文、配音、成片五条轨道，右侧是所选轨道的设置" width="100%" />
   <br />
-  <em>视频联动双语校对工作台——实时画面字幕同步、毫秒级时间轴编辑与自动质量巡检。</em>
+  <em>一条素材，五条轨道：要字幕、译文、配音还是成片，点亮哪条就做哪条。</em>
 </p>
 
 ---
@@ -34,7 +30,7 @@
 
 做一条带双语字幕和配音的视频，现在大多只有两种憋屈选择：要么用在线 SaaS 平台，按分钟持续扣费，还得把未公开素材整段上传给第三方服务器；要么自己折腾开源脚本，在 Python、Conda、CMake、FFmpeg 报错里耗掉大半天，最后依然要在转写、翻译、配音、剪辑四套软件之间来回倒腾文件。
 
-**FinalSub 把整条字幕与配音后期链路收进一个约 45 MB 的原生桌面应用。** 内置已签名的 `Whisper.cpp`（Metal GPU 加速）与静态 `FFmpeg` 侧载程序，模型准备好后可完全离线跑完转写、翻译、校对、配音和压制；需要云端速度或特定音色时，再按任务自由切换云端引擎。
+**FinalSub 把整条字幕与配音后期链路收进一个原生桌面应用，安装包只有约 48 MB。** 内置已签名的 `Whisper.cpp`（Metal GPU 加速）与静态 `FFmpeg` 侧载程序，模型准备好后可完全离线跑完转写、翻译、校对、配音和压制；需要云端速度或特定音色时，再按任务自由切换云端引擎。
 
 | 关注维度 | FinalSub | 命令行脚本 / 开源拼装 | 在线 SaaS 字幕平台 |
 | :--- | :--- | :--- | :--- |
@@ -59,40 +55,40 @@
 ### 3. 可断点续跑的万行 AI 配音与演播室级 FFmpeg 合成
 **从生肉视频或已有字幕出发，一条队列直接交付配音成片。** 单个可恢复配音会话支持最多 10,000 条字幕，重启后保留已完成行、不重跑整片；支持逐行改词与独立换声线、导入导出 `.svoice` 个人音色档案，并通过 FFmpeg `atempo` 自动把配音收进时间槽（超 1.5 倍速自动标黄待确认）。最终合成使用内置静态 FFmpeg，支持**人声配音自动压低原声（侧链闪避）**、可视化 ASS 字幕样式预设、无损软字幕 `MKV` 或高画质硬字幕 `MP4`、VideoToolbox 硬件 H.264 编码（失败自动回退 CPU）、任务防休眠，以及字幕与配音双审核闸门。
 
-| 新建任务工作台 | 可恢复 AI 配音工作台 |
+| 视频联动双语校对 | 可恢复的逐句 AI 配音 |
 | :---: | :---: |
-| <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/home-zh-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/home-zh-light.webp" /><img src="./docs/screenshots/home-zh-dark.webp" alt="FinalSub 三步新建字幕与翻译任务工作台" width="100%" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="./docs/screenshots/dubbing-zh-dark.webp" /><source media="(prefers-color-scheme: light)" srcset="./docs/screenshots/dubbing-zh-light.webp" /><img src="./docs/screenshots/dubbing-zh-dark.webp" alt="FinalSub 配音工作台，展示画面对照、时间槽对齐与行级音色覆盖" width="100%" /></picture> |
-| *三步明确交付目标，本地引擎就绪状态一目了然，支持一键试做片段。* | *逐行合成、时间槽自动对齐、行级换音色与联动画面对照。* |
+| <img src="./docs/screenshots/proofread-zh-light.webp" alt="FinalSub 字幕校对界面：原文和译文逐条对照编辑，右侧是同步画面和字幕检查结果" width="100%" /> | <img src="./docs/screenshots/dubbing-zh-light.webp" alt="FinalSub 配音工作台：每句显示念完要多久，念不完的一句给出加快建议，右侧是同步画面和声音设置" width="100%" /> |
+| *原文译文对照着改，画面同步跟着走；一行太长、读不过来的句子会自动标出来。* | *每句要念多久一眼看清，念不完的直接给处理办法；单独一句也能换音色。* |
 
 ---
 
 ## 60 秒快速上手
 
-**前置要求：** macOS 12+（Apple Silicon / `arm64`），应用本体约 45 MB（加上你自选的本地模型空间）。内置原生引擎无需安装 Python、Conda 或 Homebrew（仅在主动选用 Parakeet MLX V2 时需要 `uv`）。
+**前置要求：** macOS 12+（Apple Silicon / `arm64`），安装包约 48 MB，装好后约 280 MB（另需你自选的本地模型空间）。内置原生引擎无需安装 Python、Conda 或 Homebrew（仅在主动选用 Parakeet MLX V2 时需要 `uv`）。
 
-1. **下载并核对校验和** — 前往 [最新 Release 页面](https://github.com/GravityPoet/FinalSub/releases/latest) 下载 `FinalSub-1.0.15-macos-arm64-self-signed.dmg` 与同名 `.sha256` 文件，在终端验证完整性：
+1. **下载并核对校验和** — 前往 [最新 Release 页面](https://github.com/GravityPoet/FinalSub/releases/latest) 下载 `FinalSub-1.0.17-macos-arm64-self-signed.dmg` 与同名 `.sha256` 文件，在终端验证完整性：
 
 ```bash
 cd ~/Downloads
-shasum -a 256 -c FinalSub-1.0.15-macos-arm64-self-signed.dmg.sha256
+shasum -a 256 -c FinalSub-1.0.17-macos-arm64-self-signed.dmg.sha256
 ```
 
 预期输出：
 
 ```text
-FinalSub-1.0.15-macos-arm64-self-signed.dmg: OK
+FinalSub-1.0.17-macos-arm64-self-signed.dmg: OK
 ```
 
 2. **拖入安装并完成首次确认** — 打开 DMG，将 `FinalSub.app` 拖入“应用程序”。在 Apple Developer ID 公证上线前，每个新下载的 DMG 首次打开时需在 **系统设置 → 隐私与安全性 → 安全性** 中点击 **仍要打开**（完整步骤与固定证书指纹见[自签名 macOS 安装说明](./docs/macos-self-signed-install.md)）。自 v1.0.12 起，后续版本已支持应用内签名更新，点击“安装并重启”即可自动完成验签替换。
-3. **启动首个任务** — 将视频、音频或已有字幕拖进 FinalSub，选择 **生成并翻译**（或 **仅生成字幕** / **仅翻译**），确认语言与模型后点击 **开始处理**。
+3. **启动首个任务** — 把视频、音频或已有字幕拖进 FinalSub。画面下方有 **原片、字幕、译文、配音、成片** 五条轨道：需要哪样就打开哪样，点哪条轨道，右侧就调哪条的设置。确认后点 **开始处理**（或按 `⌘↩`）。想中途把关，就打开 **停下校对** 或 **停下试听**，任务会停在那一步等你确认。
 
-> **常见卡点一键处理：** 若下载模型时网络受阻，可在 **设置** 中配置镜像站或 HTTP/HTTPS 代理，应用会自动重试并校验固定 SHA-256 摘要；首次启动被拦截时请按 Apple 官方流程点“仍要打开”，切勿安装任何根证书或关闭 Gatekeeper。
+> **常见卡点一键处理：** 下载模型时官方地址连不上，应用会自动换镜像站，装之前都会校验固定 SHA-256 摘要；仍然下不动，就在 **翻译管理 → 备用与网络** 填上 HTTP/HTTPS 代理再试。首次启动被拦截时请按 Apple 官方流程点“仍要打开”，切勿安装任何根证书或关闭 Gatekeeper。
 
 ---
 
 ## 谁最适合立即上手
 
-- **B 站 / YouTube 创作者与课程讲师** — 用可保存的任务配方与字幕样式预设批量产出中英双语字幕和配音成片，不再为高额 SaaS 按量账单买单。
+- **B 站 / YouTube 创作者与课程讲师** — 用可保存的常用配置与字幕样式预设批量产出中英双语字幕和配音成片，不再为高额 SaaS 按量账单买单。
 - **重视数据隐私的团队与专业人士** — 商业访谈、内部会议、法律取证或未发布产品演示全程留在本地处理，零强制云端上传。
 - **字幕组与本地化重度用户** — 把术语库、质量巡检、万行断点续跑配音和自定义音色统一收进持久队列，彻底摆脱多工具来回倒文件的低效流程。
 
@@ -165,7 +161,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 <summary><strong>架构与核心技术栈</strong></summary>
 
 - **桌面端内核：** [Tauri 2](https://tauri.app/) + Rust（`tokio`、`reqwest` + `rustls`、`chacha20poly1305`、`opencc-fmmseg`、`keepawake`）
-- **前端界面：** [React 19](https://react.dev/) + TypeScript + Tailwind CSS 4 + 中/英/日三语界面
+- **前端界面：** [React 19](https://react.dev/) + TypeScript + Tailwind CSS 4 + 中/英/日三语界面 + 浅色/深色外观
 - **内置原生运行时：** [Whisper.cpp](https://github.com/ggml-org/whisper.cpp) `v1.9.6` + [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) `2.0.3` + Silero VAD `v5.1.2` + 静态 [FFmpeg](https://ffmpeg.org/)（arm64 `7.1.1` / x86_64 `8.0`）
 
 </details>
@@ -173,5 +169,5 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 ---
 
 <p align="center">
-  <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ 立即下载 FinalSub v1.0.15（macOS Apple Silicon）</strong></a>
+  <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ 立即下载 FinalSub v1.0.17（macOS Apple Silicon）</strong></a>
 </p>
