@@ -25,7 +25,6 @@ const QWEN3_FILES: &[&str] = &[
     "tokenizer/tokenizer_config.json",
 ];
 const FIRERED_FILES: &[&str] = &["model.int8.onnx", "tokens.txt"];
-const MAX_SEGMENT_SECONDS: usize = 55;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SherpaNativeKind {
@@ -56,6 +55,16 @@ impl SherpaNativeKind {
             Self::Paraformer => "Paraformer",
             Self::Qwen3 => "Qwen3-ASR",
             Self::FireRedCtc => "FireRedASR2 CTC",
+        }
+    }
+
+    /// 一次最多识别多长的一段。Qwen3-ASR 的声音、提示词和写出来的文字共用一份上限，
+    /// 段太长时后半段的文字会无声地丢掉。
+    /// https://github.com/k2-fsa/sherpa-onnx/issues/4034
+    fn max_segment_seconds(self) -> usize {
+        match self {
+            Self::Qwen3 => 20,
+            Self::Paraformer | Self::FireRedCtc => 55,
         }
     }
 
@@ -146,7 +155,8 @@ impl SherpaNativeEngine {
                     encoder: Some(path("encoder.int8.onnx")),
                     decoder: Some(path("decoder.int8.onnx")),
                     tokenizer: Some(path("tokenizer")),
-                    max_total_len: 512,
+                    // 每秒声音约占 13 个，20 秒加上 512 个文字也放得下；内存比 512 多约 110 MB。
+                    max_total_len: 1024,
                     max_new_tokens: 512,
                     temperature: 1e-6,
                     top_p: 0.8,
@@ -488,7 +498,8 @@ impl AsrEngine for SherpaNativeEngine {
                         wave.sample_rate()
                     ));
                 }
-                let segments = detect_speech(wave.samples(), &vad_model_path, MAX_SEGMENT_SECONDS)?;
+                let segments =
+                    detect_speech(wave.samples(), &vad_model_path, kind.max_segment_seconds())?;
                 if segments.is_empty() {
                     return Err("Silero VAD 未检测到可识别的人声".into());
                 }
@@ -626,7 +637,10 @@ mod tests {
             Some("/models/current/model.int8.onnx")
         );
         let qwen = SherpaNativeEngine::recognizer_config(SherpaNativeKind::Qwen3, dir);
-        assert_eq!(qwen.model_config.qwen3_asr.max_new_tokens, 512);
+        // 最长的一段声音加上写满的文字，还要留出提示词的位置。
+        let budget = &qwen.model_config.qwen3_asr;
+        let audio = SherpaNativeKind::Qwen3.max_segment_seconds() as i32 * 13;
+        assert!(audio + budget.max_new_tokens + 64 <= budget.max_total_len);
         assert_eq!(
             qwen.model_config.qwen3_asr.tokenizer.as_deref(),
             Some("/models/current/tokenizer")
