@@ -48,6 +48,9 @@ opencc-fmmseg = "0.11.0"
 semver = "1"
 # Edge Read Aloud 免费试用档。版本固定：该通道依赖非官方 WebSocket 协议，升级必须重新做真实合成验收。
 kothok-edge-tts = "=0.2.10"
+# OpenAI Realtime 配音：握手由 reqwest 完成，这里只用它收发 WebSocket 帧。
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 keepawake = "=0.6.0"
 unicode-segmentation = "=1.13.3"
 

@@ -9,6 +9,7 @@ use chacha20poly1305::{
 };
 
 use crate::core::glossary::{validate_glossaries, TranslationGlossary};
+use crate::core::retired_models::{self, Replacement, Service};
 use crate::error::Result;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,7 +34,7 @@ impl Default for CloudAsrProfile {
             name: String::new(),
             protocol: "openai-compatible".into(),
             endpoint: "https://api.openai.com/v1".into(),
-            model: "gpt-4o-transcribe".into(),
+            model: "gpt-transcribe".into(),
             upload_consent: false,
             timeout_seconds: 120,
             retry_times: 1,
@@ -178,7 +179,7 @@ impl Default for Settings {
             asr_engine: "whisper-cpp".into(),
             cloud_asr_protocol: "openai-compatible".into(),
             cloud_asr_endpoint: "https://api.openai.com/v1".into(),
-            cloud_asr_model: "gpt-4o-transcribe".into(),
+            cloud_asr_model: "gpt-transcribe".into(),
             cloud_asr_upload_consent: false,
             cloud_asr_timeout_seconds: 120,
             cloud_asr_retry_times: 1,
@@ -469,6 +470,50 @@ fn apply_signed_updater_default(
     false
 }
 
+/// 把已停用的模型名换成官方替代，返回换了哪些。
+fn replace_retired_models(settings: &mut Settings, today: chrono::NaiveDate) -> Vec<Replacement> {
+    let mut done = Vec::new();
+    if settings.cloud_asr_protocol == "openai-compatible" {
+        done.extend(retired_models::replace(
+            Service::Asr,
+            &settings.cloud_asr_endpoint,
+            &mut settings.cloud_asr_model,
+            today,
+        ));
+    }
+    for profile in &mut settings.cloud_asr_profiles {
+        if profile.protocol == "openai-compatible" {
+            done.extend(retired_models::replace(
+                Service::Asr,
+                &profile.endpoint,
+                &mut profile.model,
+                today,
+            ));
+        }
+    }
+    for (provider, model) in &mut settings.translate_models {
+        let endpoint = settings
+            .translate_endpoints
+            .get(provider)
+            .filter(|endpoint| !endpoint.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| crate::core::translation::default_endpoint(provider));
+        // 官方说明：这个旧名字对应新模型的思考模式，保留用户原来的选择。
+        let thinks = model.trim().eq_ignore_ascii_case("deepseek-reasoner");
+        let Some(replaced) = retired_models::replace(Service::Translation, &endpoint, model, today)
+        else {
+            continue;
+        };
+        if thinks {
+            settings
+                .translate_enable_thinking
+                .insert(provider.clone(), true);
+        }
+        done.push(replaced);
+    }
+    done
+}
+
 pub fn load_settings(app_config_dir: &Path) -> Result<Settings> {
     let path = settings_path(app_config_dir);
     if !path.exists() {
@@ -498,9 +543,12 @@ pub fn load_settings(app_config_dir: &Path) -> Result<Settings> {
             changed = true;
         }
     }
+    let replaced = replace_retired_models(&mut settings, chrono::Utc::now().date_naive());
+    changed |= !replaced.is_empty();
     if changed {
         save_settings(app_config_dir, &settings)?;
     }
+    retired_models::announce(replaced);
     if enable_updater_by_default {
         write_updater_default_marker(app_config_dir)?;
     }
@@ -1094,6 +1142,52 @@ mod tests {
         settings.cloud_asr_model = "nova-3".into();
         settings.cloud_asr_protocol = "unknown-provider".into();
         assert!(save_settings(&dir, &settings).is_err());
+    }
+
+    #[test]
+    fn retired_models_are_replaced_once_and_only_for_the_official_service() {
+        let today = chrono::NaiveDate::from_ymd_opt(2027, 2, 26).unwrap();
+        let profile = |endpoint: &str| CloudAsrProfile {
+            endpoint: endpoint.into(),
+            model: "whisper-1".into(),
+            ..CloudAsrProfile::default()
+        };
+        let mut settings = Settings {
+            cloud_asr_model: "gpt-4o-transcribe".into(),
+            cloud_asr_profiles: vec![
+                profile("https://api.openai.com/v1"),
+                profile("http://localhost:8000/v1"),
+            ],
+            ..Settings::default()
+        };
+        for (provider, endpoint, model) in [
+            ("deepseek", "", "deepseek-reasoner"),
+            ("gemini", "", "gemini-2.5-flash"),
+            ("custom-openai", "https://api.openai.com/v1", "gpt-4o-mini"),
+            ("deerapi", "", "gpt-4o-mini"),
+        ] {
+            settings
+                .translate_endpoints
+                .insert(provider.into(), endpoint.into());
+            settings
+                .translate_models
+                .insert(provider.into(), model.into());
+        }
+
+        assert_eq!(replace_retired_models(&mut settings, today).len(), 5);
+        assert!(replace_retired_models(&mut settings, today).is_empty());
+        assert_eq!(settings.cloud_asr_model, "gpt-transcribe");
+        assert_eq!(settings.cloud_asr_profiles[0].model, "gpt-transcribe");
+        assert_eq!(settings.cloud_asr_profiles[1].model, "whisper-1");
+        assert_eq!(settings.translate_models["deepseek"], "deepseek-flash");
+        assert_eq!(settings.translate_models["gemini"], "gemini-3.5-flash-lite");
+        assert_eq!(settings.translate_models["custom-openai"], "gpt-6-luna");
+        assert_eq!(settings.translate_models["deerapi"], "gpt-4o-mini");
+        // 旧名字代表“思考模式”，换名后仍要思考；别的服务不受影响。
+        assert_eq!(
+            settings.translate_enable_thinking,
+            [("deepseek".to_string(), true)].into()
+        );
     }
 
     #[test]

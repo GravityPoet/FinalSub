@@ -13,7 +13,7 @@ export interface TtsService {
 export const TTS_SERVICES: TtsService[] = [
   {
     protocol: "openai-compatible", label: "models.ttsCloudProtocolOpenai",
-    defaults: { endpoint: "https://api.openai.com/v1", model: "gpt-4o-mini-tts", voice: "alloy", region: "", resource_id: "" },
+    defaults: { endpoint: "https://api.openai.com/v1", model: "gpt-realtime-2.1-mini", voice: "marin", region: "", resource_id: "" },
   },
   {
     protocol: "azure-speech", label: "models.ttsCloudProtocolAzure",

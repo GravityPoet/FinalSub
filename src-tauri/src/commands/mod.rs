@@ -3889,6 +3889,16 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
     settings::load_settings(&state.app_config_dir).map_err(|e| e.to_string())
 }
 
+/// 取走“旧模型已停用、换成了哪个”的提示。两处配置都先读一遍，保证该换的已经换好。
+#[tauri::command]
+pub fn take_model_replacements(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::core::retired_models::Replacement>, String> {
+    settings::load_settings(&state.app_config_dir).map_err(|e| e.to_string())?;
+    crate::core::tts::list_providers(&state.app_config_dir).map_err(|e| e.to_string())?;
+    Ok(crate::core::retired_models::take_announcements())
+}
+
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct StorageLayout {
     pub storage_root: String,

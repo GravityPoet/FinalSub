@@ -9,16 +9,17 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
+use crate::core::retired_models::{self, Replacement, Service};
 use crate::core::secrets;
 use crate::core::tts::TtsSynthesisResult;
 use crate::error::{FinalSubError, Result};
 
-use super::volcengine;
+use super::{openai_realtime, volcengine};
 
 const PROVIDER_STORE_VERSION: u32 = 1;
 const MAX_PROVIDERS: usize = 32;
 const MAX_TEXT_BYTES: usize = 20_000;
-const MAX_AUDIO_BYTES: usize = 64 * 1024 * 1024;
+pub(super) const MAX_AUDIO_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ERROR_BYTES: usize = 16 * 1024;
 const EDGE_PROVIDER_ENDPOINT: &str =
     "https://speech.platform.bing.com/consumer/speech/synthesize/readaloud";
@@ -58,8 +59,8 @@ impl Default for TtsProviderProfile {
             name: "OpenAI TTS 1".into(),
             protocol: TtsProviderProtocol::OpenaiCompatible,
             endpoint: "https://api.openai.com/v1".into(),
-            model: "gpt-4o-mini-tts".into(),
-            voice: "alloy".into(),
+            model: "gpt-realtime-2.1-mini".into(),
+            voice: "marin".into(),
             region: String::new(),
             resource_id: String::new(),
             text_upload_consent: false,
@@ -149,7 +150,7 @@ fn load_store(app_config_dir: &Path) -> Result<ProviderStore> {
         return Ok(ProviderStore::default());
     }
     let content = std::fs::read_to_string(path)?;
-    let store: ProviderStore = serde_json::from_str(&content)?;
+    let mut store: ProviderStore = serde_json::from_str(&content)?;
     if store.version != PROVIDER_STORE_VERSION {
         return Err(FinalSubError::Validation(format!(
             "不支持的 TTS 服务配置版本：{}",
@@ -159,7 +160,40 @@ fn load_store(app_config_dir: &Path) -> Result<ProviderStore> {
     for profile in &store.profiles {
         validate_profile(profile)?;
     }
+    let replaced = replace_retired_models(&mut store, chrono::Utc::now().date_naive());
+    if !replaced.is_empty() {
+        save_store(app_config_dir, &store)?;
+        retired_models::announce(replaced);
+    }
     Ok(store)
+}
+
+/// 停用的配音模型换成官方替代；新接口没有的旧音色一并换掉。
+fn replace_retired_models(store: &mut ProviderStore, today: chrono::NaiveDate) -> Vec<Replacement> {
+    let mut done = Vec::new();
+    for profile in &mut store.profiles {
+        if profile.protocol != TtsProviderProtocol::OpenaiCompatible {
+            continue;
+        }
+        done.extend(retired_models::replace(
+            Service::Tts,
+            &profile.endpoint,
+            &mut profile.model,
+            today,
+        ));
+        if !openai_realtime::is_realtime_model(&profile.model) {
+            continue;
+        }
+        let voice = openai_realtime::supported_voice(&profile.voice).to_string();
+        if voice != profile.voice {
+            done.push(Replacement {
+                service: Service::Tts,
+                from: std::mem::replace(&mut profile.voice, voice.clone()),
+                to: voice,
+            });
+        }
+    }
+    done
 }
 
 fn save_store(app_config_dir: &Path, store: &ProviderStore) -> Result<()> {
@@ -781,7 +815,7 @@ async fn response_bytes_limited(
     Ok(bytes)
 }
 
-fn sanitize_provider_detail(bytes: &[u8]) -> String {
+pub(super) fn sanitize_provider_detail(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
         .chars()
         .filter(|ch| !ch.is_control() || matches!(*ch, '\n' | '\t'))
@@ -791,7 +825,7 @@ fn sanitize_provider_detail(bytes: &[u8]) -> String {
         .to_string()
 }
 
-async fn response_or_error(
+pub(super) async fn response_or_error(
     response: Response,
     provider_name: &str,
     cancelled: Arc<AtomicBool>,
@@ -820,13 +854,13 @@ async fn response_or_error(
     )))
 }
 
-async fn wait_cancelled(cancelled: Arc<AtomicBool>) {
+pub(super) async fn wait_cancelled(cancelled: Arc<AtomicBool>) {
     while !cancelled.load(Ordering::Relaxed) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
-async fn send_cancelable(
+pub(super) async fn send_cancelable(
     request: reqwest::RequestBuilder,
     cancelled: Arc<AtomicBool>,
 ) -> Result<Response> {
@@ -877,6 +911,18 @@ async fn synthesize_openai(
     cancelled: Arc<AtomicBool>,
 ) -> Result<Vec<u8>> {
     let endpoint = resolved_provider_endpoint(profile)?;
+    if openai_realtime::is_realtime_model(&profile.model) {
+        let speech = openai_realtime::Speech {
+            endpoint: &endpoint,
+            model: &profile.model,
+            api_key,
+            text,
+            voice,
+            speed,
+            timeout: Duration::from_secs(u64::from(profile.timeout_seconds)),
+        };
+        return openai_realtime::synthesize(&speech, cancelled).await;
+    }
     let url = format!("{endpoint}/audio/speech");
     let request = client
         .post(url)
@@ -1290,10 +1336,12 @@ pub async fn synthesize_cloud(
     if cancelled.load(Ordering::Relaxed) {
         return Err(FinalSubError::Validation("配音已取消".into()));
     }
-    let duration_ms = if matches!(
-        profile.protocol,
-        TtsProviderProtocol::Elevenlabs | TtsProviderProtocol::Volcengine
-    ) {
+    let raw_pcm = match profile.protocol {
+        TtsProviderProtocol::Elevenlabs | TtsProviderProtocol::Volcengine => true,
+        TtsProviderProtocol::OpenaiCompatible => openai_realtime::is_realtime_model(&profile.model),
+        TtsProviderProtocol::AzureSpeech | TtsProviderProtocol::EdgeTts => false,
+    };
+    let duration_ms = if raw_pcm {
         write_pcm_wav(&temporary, &audio, volcengine::VOLC_TTS_SAMPLE_RATE)?
     } else {
         transcode_to_wav(ffmpeg_path, &audio, &output, &temporary, cancelled.clone()).await?
@@ -1367,6 +1415,45 @@ mod tests {
         assert_eq!(profiles[0].id, first.id);
         assert_eq!(updated.name, "Updated");
         assert_eq!(updated.protocol, TtsProviderProtocol::Elevenlabs);
+    }
+
+    #[test]
+    fn retired_speech_models_switch_to_realtime_with_a_voice_it_has() {
+        let profile = |endpoint: &str, voice: &str| TtsProviderProfile {
+            endpoint: endpoint.into(),
+            model: "tts-1-hd".into(),
+            voice: voice.into(),
+            ..Default::default()
+        };
+        let official = "https://api.openai.com/v1";
+        let mut store = ProviderStore {
+            profiles: vec![
+                profile(official, "nova"),
+                profile(official, "alloy"),
+                profile("http://localhost:8880/v1", "nova"),
+            ],
+            ..Default::default()
+        };
+        let day = |date| chrono::NaiveDate::from_ymd_opt(2027, 1, date).unwrap();
+        assert!(replace_retired_models(&mut store, day(5)).is_empty());
+        let replaced = replace_retired_models(&mut store, day(6));
+        assert_eq!(replaced.len(), 3);
+        assert!(replaced.iter().all(|item| item.service == Service::Tts));
+        assert!(replace_retired_models(&mut store, day(7)).is_empty());
+
+        let now: Vec<_> = store
+            .profiles
+            .iter()
+            .map(|profile| (profile.model.as_str(), profile.voice.as_str()))
+            .collect();
+        assert_eq!(
+            now,
+            [
+                ("gpt-realtime-2.1-mini", "marin"),
+                ("gpt-realtime-2.1-mini", "alloy"),
+                ("tts-1-hd", "nova"),
+            ]
+        );
     }
 
     #[test]

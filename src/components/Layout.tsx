@@ -1,11 +1,11 @@
 import { lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Link, Outlet, useLocation } from "react-router-dom";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Ellipsis, Moon, PanelLeft, Search, Sun, X } from "lucide-react";
 import { useI18n, type TranslationKey } from "../lib/i18n";
 import { awaitsDubbingReview, awaitsSubtitleReview } from "../lib/stages";
 import { TaskFeedProvider, useTaskFeed } from "../lib/taskFeed";
-import { revealWindow } from "../lib/tauri";
+import { revealWindow, takeModelReplacements } from "../lib/tauri";
 import { useTheme } from "../lib/theme";
 import { useGlassLens } from "../lib/useGlassLens";
 import { useOverlayTitlebar } from "../lib/useOverlayTitlebar";
@@ -13,7 +13,7 @@ import { useWorkspaceCloseFlush } from "../lib/workspaceDraft";
 import { ProofreadWorkspaceProvider } from "../pages/proofread/workspace";
 import { LightField } from "./LightField";
 import { ToolbarSlotsContext, type ToolbarSlots } from "./PageToolbar";
-import { ToastProvider } from "./ui/Toast";
+import { ToastProvider, useToast } from "./ui/Toast";
 import { ActivityCenter, CommandPalette, MOD_KEY, destinations, type Destination } from "./WorkspaceOverlays";
 import brandIcon from "../../src-tauri/icons/icon.png";
 
@@ -279,7 +279,25 @@ function MobileDock() {
   );
 }
 
+/** 旧模型被官方停用后会自动换成新的，价格和声音可能不一样，所以告诉用户一声。 */
+function useRetiredModelNotice() {
+  const { t } = useI18n();
+  const { showToast } = useToast();
+  const navigate = useNavigate();
+  useEffect(() => {
+    takeModelReplacements()
+      .then((items) => items.forEach(({ service, from, to }) => showToast("info", t("models.retired", { from, to }), {
+        label: t("models.retiredView"),
+        run: () => navigate(service === "translation" ? "/translation" : "/models"),
+      })))
+      .catch(() => {}); // 只是提示；配置读不出来时，用到它的页面会报错
+    // 只在启动时问一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+}
+
 function Frame() {
+  useRetiredModelNotice();
   const { pathname } = useLocation();
   const { t } = useI18n();
   const overlay = useOverlayTitlebar();

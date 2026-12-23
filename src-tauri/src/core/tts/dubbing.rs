@@ -11,7 +11,8 @@ use crate::core::subtitle::{Cue, SubtitleTrack};
 use crate::error::{FinalSubError, Result};
 
 use super::models::{find_spec, TtsModelFamily};
-use super::providers::{find_provider, TtsProviderProtocol};
+use super::openai_realtime::is_realtime_model;
+use super::providers::{find_provider, TtsProviderProfile, TtsProviderProtocol};
 
 const SESSION_VERSION: u32 = 1;
 const MAX_SUBTITLE_BYTES: u64 = 20 * 1024 * 1024;
@@ -1036,8 +1037,9 @@ fn protocol_supports_alignment_precontrol(protocol: TtsProviderProtocol) -> bool
     protocol != TtsProviderProtocol::Elevenlabs
 }
 
-fn cloud_synthesis_speed_bounds(protocol: TtsProviderProtocol) -> (f32, f32) {
-    match protocol {
+fn cloud_synthesis_speed_bounds(profile: &TtsProviderProfile) -> (f32, f32) {
+    match profile.protocol {
+        TtsProviderProtocol::OpenaiCompatible if is_realtime_model(&profile.model) => (0.25, 1.5),
         TtsProviderProtocol::OpenaiCompatible => (0.25, 4.0),
         TtsProviderProtocol::AzureSpeech | TtsProviderProtocol::Volcengine => (0.5, 2.0),
         TtsProviderProtocol::Elevenlabs => (0.7, 1.2),
@@ -1061,8 +1063,7 @@ fn engine_alignment_capabilities(
         }
         DubbingEngineSelection::Cloud { provider_id } => {
             let profile = find_provider(app_config_dir, provider_id)?;
-            let (synthesis_speed_min, synthesis_speed_max) =
-                cloud_synthesis_speed_bounds(profile.protocol);
+            let (synthesis_speed_min, synthesis_speed_max) = cloud_synthesis_speed_bounds(&profile);
             Ok(EngineAlignmentCapabilities {
                 can_precontrol: protocol_supports_alignment_precontrol(profile.protocol),
                 can_resynthesize: false,
@@ -1842,10 +1843,18 @@ mod tests {
         assert!(!protocol_supports_alignment_precontrol(
             TtsProviderProtocol::Elevenlabs
         ));
-        assert_eq!(
-            cloud_synthesis_speed_bounds(TtsProviderProtocol::Elevenlabs),
-            (0.7, 1.2)
-        );
+        let bounds = |protocol, model: &str| {
+            cloud_synthesis_speed_bounds(&TtsProviderProfile {
+                protocol,
+                model: model.into(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(bounds(TtsProviderProtocol::Elevenlabs, ""), (0.7, 1.2));
+        // 同一个协议两种接口：Realtime 最快只到 1.5 倍，按 4 倍估算会误判“念得够快”。
+        let openai = TtsProviderProtocol::OpenaiCompatible;
+        assert_eq!(bounds(openai, "gpt-realtime-2.1-mini"), (0.25, 1.5));
+        assert_eq!(bounds(openai, "tts-1"), (0.25, 4.0));
         for protocol in [
             TtsProviderProtocol::OpenaiCompatible,
             TtsProviderProtocol::AzureSpeech,

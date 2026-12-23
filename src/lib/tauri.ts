@@ -1607,6 +1607,17 @@ export async function getSettings(): Promise<Settings> {
   return invoke("get_settings");
 }
 
+/** 官方停用了用户在用的模型，后端已换成官方推荐的替代 */
+export interface ModelReplacement {
+  service: "translation" | "asr" | "tts";
+  from: string;
+  to: string;
+}
+
+export async function takeModelReplacements(): Promise<ModelReplacement[]> {
+  return invoke("take_model_replacements");
+}
+
 export interface StorageUsageReport {
   temp_audio_bytes: number;
   temp_audio_files: number;
@@ -1769,7 +1780,7 @@ function createMockSettings(): Settings {
     asr_engine: "parakeet-mlx",
     cloud_asr_protocol: "openai-compatible",
     cloud_asr_endpoint: "https://api.openai.com/v1",
-    cloud_asr_model: "gpt-4o-transcribe",
+    cloud_asr_model: "gpt-transcribe",
     cloud_asr_upload_consent: false,
     cloud_asr_timeout_seconds: 120,
     cloud_asr_retry_times: 1,
@@ -1794,7 +1805,7 @@ function createMockSettings(): Settings {
     },
     translate_models: {
       ollama: "qwen2.5:7b",
-      "custom-openai": "gpt-4o-mini",
+      "custom-openai": "gpt-6-luna",
     },
     translate_retry_times: 2,
     translate_system_prompts: {},
@@ -1838,8 +1849,8 @@ let mockTtsProvidersState: TtsProviderProfile[] = [
     name: "OpenAI TTS 1",
     protocol: "openai-compatible",
     endpoint: "https://api.openai.com/v1",
-    model: "gpt-4o-mini-tts",
-    voice: "alloy",
+    model: "gpt-realtime-2.1-mini",
+    voice: "marin",
     region: "",
     resource_id: "",
     text_upload_consent: false,
@@ -2048,6 +2059,14 @@ function mockResolvedStoragePath(
   }
   return { path: configuredPath || factoryPath, source: "system-default" };
 }
+
+const mockModelReplacements: ModelReplacement[] =
+  typeof window !== "undefined" && new URLSearchParams(window.location.search).get("qa") === "retired-models"
+    ? [
+        { service: "translation", from: "gpt-5-mini", to: "gpt-6.1-terra" },
+        { service: "tts", from: "tts-1", to: "gpt-realtime-2.1-mini" },
+      ]
+    : [];
 
 let mockStorageUsage: StorageUsageReport = {
   temp_audio_bytes: 384_000_000,
@@ -2438,6 +2457,9 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
       // Fault fixture for documented browser QA; native IPC never uses mocks.
       if (new URLSearchParams(window.location.search).get("qa") === "settings-load-error") throw new Error("Synthetic settings read failure");
       return currentMockSettings();
+    case "take_model_replacements":
+      // 和后端一样取走就清空，免得开发模式把启动动作跑两遍时提示出现两次
+      return mockModelReplacements.splice(0);
     case "get_storage_layout":
       return mockStorageLayout();
     case "inspect_storage_usage":
@@ -2959,7 +2981,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
     case "list_translation_providers":
       return createMockProviders();
     case "list_translation_models":
-      return ["gpt-4.1-mini", "gpt-4o-mini", "qwen2.5:7b"];
+      return ["gpt-6-luna", "gpt-6.1-terra", "qwen2.5:7b"];
     case "test_cloud_asr_connection":
       return {
         provider: "OpenAI Compatible",

@@ -1035,6 +1035,11 @@ fn provider_info(provider: &str) -> Option<TranslationProvider> {
         .find(|candidate| candidate.id == provider)
 }
 
+/// 用户没有另填地址时实际请求的地址；没有固定地址的服务返回空。
+pub(crate) fn default_endpoint(provider: &str) -> String {
+    provider_info(provider).map_or_else(String::new, |info| info.default_endpoint)
+}
+
 fn validate_provider_request(req: &TranslateRequest, provider: &TranslationProvider) -> Result<()> {
     if provider.requires_endpoint && request_endpoint(req, &provider.id).is_none() {
         return Err(FinalSubError::Validation(format!(
@@ -1920,7 +1925,7 @@ async fn translate_openai_compatible(
             "{provider_name} 缺少 API Key"
         )));
     }
-    let model = request_model(req).unwrap_or("gpt-4o-mini");
+    let model = request_model(req).unwrap_or("gpt-6-luna");
 
     let system_prompt = translation_system_prompt(req);
     let user_prompt = translation_user_prompt(req);
@@ -1990,7 +1995,7 @@ async fn translate_gemini(req: &TranslateRequest) -> Result<TranslateResponse> {
     let api_url = gemini_generate_content_url(
         &request_endpoint(req, "gemini")
             .unwrap_or_else(|| "https://generativelanguage.googleapis.com/v1beta".into()),
-        request_model(req).unwrap_or("gemini-2.5-flash"),
+        request_model(req).unwrap_or("gemini-3.5-flash-lite"),
     );
     let api_key = request_api_key(req).unwrap_or("");
     if api_key.is_empty() {

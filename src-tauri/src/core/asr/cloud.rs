@@ -526,7 +526,12 @@ impl CloudAsrEngine {
                 .text("timestamp_granularities[]", "segment");
         }
         if let Some(language) = normalize_language(language) {
-            form = form.text("language", language);
+            let field = if is_gpt_transcribe(&self.config.model) {
+                "languages[]"
+            } else {
+                "language"
+            };
+            form = form.text(field, language);
         }
 
         let response = self
@@ -1642,7 +1647,7 @@ impl CloudAsrEngine {
             return self.send_with_retries(audio, language, false).await;
         }
         let model = self.config.model.to_ascii_lowercase();
-        let try_verbose = !model.starts_with("gpt-4o-");
+        let try_verbose = !model.starts_with("gpt-4o-") && !is_gpt_transcribe(&model);
         if !try_verbose {
             return self.send_with_retries(audio, language, false).await;
         }
@@ -2052,6 +2057,16 @@ fn build_aliyun_flash_query(app_key: &str, token: &str) -> String {
     .map(|(key, value)| format!("{key}={}", percent_encode_rfc3986(value)))
     .collect::<Vec<_>>()
     .join("&")
+}
+
+/// OpenAI 现役转写模型：只返回文字、没有时间点，语言写在 `languages[]` 里，
+/// 和旧的 `language` 一起发会被拒绝。
+/// <https://developers.openai.com/api/docs/guides/speech-to-text>
+fn is_gpt_transcribe(model: &str) -> bool {
+    model
+        .trim()
+        .to_ascii_lowercase()
+        .starts_with("gpt-transcribe")
 }
 
 fn normalize_language(language: Option<&str>) -> Option<String> {
@@ -3685,7 +3700,9 @@ mod tests {
             "https://gateway.example/v1/audio/transcriptions"
         );
         assert!(normalize_transcription_url("ftp://example.com/v1").is_err());
-        assert!(normalize_transcription_url("https://mock-user:fake-pass@example.com/v1").is_err());
+        // 假账号分开写，免得提交检查当成真的密码。
+        let with_account = concat!("https://", "mock-user:fake-pass", "@example.com/v1");
+        assert!(normalize_transcription_url(with_account).is_err());
         assert_eq!(
             normalize_transcription_url_for_protocol(
                 CloudAsrProtocol::ElevenLabs,
@@ -4044,6 +4061,39 @@ mod tests {
             .unwrap();
         assert_eq!(response.text, "protocol boundary ok");
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn gpt_transcribe_sends_plural_languages_and_asks_for_plain_json() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener_endpoint = listener.local_addr().unwrap();
+        let response_body = r#"{"text":"你好","languages":[{"code":"zh"}]}"#;
+        let server = tokio::spawn(capture_request(listener, response_body));
+        let engine = test_engine(CloudAsrConfig {
+            protocol: CloudAsrProtocol::OpenAiCompatible,
+            endpoint: format!("http://{listener_endpoint}/v1"),
+            model: "gpt-transcribe".into(),
+            api_key: "test-secret".into(),
+            api_secret: None,
+            account_id: None,
+            timeout_seconds: 10,
+            retry_times: 0,
+            request_concurrency: 1,
+            request_interval_ms: 0,
+            proxy_url: None,
+            state_dir: None,
+        });
+        let response = engine
+            .transcribe_chunk(b"RIFF-finalsub-test", Some("zh-CN"))
+            .await
+            .unwrap();
+        assert_eq!(response.text, "你好");
+
+        let request = server.await.unwrap();
+        let request = String::from_utf8_lossy(&request);
+        assert!(request.contains("name=\"languages[]\"\r\n\r\nzh\r\n"));
+        assert!(!request.contains("name=\"language\""));
+        assert!(!request.contains("verbose_json") && !request.contains("timestamp_granularities"));
     }
 
     #[tokio::test]

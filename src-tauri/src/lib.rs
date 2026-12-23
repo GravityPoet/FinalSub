@@ -202,6 +202,7 @@ pub fn run() {
             commands::delete_provider_secret,
             commands::get_ffmpeg_version,
             commands::get_settings,
+            commands::take_model_replacements,
             commands::get_storage_layout,
             commands::inspect_storage_usage,
             commands::cleanup_temp_files,

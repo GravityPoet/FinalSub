@@ -2,6 +2,7 @@ mod download;
 mod dubbing;
 mod engine;
 mod models;
+mod openai_realtime;
 mod providers;
 mod voice_profiles;
 mod volcengine;

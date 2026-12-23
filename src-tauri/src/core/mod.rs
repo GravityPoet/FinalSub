@@ -7,6 +7,7 @@ pub mod models;
 pub mod opencc;
 pub mod power_save;
 pub mod recipes;
+pub mod retired_models;
 pub mod secrets;
 pub mod settings;
 pub mod style_presets;

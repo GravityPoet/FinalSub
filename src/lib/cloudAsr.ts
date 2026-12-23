@@ -24,7 +24,7 @@ export interface AsrService {
 export const CUSTOM_ASR_SERVICE = "custom";
 
 export const ASR_SERVICES: AsrService[] = [
-  { id: "openai", label: "models.cloudProviderOpenai", protocol: "openai-compatible", endpoint: "https://api.openai.com/v1", model: "gpt-4o-transcribe" },
+  { id: "openai", label: "models.cloudProviderOpenai", protocol: "openai-compatible", endpoint: "https://api.openai.com/v1", model: "gpt-transcribe" },
   { id: "groq", label: "models.cloudProviderGroq", protocol: "openai-compatible", endpoint: "https://api.groq.com/openai/v1", model: "whisper-large-v3-turbo" },
   { id: "siliconflow", label: "models.cloudProviderSiliconflow", protocol: "openai-compatible", endpoint: "https://api.siliconflow.cn/v1", model: "FunAudioLLM/SenseVoiceSmall" },
   { id: "elevenlabs", label: "models.cloudProviderElevenlabs", protocol: "elevenlabs", endpoint: "https://api.elevenlabs.io", model: "scribe_v2" },

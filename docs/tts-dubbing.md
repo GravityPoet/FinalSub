@@ -40,6 +40,8 @@ ZipVoice 额外要求：
 - 未勾选文本上传授权时，后端拒绝合成；
 - 音频响应最多 64 MB，错误体最多 16 KB 并移除控制字符；
 - 返回音频统一转换为 24 kHz 单声道 PCM WAV，再进入时间轴层。
+- OpenAI 的 `/audio/speech` 模型（`tts-1`、`tts-1-hd`、`gpt-4o-mini-tts`）在 2027-01-06 停用（[官方停用表](https://developers.openai.com/api/docs/deprecations)）。模型名以 `gpt-realtime` 开头时改走 Realtime WebSocket，地址、密钥、超时、取消、禁止重定向和 64 MB 上限都和原来一样，语速最快 1.5×；念出来的文字会和字幕核对，不一致就重念一次，仍不一致则报错。其他模型仍走 `/audio/speech`。
+- 模型到了停用日，应用会换成官方推荐的替代并提示一次；只认官方地址，停用日之前不动用户的选择。名单在 `src-tauri/src/core/retired_models.rs`。
 - 火山引擎豆包使用固定官方 V3 单向流式 HTTP Endpoint、`X-Api-Key`、`X-Api-Resource-Id` 与请求 ID；`seed-tts-2.0`、`seed-tts-1.0`、`seed-tts-1.0-concurr` 由实例显式选择，chunked JSON 中的 base64 裸 PCM 直接拼接并写 WAV 头，协议归一化阶段不启动 FFmpeg。语速以 `speech_rate` 原生映射到 `[-50, 100]`；`S_` 开头音色自动路由到 `seed-icl-2.0`。
 - 豆包单行合成采用 1,000 个 Unicode 字符的保守前置上限；超限会在联网前明确要求拆分，避免把长文本请求耗到默认超时。
 - 豆包实例是单例，API Key 仍按固定 Endpoint 绑定本地凭据存储；界面明确区分豆包语音 Key 与火山方舟推理 Key，资源版本/音色错配、鉴权失败和并发限流会给出定向提示。官方接口参考：[单向流式语音合成 HTTP](https://www.volcengine.com/docs/6561/2528925)。
