@@ -64,7 +64,7 @@ Subtitling and dubbing videos today forces an ugly trade-off. Online SaaS studio
 
 ## Quick Start
 
-**Prerequisites:** macOS 12+ on Apple Silicon (`arm64`), a ~48 MB download that takes about 280 MB once installed, plus disk space for the local models you choose. No Python, Conda, or Homebrew required for bundled native engines (optional `uv` only if you enable Parakeet MLX V2).
+**Prerequisites:** macOS 12+ on Apple Silicon (`arm64`), a ~48 MB download that takes about 120 MB once installed, plus disk space for the local models you choose. No Python, Conda, or Homebrew required for bundled native engines (optional `uv` only if you enable Parakeet MLX V2).
 
 1. **Download & verify integrity** — grab `FinalSub-1.0.17-macos-arm64-self-signed.dmg` and its matching `.sha256` file from the [Latest Release](https://github.com/GravityPoet/FinalSub/releases/latest), then verify in Terminal:
 

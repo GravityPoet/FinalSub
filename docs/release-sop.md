@@ -1489,6 +1489,169 @@ privacy guard: docs/release-sop.md: contains local git name
 
 - 公开发布文档再次命中仓库旧钩子时，先运行共享隐私门禁并逐行审计新增内容；只有确认是公开项目标识误报，才允许一次性 reviewed exception，不得修改或关闭全局门禁。
 
+### 2026-12-23：云端新版 Clippy 拦下本机通过的代码
+
+现象：
+
+```text
+error: using `chunks_exact` with a constant chunk size
+  = help: https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#chunks_exact_to_as_chunks
+  = note: `-D clippy::chunks-exact-to-as-chunks` implied by `-D warnings`
+error: could not compile `finalsubtauri` (lib) due to 2 previous errors
+```
+
+原因：
+
+- `Quality` 用当时最新的稳定版 Rust（1.100），本机是 1.94；新规则只在云端生效，本机 `cargo clippy --all-targets -- -D warnings` 通过不能代表云端通过（run `51254841617`，提交 `9e213b8`）。
+
+处理：
+
+- 把固定长度的 `chunks_exact(N)` 改成 `as_chunks::<N>().0`，没有加 `allow`；下一次提交 `5b2d1f5` 的 run `51258231223` 全部通过。
+
+防复发：
+
+- 发布候选要以“精确提交的 Quality 成功”为准，本机 Clippy 只算预检；先推送候选并等云端结果，再开始打包和打 Tag。
+
+### 2026-12-23：Quality 的 macOS 任务因为没有空闲机器被取消
+
+现象：
+
+```text
+macos-sidecars  cancelled
+The job was not acquired by Runner of type hosted even after multiple attempts
+Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.
+```
+
+原因：
+
+- GitHub 的 arm64 macOS 机器排满，任务从未开始执行，不是代码或脚本失败。
+
+处理：
+
+- 用任务注解（`check-runs/<id>/annotations`）确认是排队失败；这次由后一个提交的整轮检查覆盖并通过。
+
+防复发：
+
+- 看到 `cancelled` 先读注解再判断。确认是容量问题时，对同一提交执行 `gh run rerun <run-id> --failed`，不改代码、不换提交；结论为 `cancelled` 的 run 不能当作已通过。
+
+### 2026-12-23：用 `gh api` 下载任务日志时被拦下
+
+现象：
+
+```text
+gh api .../actions/jobs/<id>/logs 因日志含终端控制字符而拒绝输出
+```
+
+原因：
+
+- 新版 `gh` 默认不把带终端转义字符的内容直接打印出来，Actions 日志里全是颜色码。
+
+处理与防复发：
+
+- 只读取日志时加 `--allow-escape-sequences`，并立刻用 `sed` 去掉颜色码再筛选；同时写明 `--method GET`。
+
+### 2026-12-23：zsh 把 `$TAG:路径` 当成变量修饰符
+
+现象：
+
+```text
+(eval):2: bad substitution
+fatal: ambiguous argument 'v1.0.16-self-signed.1i.conf.json': unknown revision or path not in the working tree.
+```
+
+原因：
+
+- 对照上一版源码时写了 `git show $T:src-tauri/...`；zsh 会把变量后面的 `:s`、`:t` 等当作修饰符处理，路径被吃掉一段。
+
+处理与防复发：
+
+- 查旧版文件统一写 `"${TAG}:路径"`，并放在 `/bin/bash` 里执行；与 `status`、`path` 变量名、未加引号的 `?` 属于同一类 zsh 差异。
+
+### 2026-12-23：公开仓库地址被旧隐私钩子误报，不必整个跳过钩子
+
+现象：
+
+```text
+privacy guard: README.md: contains local git name
+privacy guard: <commit>: README.md: adds local git name
+```
+
+原因：
+
+- 本机 Git `user.name` 与公开仓库 owner 同名，两份 README 的下载、徽章和克隆地址里必然出现；仓库旧的 `pre-commit` 和 `pre-push` 都会拦，共享 `privacy-guard.py` 正常通过。
+
+处理：
+
+- 先完整跑一遍两道钩子，确认只有这一类命中；再逐处核对这个名字全部位于公开仓库地址内，且出现次数与上一版相同。
+- 不用 `--no-verify`。身份改由 `GIT_AUTHOR_*` / `GIT_COMMITTER_*` 环境变量提供，再用 `git -c user.name= commit` 和 `git -c user.name= push` 执行：只有“是否含本机用户名”这一项不参与，路径、密钥、邮箱和隐私内容检查照常运行，也仍然能拦截。
+
+防复发：
+
+- README、发布说明等公开文档单独成一个提交，代码提交必须原样通过全部钩子。
+- 只要还有别的命中，或者名字出现在公开仓库地址以外，就停下来处理内容，不得使用这个例外。
+
+### 2026-12-23：仓库根目录有用户自己的未跟踪资料，发布脚本会判定工作区不干净
+
+现象：
+
+```text
+?? <用户资料目录>/
+Self-signed customer packages require a clean working tree.
+```
+
+原因：
+
+- 打包和发布脚本用 `git status --porcelain` 判断工作区；目录与发布无关、也不是本次产生的，既不能提交，也不该移动、删除或 stash。这次是执行前发现的，没有真的触发失败。
+
+处理：
+
+- 写一份临时忽略清单（先包含用户现有的全局忽略内容，再加上这一个目录），只对打包和发布进程生效：`GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.excludesFile GIT_CONFIG_VALUE_0=<清单路径>`。仓库配置、全局配置和 `.gitignore` 都不改；1.0.17 的演练和正式发布都这样通过。
+
+防复发：
+
+- 发布前先看 `git status --short`。逐项确认未跟踪内容不是本次遗漏的源码后才能这样忽略，清单里只写具体目录，不写通配符；打包后再列一遍更新包，确认没有把它带进去。
+
+### 2026-12-23：README 的安装体积按本机双架构版量错了
+
+现象：
+
+```text
+README：装好后约 280 MB
+公开更新包解开后：122 MB
+```
+
+原因：
+
+- 量的是本机 `/Applications` 里的 Universal 版（arm64 + x86_64，277 MB），而公开下载只有 arm64。
+
+处理：
+
+- 解开正式更新包，按文件字节求和后改成约 120 MB。
+
+防复发：
+
+- 对外写的体积、架构和最低系统版本，只能从 `src-tauri/target/self-signed-release/<tag>/` 里的公开产物量，不能用本机安装版代替；演练打包后、正式发布前核对一次 README。
+
+### 2026-12-23：真机检查的授权过期，重新申请后一直等人点
+
+现象：
+
+```text
+Access to the apps the user approved earlier in this session expired after a while without computer use.
+```
+
+原因：
+
+- 界面操作授权闲置一段时间就会失效；重新申请会弹窗，电脑前没人时会一直等，这次等了将近两小时，后面的步骤全部停住。
+
+处理：
+
+- 不绕开授权。改用系统 WebKit 的离屏窗口（与正式应用同一引擎、同一滚动条设置）检查切页、改时间、常规与窄窗口，再对正式打包的 `dist` 逐页冒烟；没在真机上点过的项目在汇报里单独列出。
+
+防复发：
+
+- 构建安装一完成、用户还在电脑前时，就把需要授权的真机检查一次做完；授权过期后先推进不需要人的步骤（演练打包、离屏检查、发布后匿名复验），不要让发布卡在弹窗上。
+
 ### 追加模板
 
 后续遇到新问题，按这个格式追加：

@@ -64,7 +64,7 @@
 
 ## 60 秒快速上手
 
-**前置要求：** macOS 12+（Apple Silicon / `arm64`），安装包约 48 MB，装好后约 280 MB（另需你自选的本地模型空间）。内置原生引擎无需安装 Python、Conda 或 Homebrew（仅在主动选用 Parakeet MLX V2 时需要 `uv`）。
+**前置要求：** macOS 12+（Apple Silicon / `arm64`），安装包约 48 MB，装好后约 120 MB（另需你自选的本地模型空间）。内置原生引擎无需安装 Python、Conda 或 Homebrew（仅在主动选用 Parakeet MLX V2 时需要 `uv`）。
 
 1. **下载并核对校验和** — 前往 [最新 Release 页面](https://github.com/GravityPoet/FinalSub/releases/latest) 下载 `FinalSub-1.0.17-macos-arm64-self-signed.dmg` 与同名 `.sha256` 文件，在终端验证完整性：
 
