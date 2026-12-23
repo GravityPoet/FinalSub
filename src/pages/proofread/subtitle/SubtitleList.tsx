@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
-import { Check, Combine, Ellipsis, Scissors, Sparkles, X } from 'lucide-react';
+import { Check, Combine, Ellipsis, Scissors, Sparkles, Trash2, X } from 'lucide-react';
 import type { Subtitle } from '../useStandaloneSubtitles';
 import { ActionMenu } from '../../../components/ui/ActionMenu';
 import { Button } from '../../../components/ui/Button';
@@ -17,12 +17,15 @@ interface SubtitleListProps {
   isFailed: (subtitle: Subtitle) => boolean;
   /** 有待检查问题的行：序号 → 问题说明 */
   flags: Map<number, string>;
+  /** 把光标放进这一行的原文，每次给一个新对象 */
+  focusRow: { index: number } | null;
   onSelect: (index: number) => void;
   onChange: (index: number, field: CueField, value: string) => void;
   onCursorChange: (position: number) => void;
   onPolish: (index: number) => void;
   onSplit: (index: number) => void;
   onMergeNext: (index: number) => void;
+  onDelete: (index: number) => void;
   onTimeChange: (index: number, startMs: number, endMs: number, formattedRange: string) => void;
 }
 
@@ -36,14 +39,15 @@ interface CueRowProps {
   cue: Subtitle;
   index: number;
   isLast: boolean;
+  isOnly: boolean;
   current: boolean;
   bilingual: boolean;
   failed: boolean;
   flag: string | undefined;
-  handlers: { current: Omit<SubtitleListProps, 'subtitles' | 'currentIndex' | 'bilingual' | 'isFailed' | 'flags'> & { move: (index: number, field: CueField) => void } };
+  handlers: { current: Omit<SubtitleListProps, 'subtitles' | 'currentIndex' | 'bilingual' | 'isFailed' | 'flags' | 'focusRow'> & { move: (index: number, field: CueField) => void } };
 }
 
-const CueRow = memo(function CueRow({ cue, index, isLast, current, bilingual, failed, flag, handlers }: CueRowProps) {
+const CueRow = memo(function CueRow({ cue, index, isLast, isOnly, current, bilingual, failed, flag, handlers }: CueRowProps) {
   const { t } = useI18n();
   const [editingTime, setEditingTime] = useState<{ start: string; end: string } | null>(null);
   const [timeError, setTimeError] = useState(false);
@@ -152,6 +156,7 @@ const CueRow = memo(function CueRow({ cue, index, isLast, current, bilingual, fa
             ...(bilingual ? [{ label: t('proofread.toolbar.aiOptimize'), icon: <Sparkles size={15} />, action: () => handlers.current.onPolish(index) }] : []),
             { label: t('proofread.list.splitSubtitle'), icon: <Scissors size={15} />, action: () => handlers.current.onSplit(index) },
             { label: t('quality.merge'), icon: <Combine size={15} />, disabled: isLast, action: () => handlers.current.onMergeNext(index) },
+            { label: t('proofread.list.deleteSubtitle'), icon: <Trash2 size={15} />, tone: 'danger', separated: true, disabled: isOnly, action: () => handlers.current.onDelete(index) },
           ]}
         >
           <Ellipsis size={16} />
@@ -162,7 +167,7 @@ const CueRow = memo(function CueRow({ cue, index, isLast, current, bilingual, fa
 });
 
 /** 字幕表：一行一条，原文译文并排，直接点开就能改。 */
-export default function SubtitleList({ subtitles, currentIndex, bilingual, isFailed, flags, ...actions }: SubtitleListProps) {
+export default function SubtitleList({ subtitles, currentIndex, bilingual, isFailed, flags, focusRow, ...actions }: SubtitleListProps) {
   const { t } = useI18n();
   const container = useRef<HTMLDivElement>(null);
   const skipScroll = useRef(false);
@@ -196,6 +201,16 @@ export default function SubtitleList({ subtitles, currentIndex, bilingual, isFai
     }
   }, [currentIndex]);
 
+  // 靠后的行要等上面把它渲染出来，所以随 limit 再试一次
+  const focused = useRef(focusRow);
+  useEffect(() => {
+    if (!focusRow || focused.current === focusRow) return;
+    const field = container.current?.querySelector<HTMLTextAreaElement>(`#subtitle-${focusRow.index} [data-cue-field="sourceContent"]`);
+    if (!field) return;
+    focused.current = focusRow;
+    field.focus({ preventScroll: true });
+  }, [focusRow, limit, subtitles]);
+
   const visible = useMemo(() => subtitles.slice(0, limit), [limit, subtitles]);
   const remaining = subtitles.length - limit;
 
@@ -207,6 +222,7 @@ export default function SubtitleList({ subtitles, currentIndex, bilingual, isFai
           cue={cue}
           index={index}
           isLast={index === subtitles.length - 1}
+          isOnly={subtitles.length === 1}
           current={currentIndex === index}
           bilingual={bilingual}
           failed={isFailed(cue)}

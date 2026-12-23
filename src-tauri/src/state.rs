@@ -26,6 +26,8 @@ pub struct AppState {
     pub burn_controls:
         Arc<RwLock<std::collections::HashMap<String, tokio::sync::oneshot::Sender<()>>>>,
     pub tts_controls: Arc<RwLock<std::collections::HashMap<String, Arc<AtomicBool>>>>,
+    /// 校对页正在听的那个视频。丢掉它就停下
+    pub(crate) speech_check: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     pub(crate) tts_worker: crate::core::tts::TtsWorkerManager,
     pub(crate) proofread_io: Arc<Mutex<()>>,
     pub(crate) dubbing_session_io: Arc<Mutex<()>>,
@@ -94,6 +96,7 @@ impl AppState {
             tts_model_controls: Arc::new(RwLock::new(std::collections::HashMap::new())),
             burn_controls: Arc::new(RwLock::new(std::collections::HashMap::new())),
             tts_controls: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            speech_check: Mutex::new(None),
             tts_worker: crate::core::tts::TtsWorkerManager::default(),
             proofread_io: Arc::new(Mutex::new(())),
             dubbing_session_io: Arc::new(Mutex::new(())),

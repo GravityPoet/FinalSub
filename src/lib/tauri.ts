@@ -741,10 +741,22 @@ export interface Task {
 
 export interface QualityCue { start_ms: number; end_ms: number; source: string; target?: string | null; }
 export interface QualityIssue { cue_index: number; start_ms: number; end_ms: number; code: string; value: number; }
-export interface QualityReport { cue_count: number; affected_cues: number; issues: QualityIssue[]; }
+/** speech_checked：原声已经听过，“有没有漏掉的话”是查过的结论 */
+export interface QualityReport { cue_count: number; affected_cues: number; issues: QualityIssue[]; speech_checked?: boolean; }
+/** 有人说话、却没有字幕。cue_index 是它前面那条字幕，start_ms/end_ms 是空缺的这段时间 */
+export const MISSED_SPEECH = "missed-speech";
 export interface TaskReviewSource { source_path: string; target_path: string | null; source_content: string; target_content: string | null; version: string; media_path: string | null; source_language: string; target_language: string; }
-export function inspectSubtitleQuality(cues: QualityCue[], sourceLanguage: string, targetLanguage: string): Promise<QualityReport> {
-  return invoke("inspect_subtitle_quality", { cues, sourceLanguage, targetLanguage });
+export function inspectSubtitleQuality(cues: QualityCue[], sourceLanguage: string, targetLanguage: string, mediaPath?: string): Promise<QualityReport> {
+  return invoke("inspect_subtitle_quality", { cues, sourceLanguage, targetLanguage, mediaPath: mediaPath || null });
+}
+export const SPEECH_CHECK_PROGRESS_EVENT = "speech-check-progress";
+export interface SpeechCheckProgress { media_path: string; heard_seconds: number; }
+/** 把视频的原声听一遍，之后检查字幕时就能查出漏掉的话 */
+export function checkMissedSpeech(mediaPath: string): Promise<void> {
+  return invoke("check_missed_speech", { mediaPath });
+}
+export function cancelMissedSpeechCheck(): Promise<void> {
+  return invoke("cancel_missed_speech_check");
 }
 export function getTaskReviewSource(taskId: string): Promise<TaskReviewSource> {
   return invoke("get_task_review_source", { taskId });
@@ -2465,11 +2477,18 @@ function savedSettingsFromArgs(args: InvokeArgs): Settings {
   return createMockSettings();
 }
 
+const mockListenedMedia = new Set<string>();
+
 function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
   switch (command) {
     case "inspect_subtitle_quality":
       // Healthy fixture: rule correctness is covered by the native quality tests.
-      return { cue_count: Array.isArray(args?.cues) ? args.cues.length : 0, affected_cues: 0, issues: [] } satisfies QualityReport;
+      return { cue_count: Array.isArray(args?.cues) ? args.cues.length : 0, affected_cues: 0, issues: [], speech_checked: mockListenedMedia.has(String(args?.mediaPath)) } satisfies QualityReport;
+    case "check_missed_speech":
+      mockListenedMedia.add(String(args?.mediaPath));
+      return undefined;
+    case "cancel_missed_speech_check":
+      return undefined;
     case "get_app_info":
       return { name: "FinalSub", version: "1.0.14" } satisfies AppInfo;
     case "get_settings":

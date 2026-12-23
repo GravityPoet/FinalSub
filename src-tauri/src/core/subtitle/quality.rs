@@ -1,3 +1,4 @@
+use crate::core::asr::speech_map::SpeechSpan;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -23,7 +24,13 @@ pub struct QualityReport {
     pub cue_count: usize,
     pub affected_cues: usize,
     pub issues: Vec<QualityIssue>,
+    /// 原声已经听过，“有没有漏掉的话”是查过的结论
+    #[serde(default)]
+    pub speech_checked: bool,
 }
+
+/// 有人说话、却没有字幕。`cue_index` 是它前面那条字幕，`start_ms`/`end_ms` 是空缺的这段时间。
+pub const MISSED_SPEECH: &str = "missed-speech";
 
 pub fn validate_cues(cues: &[QualityCue]) -> Result<(), String> {
     if cues.len() > 100_000
@@ -146,7 +153,115 @@ pub fn untranslated_evidence(
     }
 }
 
-pub fn inspect(cues: &[QualityCue], from: &str, to: &str) -> QualityReport {
+/// 字幕的起止和人声总有零点几秒的出入
+const CUE_EDGE_MS: u64 = 150;
+/// 挨着字幕多出来的一截，这么长才算漏了；再短多半只是字幕收得早
+const LEFTOVER_MS: u64 = 1_500;
+/// 整段都没有字幕的，加起来说了这么久才算；再短多半是咳嗽、应声
+const UNCOVERED_MS: u64 = 1_000;
+/// 中间停顿不超过这么久，算同一处
+const SAME_PLACE_MS: u64 = 2_000;
+
+/// 找出有人说话、却没有字幕的地方。空白字幕也算有字幕，它自己会报“没有文字”。
+fn missed_speech(cues: &[QualityCue], speech: &[SpeechSpan]) -> Vec<QualityIssue> {
+    struct Place {
+        /// 前面有几段字幕。相同就说明两处之间没有隔着字幕
+        slot: usize,
+        start: u64,
+        end: u64,
+        spoken: u64,
+    }
+    // 重叠或首尾相接的并成一段。说得很长的话会被检测器切成几截，也要先接回去
+    fn joined(mut spans: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+        spans.sort_unstable();
+        let mut result: Vec<(u64, u64)> = Vec::new();
+        for (start, end) in spans {
+            match result.last_mut() {
+                Some(last) if start <= last.1 => last.1 = last.1.max(end),
+                _ => result.push((start, end)),
+            }
+        }
+        result
+    }
+
+    let covered = joined(
+        cues.iter()
+            .map(|cue| {
+                let end = cue.end_ms.max(cue.start_ms);
+                (cue.start_ms.saturating_sub(CUE_EDGE_MS), end + CUE_EDGE_MS)
+            })
+            .collect(),
+    );
+    let spoken = joined(
+        speech
+            .iter()
+            .filter(|span| span.end_ms > span.start_ms)
+            .map(|span| (span.start_ms, span.end_ms))
+            .collect(),
+    );
+
+    let mut places: Vec<Place> = Vec::new();
+    for (start, end) in spoken {
+        let mut slot = covered.partition_point(|cue| cue.1 <= start);
+        let mut from = start;
+        loop {
+            let next = covered.get(slot);
+            let to = next.map_or(end, |cue| cue.0.min(end));
+            let length = to.saturating_sub(from);
+            let uncovered = from == start && to == end;
+            if length >= LEFTOVER_MS || (uncovered && length > 0) {
+                match places.last_mut() {
+                    Some(last) if last.slot == slot && from - last.end <= SAME_PLACE_MS => {
+                        last.end = to;
+                        last.spoken += length;
+                    }
+                    _ => places.push(Place {
+                        slot,
+                        start: from,
+                        end: to,
+                        spoken: length,
+                    }),
+                }
+            }
+            match next {
+                Some(cue) if cue.1 < end => {
+                    from = cue.1;
+                    slot += 1;
+                }
+                _ => break,
+            }
+        }
+    }
+
+    let mut order: Vec<(u64, usize)> = cues
+        .iter()
+        .enumerate()
+        .map(|(index, cue)| (cue.start_ms, index))
+        .collect();
+    order.sort_unstable();
+    places
+        .into_iter()
+        .filter(|place| place.spoken >= UNCOVERED_MS)
+        .map(|place| {
+            let before = order.partition_point(|&(start, _)| start <= place.start);
+            QualityIssue {
+                cue_index: before.checked_sub(1).map_or(0, |at| order[at].1),
+                start_ms: place.start,
+                end_ms: place.end,
+                code: MISSED_SPEECH.into(),
+                value: ((place.end - place.start) as f64 / 100.0).round() / 10.0,
+            }
+        })
+        .collect()
+}
+
+/// `speech` 是原声里有人说话的时间；还没听过就传 `None`，不查漏句。
+pub fn inspect(
+    cues: &[QualityCue],
+    from: &str,
+    to: &str,
+    speech: Option<&[SpeechSpan]>,
+) -> QualityReport {
     let mut issues = Vec::new();
     let mut previous_end = 0;
     let mut previous_text = String::new();
@@ -228,10 +343,15 @@ pub fn inspect(cues: &[QualityCue], from: &str, to: &str) -> QualityReport {
         .map(|issue| issue.cue_index)
         .collect::<std::collections::HashSet<_>>()
         .len();
+    if let Some(speech) = speech {
+        issues.extend(missed_speech(cues, speech));
+        issues.sort_by_key(|issue| issue.start_ms);
+    }
     QualityReport {
         cue_count: cues.len(),
         affected_cues,
         issues,
+        speech_checked: speech.is_some(),
     }
 }
 
@@ -278,7 +398,7 @@ mod tests {
             source: "This is a readable sentence.".into(),
             target: Some("这是一句易读的字幕。".into()),
         };
-        assert!(inspect(std::slice::from_ref(&good), "en", "zh")
+        assert!(inspect(std::slice::from_ref(&good), "en", "zh", None)
             .issues
             .is_empty());
         let broken = QualityCue {
@@ -287,7 +407,7 @@ mod tests {
             source: "This is a very long subtitle line that cannot be read in time.".into(),
             target: Some(String::new()),
         };
-        let report = inspect(&[good, broken], "en", "zh");
+        let report = inspect(&[good, broken], "en", "zh", None);
         for code in [
             "overlap",
             "short-duration",
@@ -298,5 +418,108 @@ mod tests {
             assert!(report.issues.iter().any(|i| i.code == code), "{code}");
         }
         assert_eq!(report.affected_cues, 1);
+        assert!(!report.speech_checked);
+    }
+
+    fn cue(start_ms: u64, end_ms: u64) -> QualityCue {
+        QualityCue {
+            start_ms,
+            end_ms,
+            source: "字幕".into(),
+            target: None,
+        }
+    }
+    /// 有人说话却没字幕的几处：（前一条字幕，开始，结束）
+    fn missed(cues: &[QualityCue], speech: &[(u64, u64)]) -> Vec<(usize, u64, u64)> {
+        let speech: Vec<_> = speech
+            .iter()
+            .map(|&(start_ms, end_ms)| SpeechSpan { start_ms, end_ms })
+            .collect();
+        inspect(cues, "zh", "", Some(&speech))
+            .issues
+            .into_iter()
+            .filter(|issue| issue.code == MISSED_SPEECH)
+            .map(|issue| (issue.cue_index, issue.start_ms, issue.end_ms))
+            .collect()
+    }
+
+    #[test]
+    fn speech_without_a_cue_is_reported_where_it_happens() {
+        let cues = [cue(5_000, 8_000), cue(20_000, 23_000)];
+        let speech = [
+            (1_000, 3_000),   // 第一条字幕之前
+            (5_000, 8_000),   // 有字幕
+            (12_000, 15_000), // 两条之间
+            (20_000, 23_000),
+            (30_000, 34_000), // 最后一条之后
+        ];
+        assert_eq!(
+            missed(&cues, &speech),
+            [(0, 1_000, 3_000), (0, 12_000, 15_000), (1, 30_000, 34_000)]
+        );
+
+        let speech: Vec<_> = speech
+            .iter()
+            .map(|&(start_ms, end_ms)| SpeechSpan { start_ms, end_ms })
+            .collect();
+        let report = inspect(&cues, "zh", "", Some(&speech));
+        assert!(report.speech_checked);
+        // 漏的话不算在“有几行字幕要检查”里
+        assert_eq!(report.affected_cues, 0);
+        assert_eq!(report.issues[1].value, 3.0);
+        assert!(inspect(&cues, "zh", "", Some(&[])).speech_checked);
+    }
+
+    #[test]
+    fn loose_cue_timing_and_short_noises_are_not_missed_speech() {
+        // 字幕比人声早收 1.4 秒、晚起 1 秒：时间松，不是漏字
+        assert!(missed(&[cue(2_000, 6_600)], &[(1_000, 8_000)]).is_empty());
+        // 同一口气里后半句真没了
+        assert_eq!(
+            missed(&[cue(1_000, 4_000)], &[(1_000, 8_000)]),
+            [(0, 4_150, 8_000)]
+        );
+        // 前后都有字幕，中间一大截没有
+        assert_eq!(
+            missed(&[cue(1_000, 4_000), cue(9_000, 12_000)], &[(1_000, 12_000)]),
+            [(0, 4_150, 8_850)]
+        );
+        // 一声咳嗽
+        assert!(missed(&[cue(1_000, 4_000)], &[(9_000, 9_700)]).is_empty());
+    }
+
+    #[test]
+    fn neighbouring_pieces_become_one_place_but_never_across_a_cue() {
+        // 几声短的凑起来说了 1.2 秒；停顿太久的另算一处
+        assert_eq!(
+            missed(
+                &[cue(0, 1_000)],
+                &[(5_000, 5_600), (7_000, 7_600), (20_000, 22_000)]
+            ),
+            [(0, 5_000, 7_600), (0, 20_000, 22_000)]
+        );
+        // 中间隔着一条字幕，各算各的
+        assert_eq!(
+            missed(&[cue(6_300, 6_600)], &[(4_000, 6_000), (7_000, 9_000)]),
+            [(0, 4_000, 6_000), (0, 7_000, 9_000)]
+        );
+        // 说得很长的一段被切成首尾相接的两截，仍是一处；空白字幕也算占住了位置
+        let mut blank = cue(40_000, 45_000);
+        blank.source.clear();
+        assert_eq!(
+            missed(&[blank], &[(0, 30_000), (30_000, 33_000), (40_000, 45_000)]),
+            [(0, 0, 33_000)]
+        );
+    }
+
+    #[test]
+    fn unsorted_overlapping_and_empty_input_do_not_break_the_check() {
+        let cues = [cue(10_000, 12_000), cue(1_000, 11_000), cue(5_000, 4_000)];
+        assert_eq!(
+            missed(&cues, &[(20_000, 22_000), (0, 12_000)]),
+            [(0, 20_000, 22_000)]
+        );
+        assert_eq!(missed(&[], &[(1_000, 3_000)]), [(0, 1_000, 3_000)]);
+        assert!(missed(&cues, &[(5_000, 5_000), (9_000, 8_000)]).is_empty());
     }
 }

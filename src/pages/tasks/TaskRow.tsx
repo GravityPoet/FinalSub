@@ -9,7 +9,7 @@ import { Notice } from "../../components/ui/Notice";
 import { useI18n, type TranslationKey } from "../../lib/i18n";
 import { engineLabel, formatWhen, languageLabelKey } from "../../lib/languages";
 import { STAGE_ICONS, awaitsDubbingReview, awaitsSubtitleReview, reviewRoute, taskOutputs, taskProgressText } from "../../lib/stages";
-import type { Task } from "../../lib/tauri";
+import { MISSED_SPEECH, type Task } from "../../lib/tauri";
 
 export interface TaskActions {
   pause: (taskId: string) => void;
@@ -96,13 +96,17 @@ export function TaskRow({ task, expanded, onToggle, selecting, selected, onSelec
     return key ? t(key) : code;
   };
 
+  const report = task.quality_report;
+  const missedPlaces = report?.issues.filter((issue) => issue.code === MISSED_SPEECH).length ?? 0;
+  const missedNote = missedPlaces > 0 && t("quality.missedCount", { count: missedPlaces });
+
   const summary = waiting
-    ? [t(reviewCopy(task).title), unsent && t("proofread.start.draft")].filter(Boolean).join(" · ")
+    ? [t(reviewCopy(task).title), unsent && t("proofread.start.draft"), awaitsSubtitleReview(task) && missedNote].filter(Boolean).join(" · ")
     : task.status === "error"
       ? (task.error || task.status_message).split("\n")[0]
       : task.status === "running"
         ? taskProgressText(task, t, locale)
-        : [t(`tasks.status.${task.status}` as TranslationKey), formatWhen(task.updated_at || task.created_at, locale)].join(" · ");
+        : [t(`tasks.status.${task.status}` as TranslationKey), task.status === "done" && missedNote, formatWhen(task.updated_at || task.created_at, locale)].filter(Boolean).join(" · ");
 
   const main: ReactNode = waiting && (awaitsSubtitleReview(task) || task.pipeline?.dubbing_session_id) ? (
     <Button type="button" size="sm" variant="attention" onClick={() => actions.go(reviewRoute(task))}>
@@ -252,9 +256,10 @@ export function TaskRow({ task, expanded, onToggle, selecting, selected, onSelec
             </Notice>
           )}
           {task.error && <Notice tone="danger"><span className="select-text whitespace-pre-wrap break-all">{task.error}</span></Notice>}
-          {task.quality_report && task.quality_report.affected_cues > 0 && (
+          {report && (report.affected_cues > 0 || missedNote) && (
             <Notice action={<Button type="button" size="sm" onClick={() => actions.go(`/proofread?task=${encodeURIComponent(task.id)}`)}>{t("quality.open")}</Button>}>
-              {t("quality.summary", { count: task.quality_report.affected_cues, total: task.quality_report.cue_count })}
+              {missedNote && <p>{missedNote}</p>}
+              {report.affected_cues > 0 && <p>{t("quality.summary", { count: report.affected_cues, total: report.cue_count })}</p>}
             </Notice>
           )}
           {outputs.length > 0 && (

@@ -8,7 +8,7 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::core::asr::parakeet::ParakeetEngine;
 use crate::core::asr::whisper::WhisperCppEngine;
-use crate::core::asr::{AsrEngine, AsrModelRef, TranscribeJob};
+use crate::core::asr::{speech_map, AsrEngine, AsrModelRef, TranscribeJob};
 use crate::core::audio;
 use crate::core::logs::{self, LogEntry, LogQuery};
 use crate::core::models::{self, AsrModelInfo, ModelStatus};
@@ -3730,7 +3730,9 @@ pub async fn publish_task_review(
     let mut tasks = state.tasks.write().await;
     let task = tasks.get(&task_id).cloned().ok_or("任务不存在")?;
     let root = state.app_config_dir.join("tasks").join(&task_id);
-    let publication = subtitle_review::publish(&root, &task, &cues, &expected_version)?;
+    let speech = speech_map::load(&state.app_config_dir, Path::new(&task.media_path));
+    let publication =
+        subtitle_review::publish(&root, &task, &cues, speech.as_deref(), &expected_version)?;
     let updated = publication.task.clone();
     let version = subtitle_review::version(&root, &updated)?;
     let mut next = tasks.clone();
@@ -4362,9 +4364,11 @@ fn validate_subtitle_output_formats(raw: &[String]) -> Result<Vec<String>, Strin
 
 #[tauri::command]
 pub async fn inspect_subtitle_quality(
+    state: State<'_, AppState>,
     cues: Vec<crate::core::subtitle::quality::QualityCue>,
     source_language: String,
     target_language: String,
+    media_path: Option<String>,
 ) -> Result<crate::core::subtitle::quality::QualityReport, String> {
     if cues.len() > 100_000
         || cues
@@ -4375,11 +4379,65 @@ pub async fn inspect_subtitle_quality(
     {
         return Err("字幕巡检最多支持 100000 行或 20 MB 文本".into());
     }
+    let config_dir = state.app_config_dir.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        crate::core::subtitle::quality::inspect(&cues, &source_language, &target_language)
+        let speech = media_path.and_then(|media| speech_map::load(&config_dir, Path::new(&media)));
+        crate::core::subtitle::quality::inspect(
+            &cues,
+            &source_language,
+            &target_language,
+            speech.as_deref(),
+        )
     })
     .await
     .map_err(|error| error.to_string())
+}
+
+#[derive(Clone, serde::Serialize)]
+struct SpeechCheckProgress {
+    media_path: String,
+    heard_seconds: f64,
+}
+
+/// 把视频的原声听一遍，记下哪些时间有人说话；之后检查字幕时就能查出漏掉的话。
+#[tauri::command]
+pub async fn check_missed_speech(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    media_path: String,
+) -> Result<(), String> {
+    let media = validate_media_path(&media_path)?;
+    let record = speech_map::record_path(&state.app_config_dir, &media).ok_or("无法读取视频")?;
+    let ffmpeg = resolve_sidecar(&app, "ffmpeg")?;
+    let vad_model = crate::core::task_runner::sherpa_vad_model_path(&app)?;
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    // 换一个视频检查，前一个就不用再听了
+    *state.speech_check.lock().await = Some(cancel_tx);
+
+    let mut reported = std::time::Instant::now();
+    let listening = speech_map::listen(&ffmpeg, &vad_model, &media, |heard_ms| {
+        if reported.elapsed() >= std::time::Duration::from_millis(200) {
+            reported = std::time::Instant::now();
+            let _ = app.emit(
+                "speech-check-progress",
+                SpeechCheckProgress {
+                    media_path: media_path.clone(),
+                    heard_seconds: heard_ms as f64 / 1_000.0,
+                },
+            );
+        }
+    });
+    let spans = tokio::select! {
+        result = listening => result?,
+        _ = cancel_rx => return Err("finalsub:speech-check-cancelled".into()),
+    };
+    speech_map::save(&record, &spans)
+}
+
+#[tauri::command]
+pub async fn cancel_missed_speech_check(state: State<'_, AppState>) -> Result<(), String> {
+    state.speech_check.lock().await.take();
+    Ok(())
 }
 
 #[tauri::command]
@@ -6125,7 +6183,8 @@ mod tests {
             let task = review_publication_fixture(temp.path(), dub, compose);
             let version = subtitle_review::version(temp.path(), &task).unwrap();
             let publication =
-                subtitle_review::publish(temp.path(), &task, &reviewed_cues(), &version).unwrap();
+                subtitle_review::publish(temp.path(), &task, &reviewed_cues(), None, &version)
+                    .unwrap();
             let updated = publication.task.clone();
             assert_ne!(
                 subtitle_review::version(temp.path(), &updated).unwrap(),
@@ -6179,7 +6238,7 @@ mod tests {
         let task = review_publication_fixture(temp.path(), true, true);
         let version = subtitle_review::version(temp.path(), &task).unwrap();
         let publication =
-            subtitle_review::publish(temp.path(), &task, &reviewed_cues(), &version).unwrap();
+            subtitle_review::publish(temp.path(), &task, &reviewed_cues(), None, &version).unwrap();
         drop(publication); // Equivalent to a failed task snapshot write.
         assert_eq!(
             subtitle_review::version(temp.path(), &task).unwrap(),
@@ -6188,7 +6247,7 @@ mod tests {
         assert!(!temp.path().join("dubbing-source.srt").exists());
 
         std::fs::write(&task.output_paths[1], "external edit").unwrap();
-        let error = subtitle_review::publish(temp.path(), &task, &reviewed_cues(), &version)
+        let error = subtitle_review::publish(temp.path(), &task, &reviewed_cues(), None, &version)
             .err()
             .unwrap();
         assert!(error.contains("其他窗口或应用修改"));
@@ -6212,10 +6271,12 @@ mod tests {
             cues[0].start_ms = start_ms;
             cues[0].end_ms = end_ms;
             cues[0].target = target.map(str::to_string);
-            assert!(subtitle_review::publish(temp.path(), &task, &cues, &version).is_err());
+            assert!(subtitle_review::publish(temp.path(), &task, &cues, None, &version).is_err());
         }
         task.status = TaskStatus::Running;
-        assert!(subtitle_review::publish(temp.path(), &task, &reviewed_cues(), &version).is_err());
+        assert!(
+            subtitle_review::publish(temp.path(), &task, &reviewed_cues(), None, &version).is_err()
+        );
         assert_eq!(
             subtitle_review::version(temp.path(), &task).unwrap(),
             version

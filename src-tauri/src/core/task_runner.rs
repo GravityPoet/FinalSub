@@ -15,7 +15,7 @@ use crate::core::asr::cloud::{parse_protocol, CloudAsrConfig, CloudAsrEngine};
 use crate::core::asr::parakeet::ParakeetEngine;
 use crate::core::asr::sherpa_native::{SherpaNativeEngine, SherpaNativeKind};
 use crate::core::asr::whisper::WhisperCppEngine;
-use crate::core::asr::{AsrEngine, AsrModelRef, ProgressUpdate, TranscribeJob};
+use crate::core::asr::{speech_map, AsrEngine, AsrModelRef, ProgressUpdate, TranscribeJob};
 use crate::core::glossary::{
     build_glossary_prompt_block, match_glossary_entries, resolve_enabled_glossaries,
 };
@@ -99,6 +99,33 @@ struct PipelineRunContext<'a> {
     media_path: &'a Path,
     subtitle_path: &'a Path,
     stale: &'a AtomicBool,
+}
+
+/// 识别的同时另听一遍原声，用来找漏掉的话。任务中途停下时随它一起丢掉，检测也就停了。
+struct SpeechCheck(tokio::task::JoinHandle<Result<(), String>>);
+
+impl SpeechCheck {
+    /// 这个文件以前听过，或者没有可听的音频，就不用再听。
+    fn start(app: &AppHandle, root: &Path, media: &Path, audio: &Path) -> Option<Self> {
+        if !audio.is_file() || speech_map::load(root, media).is_some() {
+            return None;
+        }
+        let record = speech_map::record_path(root, media)?;
+        let tools = resolve_sidecar(app, "ffmpeg")
+            .and_then(|ffmpeg| sherpa_vad_model_path(app).map(|vad_model| (ffmpeg, vad_model)));
+        let audio = audio.to_path_buf();
+        Some(Self(tokio::spawn(async move {
+            let (ffmpeg, vad_model) = tools?;
+            let spans = speech_map::listen(&ffmpeg, &vad_model, &audio, |_| {}).await?;
+            speech_map::save(&record, &spans)
+        })))
+    }
+}
+
+impl Drop for SpeechCheck {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
 }
 
 fn pipeline_stage_label(kind: PipelineStageKind) -> &'static str {
@@ -382,6 +409,7 @@ async fn run_task_impl(
     .await;
 
     let mut current_track: Option<SubtitleTrack> = None;
+    let mut speech_check: Option<SpeechCheck> = None;
 
     // 审核闸门放行后只从持久化的下游节点继续。这样不会重新读取/上传
     // 原始音视频，也不会把已经校对过的字幕覆盖掉。
@@ -517,7 +545,10 @@ async fn run_task_impl(
             }
         }
 
-        if !asr_completed {
+        if asr_completed {
+            speech_check =
+                SpeechCheck::start(app, &app_config_dir, &media_path, &audio_output_path);
+        } else {
             // 2. 音频提取阶段 (0.00 - 0.15)
             let mut audio_extracted = false;
             if audio_output_path.exists()
@@ -651,6 +682,9 @@ async fn run_task_impl(
                 .await;
                 return Ok(());
             }
+
+            speech_check =
+                SpeechCheck::start(app, &app_config_dir, &media_path, &audio_output_path);
 
             // 3. ASR 转录阶段 (0.15 - 0.80)
             let engine: Box<dyn AsrEngine> = match task.engine_id.as_str() {
@@ -1555,6 +1589,42 @@ async fn run_task_impl(
         return Ok(());
     }
 
+    // 听原声比识别快得多，通常早就听完了
+    if let Some(mut check) = speech_check.take() {
+        if !check.0.is_finished() {
+            update_task_progress(
+                app,
+                tasks.clone(),
+                task_id,
+                0.95,
+                "正在检查有没有漏掉的话...",
+            )
+            .await;
+        }
+        let failure = tokio::select! {
+            result = &mut check.0 => match result {
+                Ok(result) => result.err(),
+                Err(error) => Some(error.to_string()),
+            },
+            change_res = cancel_rx.changed() => {
+                if change_res.is_err() || *cancel_rx.borrow() {
+                    handle_cancel_signal(app, tasks, &app_config_dir, task_id, stale, "写出字幕前已暂停").await;
+                    return Ok(());
+                }
+                None
+            }
+        };
+        if let Some(error) = failure {
+            write_task_log(
+                app,
+                &app_config_dir,
+                task_id,
+                &format!("没能检查有没有漏掉的话（不影响字幕）：{error}"),
+            )
+            .await;
+        }
+    }
+
     // 5. 字幕输出阶段 (0.95 - 1.00)
     let quality_cues = source_track
         .cues
@@ -1575,11 +1645,27 @@ async fn run_task_impl(
             },
         )
         .collect::<Vec<_>>();
+    let speech = speech_map::load(&app_config_dir, &media_path);
     let report = crate::core::subtitle::quality::inspect(
         &quality_cues,
         task.source_language.as_deref().unwrap_or("auto"),
         task.target_language.as_deref().unwrap_or(""),
+        speech.as_deref(),
     );
+    let missed_places = report
+        .issues
+        .iter()
+        .filter(|issue| issue.code == crate::core::subtitle::quality::MISSED_SPEECH)
+        .count();
+    if missed_places > 0 {
+        write_task_log(
+            app,
+            &app_config_dir,
+            task_id,
+            &format!("有 {missed_places} 处有人说话却没有字幕，可在校对页逐处查看"),
+        )
+        .await;
+    }
     std::fs::write(work_dir.join("review-source.srt"), source_track.to_srt())
         .map_err(|error| error.to_string())?;
     if should_translate {

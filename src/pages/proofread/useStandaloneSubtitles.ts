@@ -517,6 +517,32 @@ export const useStandaloneSubtitles = (
     [mergedSubtitles, updateSubtitles],
   );
 
+  /** 在这段时间补一条空白字幕，返回它的序号。样式跟着前一条走 */
+  const handleInsertSubtitle = useCallback((startTime: number, endTime: number): number => {
+    const after = mergedSubtitles.findIndex((cue) => (cue.startTimeInSeconds ?? 0) > startTime);
+    const index = after < 0 ? mergedSubtitles.length : after;
+    const neighbour = mergedSubtitles[index - 1] ?? mergedSubtitles[index];
+    const added: Subtitle = {
+      id: '',
+      originalId: neighbour?.originalId,
+      targetOriginalId: neighbour?.targetOriginalId,
+      startEndTime: `${secondsToTime(startTime)} --> ${secondsToTime(endTime)}`,
+      content: [''],
+      sourceContent: '',
+      targetContent: '',
+      startTimeInSeconds: startTime,
+      endTimeInSeconds: endTime,
+    };
+    updateSubtitles([...mergedSubtitles.slice(0, index), added, ...mergedSubtitles.slice(index)].map((sub, at) => ({ ...sub, id: String(at + 1) })));
+    return index;
+  }, [mergedSubtitles, updateSubtitles]);
+
+  const handleDeleteSubtitle = useCallback((index: number) => {
+    if (mergedSubtitles.length < 2) return;
+    updateSubtitles(mergedSubtitles.filter((_, at) => at !== index).map((sub, at) => ({ ...sub, id: String(at + 1) })));
+    setCurrentSubtitleIndex((current) => Math.min(current > index ? current - 1 : current, mergedSubtitles.length - 2));
+  }, [mergedSubtitles, updateSubtitles]);
+
   // 光标位置
   const handleCursorPositionChange = useCallback((position: number) => {
     cursorPositionRef.current = position;
@@ -546,6 +572,8 @@ export const useStandaloneSubtitles = (
     canRedo,
     handleMergeSubtitles,
     handleSplitSubtitle,
+    handleInsertSubtitle,
+    handleDeleteSubtitle,
     handleCursorPositionChange,
     getCursorPosition,
     isDirty,

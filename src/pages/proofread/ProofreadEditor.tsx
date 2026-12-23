@@ -16,10 +16,12 @@ import { EmptyState } from '../../components/ui/EmptyState';
 import { Modal } from '../../components/ui/Modal';
 import { useI18n, type TranslationKey } from '../../lib/i18n';
 import { awaitsSubtitleReview } from '../../lib/stages';
-import { approveTask, convertStringsOpencc, publishTaskReview, revealItemInDir, saveDialog } from '../../lib/tauri';
+import { MISSED_SPEECH, approveTask, convertStringsOpencc, publishTaskReview, revealItemInDir, saveDialog, type QualityIssue } from '../../lib/tauri';
 import { useTaskFeed } from '../../lib/taskFeed';
 
 const EXPORT_FORMATS = ['srt', 'vtt', 'ass', 'lrc', 'txt'] as const;
+/** 补的一条字幕最长几秒。漏掉的话更长时，剩下的仍留在检查结果里 */
+const LONGEST_NEW_CUE = 7;
 
 interface ProofreadEditorProps {
   file: PendingFile;
@@ -31,6 +33,7 @@ interface ProofreadEditorProps {
   onBack: () => void;
 }
 
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const maybeChinese = (code: string | undefined) => !code || code === 'auto' || /^(zh|yue)/i.test(code);
 
 /**
@@ -61,6 +64,7 @@ export default function ProofreadEditor({ file, active, onDraftChange, onMarkCom
     mergedSubtitles: subtitles, updateSubtitles, videoPath, currentSubtitleIndex, setCurrentSubtitleIndex,
     shouldShowTranslation: bilingual, isLoading, loadError, retryLoad, handleSubtitleChange, handleSave: saveFiles, handleExport,
     isTranslationFailed, handleUndo, handleRedo, canUndo, canRedo, handleMergeSubtitles, handleSplitSubtitle,
+    handleInsertSubtitle, handleDeleteSubtitle,
     handleCursorPositionChange, getCursorPosition, isDirty, setIsDirty, saveBackups, discardChanges, markSaved,
   } = useStandaloneSubtitles(config, true, (draft) => onDraftChange({ ...draft, reviewVersion: reviewVersion.current }));
 
@@ -72,13 +76,15 @@ export default function ProofreadEditor({ file, active, onDraftChange, onMarkCom
   const [trigger, setTrigger] = useState<'polish' | 'split' | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [focusRow, setFocusRow] = useState<{ index: number } | null>(null);
 
   const sourceLanguage = file.sourceLanguage || 'auto';
   const targetLanguage = file.targetLanguage || 'zh';
-  const quality = useSubtitleQuality(subtitles, sourceLanguage, targetLanguage, bilingual);
+  const quality = useSubtitleQuality(subtitles, sourceLanguage, targetLanguage, bilingual, videoPath);
   const flags = useMemo(() => {
     const map = new Map<number, string>();
     for (const issue of quality.issues) {
+      if (issue.code === MISSED_SPEECH) continue;
       const text = t(`quality.${issue.code}` as TranslationKey, { value: issue.value });
       const earlier = map.get(issue.cue_index);
       map.set(issue.cue_index, earlier ? `${earlier} · ${text}` : text);
@@ -99,8 +105,30 @@ export default function ProofreadEditor({ file, active, onDraftChange, onMarkCom
     }
   };
 
+  const locateGap = (issue: QualityIssue, play: boolean) => {
+    setCurrentSubtitleIndex(issue.cue_index);
+    const video = playerRef.current;
+    if (!video) return;
+    video.currentTime = Math.max(0, issue.start_ms / 1000 - (play ? 0.5 : 0));
+    if (play) void video.play().catch(() => undefined);
+  };
+
+  /** 在漏掉的地方补一条空白字幕，光标直接放进去 */
+  const addCue = (issue: QualityIssue) => {
+    const start = issue.start_ms / 1000;
+    const index = handleInsertSubtitle(start, Math.min(issue.end_ms / 1000, start + LONGEST_NEW_CUE));
+    setCurrentSubtitleIndex(index);
+    setFocusRow({ index });
+    if (playerRef.current) playerRef.current.currentTime = start;
+  };
+
   const publish = async (taskId: string) => {
     if (!reviewVersion.current) throw new Error(t('quality.changed'));
+    const blank = subtitles.findIndex((cue) => !(cue.sourceContent ?? cue.content.join('\n')).trim());
+    if (blank >= 0) {
+      locate(blank);
+      throw new Error(t('proofread.editor.fillBlank', { index: blank + 1 }));
+    }
     reviewVersion.current = await publishTaskReview(taskId, reviewCues(subtitles, bilingual), reviewVersion.current);
     return markSaved();
   };
@@ -119,7 +147,7 @@ export default function ProofreadEditor({ file, active, onDraftChange, onMarkCom
       return saved;
     } catch (error) {
       setIsDirty(true);
-      showToast('error', String(error));
+      showToast('error', reasonOf(error));
       return false;
     } finally { setBusy(false); }
   };
@@ -139,7 +167,7 @@ export default function ProofreadEditor({ file, active, onDraftChange, onMarkCom
       if (!task?.pipeline) apply([await approveTask(file.originTaskId)]);
       onReleased();
     } catch (error) {
-      showToast('error', String(error));
+      showToast('error', reasonOf(error));
     } finally { setBusy(false); }
   };
 
@@ -348,12 +376,14 @@ export default function ProofreadEditor({ file, active, onDraftChange, onMarkCom
             bilingual={bilingual}
             isFailed={isTranslationFailed}
             flags={flags}
+            focusRow={focusRow}
             onSelect={handleSubtitleClick}
             onChange={handleSubtitleChange}
             onCursorChange={handleCursorPositionChange}
             onPolish={openTool('polish')}
             onSplit={openTool('split')}
             onMergeNext={(index) => handleMergeSubtitles(index, index + 2)}
+            onDelete={handleDeleteSubtitle}
             onTimeChange={changeTime}
           />
         </section>
@@ -386,8 +416,11 @@ export default function ProofreadEditor({ file, active, onDraftChange, onMarkCom
               targetLanguage={targetLanguage}
               bilingual={bilingual}
               canListen={Boolean(videoPath)}
+              duration={player.duration}
               onChange={updateSubtitles}
               onLocate={locate}
+              onLocateGap={locateGap}
+              onAddCue={addCue}
               onSplit={openTool('split')}
               onMerge={(index) => handleMergeSubtitles(index, index + 2)}
             />

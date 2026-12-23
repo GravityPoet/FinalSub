@@ -2,6 +2,7 @@ use super::{
     quality::{self, QualityCue},
     Cue, SubtitleTrack, MAX_SUBTITLE_FILE_BYTES,
 };
+use crate::core::asr::speech_map::SpeechSpan;
 use crate::core::task_queue::{
     PipelineStage, PipelineStageKind, PipelineStageStatus, Task, TaskStatus, TaskType,
 };
@@ -248,6 +249,7 @@ pub fn publish(
     root: &Path,
     task: &Task,
     cues: &[QualityCue],
+    speech: Option<&[SpeechSpan]>,
     expected: &str,
 ) -> Result<Publication, String> {
     if matches!(task.status, TaskStatus::Pending | TaskStatus::Running) {
@@ -290,6 +292,7 @@ pub fn publish(
         cues,
         task.source_language.as_deref().unwrap_or("auto"),
         task.target_language.as_deref().unwrap_or(""),
+        speech,
     );
     if translated
         && cues.iter().any(|cue| {

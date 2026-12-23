@@ -153,6 +153,8 @@ pub fn run() {
             commands::create_preview_task,
             commands::list_tasks,
             commands::inspect_subtitle_quality,
+            commands::check_missed_speech,
+            commands::cancel_missed_speech_check,
             commands::get_task_review_source,
             commands::repair_subtitle_translation,
             commands::optimize_subtitle_prompt,

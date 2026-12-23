@@ -9,6 +9,7 @@ pub mod parakeet;
 mod parakeet_worker;
 pub mod sensevoice;
 pub mod sherpa_native;
+pub mod speech_map;
 pub(crate) mod vad;
 pub mod whisper;
 
