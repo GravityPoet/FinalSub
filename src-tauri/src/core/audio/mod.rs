@@ -1521,6 +1521,8 @@ fn push_h264_args(
 }
 
 fn encoded_subtitle_filter(filter: String, encoding: Option<&VideoEncoding>) -> String {
+    // H.264 只收偶数边长；网页录屏常有奇数边，最多裁掉一列、一行像素，偶数的原样通过。
+    let filter = format!("{filter},crop=trunc(iw/2)*2:trunc(ih/2)*2");
     if encoding.is_some_and(|encoding| encoding.needs_nv12) {
         format!("{filter},format=nv12")
     } else {
@@ -2191,6 +2193,35 @@ mod tests {
     }
 
     #[test]
+    fn every_burned_video_gets_even_sides() {
+        for audio_mode in [
+            ComposeAudioMode::Keep,
+            ComposeAudioMode::Replace,
+            ComposeAudioMode::Mix,
+            ComposeAudioMode::AddTrack,
+        ] {
+            let args = compose_args(
+                "/tmp/v.webm",
+                "/tmp/s.srt",
+                "/tmp/o.mkv",
+                &BurnInStyleOptions::default(),
+                &ComposeOptions {
+                    audio_mode,
+                    audio_path: Some("/tmp/dub.wav".into()),
+                    original_audio_tracks: 1,
+                    ..ComposeOptions::default()
+                },
+            )
+            .unwrap();
+            assert!(
+                args.iter().any(|arg| arg.contains("subtitles=")
+                    && arg.contains(",crop=trunc(iw/2)*2:trunc(ih/2)*2")),
+                "{audio_mode:?}: {args:?}"
+            );
+        }
+    }
+
+    #[test]
     fn hardware_compose_mix_keeps_video_filter_inside_complex_graph() {
         let encoding = VideoEncoding {
             args: hardware_cq_args("h264_videotoolbox", 55).unwrap(),
@@ -2505,6 +2536,40 @@ mod tests {
         .unwrap();
         run(&mixed_args);
         assert!(mixed_output.is_file());
+
+        // 网页录屏常见的奇数边：软件编码原来会直接报错。
+        let odd_video = fixture.path().join("odd.mkv");
+        let odd_output = fixture.path().join("odd.mp4");
+        run(&[
+            "-f".into(),
+            "lavfi".into(),
+            "-i".into(),
+            // 不先转成 yuv444p，生成器会自己凑成偶数边。
+            "color=c=blue:s=321x181:r=24:d=1,format=yuv444p".into(),
+            "-c:v".into(),
+            "ffv1".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            "-y".into(),
+            odd_video.to_string_lossy().into_owned(),
+        ]);
+        run(&burn_in_args(
+            &odd_video.to_string_lossy(),
+            &subtitle.to_string_lossy(),
+            &odd_output.to_string_lossy(),
+            &style,
+        ));
+        let sides = |path: &std::path::Path| {
+            let probe = std::process::Command::new(&ffmpeg)
+                .arg("-i")
+                .arg(path)
+                .output()
+                .unwrap();
+            let (width, height, _) = parse_video_probe(&String::from_utf8_lossy(&probe.stderr));
+            (width, height)
+        };
+        assert_eq!(sides(&odd_video), (321, 181));
+        assert_eq!(sides(&odd_output), (320, 180));
 
         if std::env::var("FINALSUB_HW_ENCODER_E2E").as_deref() == Ok("1") {
             let encoding = VideoEncoding {
