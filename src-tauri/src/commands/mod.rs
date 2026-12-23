@@ -3403,7 +3403,6 @@ pub async fn list_translation_models(
         response_json_schema: None,
         glossary_prompt: None,
         enable_thinking: None,
-        thinking_control_bypassed: false,
     };
     translation::list_provider_models(&request)
         .await
@@ -3458,7 +3457,7 @@ pub async fn test_translation(
 
     // A provider test is always a fresh probe: an older backend may have
     // started accepting a parameter that was rejected earlier in this session.
-    translation::clear_thinking_param_rejection(&req);
+    translation::clear_refused_params(&req);
 
     let provider_info = translation::builtin_providers()
         .into_iter()
@@ -3600,7 +3599,6 @@ pub async fn optimize_subtitle_prompt(
         response_json_schema: None,
         glossary_prompt: None,
         enable_thinking,
-        thinking_control_bypassed: false,
     };
 
     translation::translate_text(&translate_req)
@@ -3694,7 +3692,6 @@ pub async fn repair_subtitle_translation(
         response_json_schema: None,
         glossary_prompt: None,
         enable_thinking: Some(false),
-        thinking_control_bypassed: false,
     })
     .await
     .map_err(|error| error.to_string())?;

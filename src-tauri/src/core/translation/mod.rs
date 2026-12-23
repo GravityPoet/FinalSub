@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::error::Error as StdError;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 pub mod recovery;
 
@@ -424,9 +424,6 @@ pub struct TranslateRequest {
     /// lets FinalSub proactively disable reasoning where the provider allows it.
     #[serde(default)]
     pub enable_thinking: Option<bool>,
-    /// Internal retry flag. It is never accepted from or returned to the UI.
-    #[serde(skip)]
-    pub thinking_control_bypassed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -439,15 +436,31 @@ pub struct TranslateResponse {
     pub thinking_enabled: Option<bool>,
 }
 
-const THINKING_PARAM_KEYS: [&str; 4] = ["enable_thinking", "thinking", "think", "reasoning_effort"];
+/// 用户在自定义请求体里写了其中任何一个（包括嵌在里层的），思考就完全由用户自己控制。
+const THINKING_PARAM_KEYS: [&str; 7] = [
+    "enable_thinking",
+    "thinking",
+    "think",
+    "reasoning_effort",
+    "reasoning",
+    "thinkingConfig",
+    "thinking_config",
+];
+const DEFAULT_TEMPERATURE: f64 = 0.3;
+/// 三档思考加一个温度，最多被拒绝这么多次。
+const MAX_REFUSALS: usize = 4;
 
-static THINKING_PARAM_REJECTION_CACHE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+/// 各服务拒绝过哪些我们主动加的参数。只在本次运行内记住。
+static REFUSED_PARAMS: OnceLock<Mutex<HashMap<String, Vec<serde_json::Value>>>> = OnceLock::new();
 
-fn thinking_rejection_cache() -> &'static Mutex<HashSet<String>> {
-    THINKING_PARAM_REJECTION_CACHE.get_or_init(|| Mutex::new(HashSet::new()))
+fn refused_params() -> MutexGuard<'static, HashMap<String, Vec<serde_json::Value>>> {
+    REFUSED_PARAMS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
-fn thinking_cache_key(req: &TranslateRequest) -> String {
+fn refusal_key(req: &TranslateRequest) -> String {
     format!(
         "{}:{}:{}",
         req.provider.trim().to_ascii_lowercase(),
@@ -464,25 +477,24 @@ fn thinking_cache_key(req: &TranslateRequest) -> String {
     )
 }
 
-fn has_thinking_param_rejection(req: &TranslateRequest) -> bool {
-    thinking_rejection_cache()
-        .lock()
-        .map(|cache| cache.contains(&thinking_cache_key(req)))
-        .unwrap_or(false)
+fn was_refused(req: &TranslateRequest, param: &serde_json::Value) -> bool {
+    refused_params()
+        .get(&refusal_key(req))
+        .is_some_and(|params| params.contains(param))
 }
 
-fn mark_thinking_param_rejected(req: &TranslateRequest) {
-    if let Ok(mut cache) = thinking_rejection_cache().lock() {
-        cache.insert(thinking_cache_key(req));
+fn mark_refused(req: &TranslateRequest, param: serde_json::Value) {
+    let mut cache = refused_params();
+    let params = cache.entry(refusal_key(req)).or_default();
+    if !params.contains(&param) {
+        params.push(param);
     }
 }
 
 /// Clear the in-memory refusal cache before a user-triggered provider probe.
 /// The cache intentionally does not persist across app launches.
-pub fn clear_thinking_param_rejection(req: &TranslateRequest) {
-    if let Ok(mut cache) = thinking_rejection_cache().lock() {
-        cache.remove(&thinking_cache_key(req));
-    }
+pub fn clear_refused_params(req: &TranslateRequest) {
+    refused_params().remove(&refusal_key(req));
 }
 
 fn is_thinking_only_model(model: Option<&str>) -> bool {
@@ -496,16 +508,15 @@ fn is_thinking_only_model(model: Option<&str>) -> bool {
 }
 
 fn has_custom_thinking_override(req: &TranslateRequest) -> bool {
-    req.custom_body
-        .as_ref()
-        .map(|body| {
-            body.keys().any(|key| {
-                THINKING_PARAM_KEYS
-                    .iter()
-                    .any(|reserved| key.trim().eq_ignore_ascii_case(reserved))
-            })
+    fn mentions_thinking(object: &serde_json::Map<String, serde_json::Value>) -> bool {
+        object.iter().any(|(key, value)| {
+            THINKING_PARAM_KEYS
+                .iter()
+                .any(|reserved| key.trim().eq_ignore_ascii_case(reserved))
+                || value.as_object().is_some_and(mentions_thinking)
         })
-        .unwrap_or(false)
+    }
+    req.custom_body.as_ref().is_some_and(mentions_thinking)
 }
 
 fn url_contains(req: &TranslateRequest, needle: &str) -> bool {
@@ -516,88 +527,159 @@ fn url_contains(req: &TranslateRequest, needle: &str) -> bool {
         .contains(needle)
 }
 
-/// Resolve the provider-specific parameter used to proactively disable model
-/// reasoning. Unknown services deliberately return None: sending an invented
-/// field to a strict OpenAI-compatible gateway would be worse than no control.
-fn resolve_thinking_params(req: &TranslateRequest) -> Option<serde_json::Value> {
-    if req.enable_thinking == Some(true)
-        || req.thinking_control_bypassed
-        || is_thinking_only_model(req.model_name.as_deref())
-        || has_thinking_param_rejection(req)
-        || has_custom_thinking_override(req)
-    {
-        return None;
+/// OpenAI 会先思考的模型能用的最低几档；其他模型返回空。
+/// 新型号有的不支持 `none`，有的不支持 `minimal`，由服务端的拒绝来决定用哪档。
+/// <https://developers.openai.com/api/docs/guides/reasoning>
+fn openai_low_efforts(model: &str) -> &'static [&'static str] {
+    let generation = |prefix| {
+        let digits = model
+            .strip_prefix(prefix)?
+            .split(|character: char| !character.is_ascii_digit())
+            .next()?;
+        digits.parse::<u32>().ok()
+    };
+    // Azure 把 GPT-3.5 写成 gpt-35，不能当成第 35 代。
+    if matches!(generation("gpt-"), Some(5..=9)) {
+        &["none", "minimal", "low"]
+    } else if generation("o").is_some() {
+        &["low"]
+    } else {
+        &[]
     }
+}
 
+/// 关闭思考要发的参数，从“完全关”到“尽量少”；前一个被拒绝就换后一个。
+/// Unknown services deliberately get nothing: sending an invented field to a
+/// strict OpenAI-compatible gateway would be worse than no control.
+fn thinking_off_params(req: &TranslateRequest) -> Vec<serde_json::Value> {
     let provider = req.provider.trim().to_ascii_lowercase();
     let model = req
         .model_name
         .as_deref()
         .unwrap_or_default()
         .trim()
+        .trim_start_matches("models/")
         .to_ascii_lowercase();
+    let efforts = |levels: &[&str]| {
+        levels
+            .iter()
+            .map(|level| serde_json::json!({"reasoning_effort": level}))
+            .collect()
+    };
 
     if provider == "qwen" || url_contains(req, "dashscope.aliyuncs.com") {
-        return Some(serde_json::json!({"enable_thinking": false}));
+        return vec![serde_json::json!({"enable_thinking": false})];
     }
     if provider == "siliconflow" || url_contains(req, "siliconflow") {
-        return Some(serde_json::json!({"enable_thinking": false}));
+        return vec![serde_json::json!({"enable_thinking": false})];
     }
     if url_contains(req, "volces.com") || url_contains(req, "volcengine") {
-        return Some(serde_json::json!({"thinking": {"type": "disabled"}}));
+        return vec![serde_json::json!({"thinking": {"type": "disabled"}})];
     }
     if provider == "ollama" {
-        return Some(serde_json::json!({"think": false}));
+        return vec![serde_json::json!({"think": false})];
     }
-    if provider == "gemini" || url_contains(req, "generativelanguage.googleapis.com") {
-        return Some(serde_json::json!({"reasoning_effort": "none"}));
+    // Gemini 3 起关不掉，只能降到最低一档；2.5 仍可以关。
+    // https://ai.google.dev/gemini-api/docs/thinking
+    let old_gemini = model.starts_with("gemini-2");
+    if provider == "gemini" {
+        if old_gemini {
+            return Vec::new();
+        }
+        return ["minimal", "low"]
+            .iter()
+            .map(|level| {
+                serde_json::json!({
+                    "generationConfig": {"thinkingConfig": {"thinkingLevel": level}}
+                })
+            })
+            .collect();
     }
-    // DeepSeek chooses reasoning by model name and exposes no portable switch.
-    if provider == "deepseek" || url_contains(req, "api.deepseek.com") {
-        return None;
+    if url_contains(req, "generativelanguage.googleapis.com") {
+        return efforts(if old_gemini {
+            &["none"]
+        } else {
+            &["minimal", "low"]
+        });
     }
-    if model.starts_with("gpt-5") {
-        return Some(serde_json::json!({"reasoning_effort": "minimal"}));
+    // 官方接口默认开着思考；别家的 DeepSeek 不一定认这个参数。
+    // https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/
+    if request_endpoint(req, &provider).is_some_and(|url| url.contains("api.deepseek.com")) {
+        return vec![serde_json::json!({"thinking": {"type": "disabled"}})];
     }
-    let is_o_series = ["o1", "o3", "o4"].iter().any(|prefix| {
-        model == *prefix
-            || (model.starts_with(prefix)
-                && model
-                    .chars()
-                    .nth(prefix.len())
-                    .map(|character| matches!(character, '-' | ':' | '.'))
-                    .unwrap_or(false))
-    });
-    if is_o_series {
-        return Some(serde_json::json!({"reasoning_effort": "low"}));
+    if provider == "deepseek" {
+        return Vec::new();
     }
-    None
+    efforts(openai_low_efforts(&model))
 }
 
-fn is_thinking_param_rejected_error(error: &FinalSubError) -> bool {
+/// Resolve the provider-specific parameter used to proactively disable model
+/// reasoning.
+fn resolve_thinking_params(req: &TranslateRequest) -> Option<serde_json::Value> {
+    if req.enable_thinking == Some(true)
+        || is_thinking_only_model(req.model_name.as_deref())
+        || has_custom_thinking_override(req)
+    {
+        return None;
+    }
+    thinking_off_params(req)
+        .into_iter()
+        .find(|params| !was_refused(req, params))
+}
+
+fn temperature_param() -> serde_json::Value {
+    serde_json::json!({"temperature": DEFAULT_TEMPERATURE})
+}
+
+/// 给对话请求加上我们默认的温度。OpenAI 的模型在思考时不接受温度，带上会整条失败；
+/// 别家也有只接受固定温度的模型，被拒绝一次后就不再带。
+fn with_default_temperature(
+    mut body: serde_json::Value,
+    req: &TranslateRequest,
+) -> serde_json::Value {
+    let model = request_model(req).unwrap_or_default().to_ascii_lowercase();
+    let thinks = !openai_low_efforts(&model).is_empty()
+        && resolve_thinking_params(req) != Some(serde_json::json!({"reasoning_effort": "none"}));
+    if !thinks && !was_refused(req, &temperature_param()) {
+        merge_json_value(&mut body, temperature_param());
+    }
+    body
+}
+
+/// 服务端这次拒绝的是我们主动加的哪个参数；用户自己写的参数不算，错误照常报出来。
+fn refused_param(req: &TranslateRequest, error: &FinalSubError) -> Option<serde_json::Value> {
     let message = error.to_string().to_ascii_lowercase();
-    let mentions_param = message.contains("think")
-        || message.contains("reasoning_effort")
-        || message.contains("reasoning.effort")
-        || message.contains("budget");
-    mentions_param
-        && [
-            "unsupported",
-            "not support",
-            "unrecognized",
-            "unknown",
-            "invalid",
-            "not allowed",
-            "unexpected",
-            "extra_forbidden",
-            "must be set to true",
-            "不支持",
-            "无效",
-            "未知",
-            "不允许",
-        ]
-        .iter()
-        .any(|keyword| message.contains(keyword))
+    let mentions = |words: &[&str]| words.iter().any(|word| message.contains(word));
+    if !mentions(&[
+        "unsupported",
+        "not support",
+        "unrecognized",
+        "unknown",
+        "invalid",
+        "not allowed",
+        "unexpected",
+        "extra_forbidden",
+        "must be set to true",
+        "不支持",
+        "无效",
+        "未知",
+        "不允许",
+    ]) {
+        return None;
+    }
+    let own_temperature = req
+        .custom_body
+        .as_ref()
+        .is_some_and(|body| body.contains_key("temperature"));
+    // 拒绝温度时常会顺带提到思考，所以先看温度。
+    if message.contains("temperature") {
+        let refused = !own_temperature && !was_refused(req, &temperature_param());
+        return refused.then(temperature_param);
+    }
+    if mentions(&["think", "reasoning_effort", "reasoning.effort", "budget"]) {
+        return resolve_thinking_params(req);
+    }
+    None
 }
 
 fn append_no_think_soft_switch(mut prompt: String, req: &TranslateRequest) -> String {
@@ -623,19 +705,8 @@ fn apply_thinking_control(
     mut body: serde_json::Value,
     req: &TranslateRequest,
 ) -> serde_json::Value {
-    let Some(params) = resolve_thinking_params(req) else {
-        return body;
-    };
-    let Some(body_object) = body.as_object_mut() else {
-        return body;
-    };
-    let Some(params) = params.as_object() else {
-        return body;
-    };
-    for (key, value) in params {
-        if !body_object.contains_key(key) {
-            body_object.insert(key.clone(), value.clone());
-        }
+    if let Some(params) = resolve_thinking_params(req) {
+        merge_json_value(&mut body, params);
     }
     body
 }
@@ -671,25 +742,18 @@ fn detect_gemini_thinking(value: &serde_json::Value) -> bool {
         .any(|part| part["thought"].as_bool().unwrap_or(false) || part["thinking"].is_string())
 }
 
-fn can_retry_without_thinking_params(req: &TranslateRequest) -> bool {
-    !req.thinking_control_bypassed
-        && !has_custom_thinking_override(req)
-        && resolve_thinking_params(req).is_some()
-}
-
 pub async fn translate_text(req: &TranslateRequest) -> Result<TranslateResponse> {
-    let mut attempt = req.clone();
+    let mut refusals = 0;
     loop {
-        match translate_text_with_structured_fallback(&attempt).await {
+        match translate_text_with_structured_fallback(req).await {
             Ok(response) => return Ok(response),
-            Err(error)
-                if can_retry_without_thinking_params(&attempt)
-                    && is_thinking_param_rejected_error(&error) =>
-            {
-                mark_thinking_param_rejected(&attempt);
-                attempt.thinking_control_bypassed = true;
-            }
-            Err(error) => return Err(error),
+            Err(error) => match refused_param(req, &error) {
+                Some(param) if refusals < MAX_REFUSALS => {
+                    mark_refused(req, param);
+                    refusals += 1;
+                }
+                _ => return Err(error),
+            },
         }
     }
 }
@@ -1862,15 +1926,15 @@ async fn translate_openai_compatible(
     let user_prompt = translation_user_prompt(req);
 
     let client = translation_http_client(req)?;
+    let base = serde_json::json!({
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt}
+        ],
+    });
     let body = merge_custom_body(
-        serde_json::json!({
-            "model": model,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            "temperature": 0.3,
-        }),
+        with_default_temperature(base, req),
         req,
         &["model", "messages"],
     )?;
@@ -2221,17 +2285,13 @@ async fn translate_azureopenai(req: &TranslateRequest) -> Result<TranslateRespon
     let user_prompt = translation_user_prompt(req);
 
     let client = translation_http_client(req)?;
-    let body = merge_custom_body(
-        serde_json::json!({
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt}
-            ],
-            "temperature": 0.3,
-        }),
-        req,
-        &["messages"],
-    )?;
+    let base = serde_json::json!({
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt}
+        ],
+    });
+    let body = merge_custom_body(with_default_temperature(base, req), req, &["messages"])?;
     let body = apply_thinking_control(body, req);
     let body = apply_openai_structured_output(body, req)?;
 
@@ -2888,7 +2948,6 @@ mod tests {
             response_json_schema: None,
             glossary_prompt: None,
             enable_thinking: None,
-            thinking_control_bypassed: false,
         }
     }
 
@@ -3243,88 +3302,160 @@ mod tests {
         );
     }
 
-    #[test]
-    fn thinking_control_maps_known_providers_and_stays_conservative() {
-        let request = |provider: &str, endpoint: &str, model: &str| TranslateRequest {
+    fn thinking_request(provider: &str, endpoint: &str, model: &str) -> TranslateRequest {
+        TranslateRequest {
             provider: provider.into(),
             api_url: Some(endpoint.into()),
             model_name: Some(model.into()),
             enable_thinking: Some(false),
             ..base_test_request()
-        };
+        }
+    }
 
-        assert_eq!(
-            resolve_thinking_params(&request("qwen", "https://example.com/v1", "qwen-plus")),
-            Some(serde_json::json!({"enable_thinking": false}))
-        );
-        assert_eq!(
-            resolve_thinking_params(&request(
+    #[test]
+    fn thinking_control_maps_known_providers_and_stays_conservative() {
+        let google = "https://generativelanguage.googleapis.com";
+        let google_openai = "https://generativelanguage.googleapis.com/v1beta/openai";
+        let openai = "https://api.openai.com/v1";
+        let azure = "https://example.openai.azure.com";
+        let gateway = "https://gateway.example.com/v1";
+        let level = |level: &str| serde_json::json!({"generationConfig": {"thinkingConfig": {"thinkingLevel": level}}});
+        let effort = |level: &str| serde_json::json!({"reasoning_effort": level});
+        let disabled = serde_json::json!({"thinking": {"type": "disabled"}});
+        let off = serde_json::json!({"enable_thinking": false});
+
+        for (provider, endpoint, model, expected) in [
+            ("qwen", gateway, "qwen-plus", vec![off.clone()]),
+            (
                 "custom-openai",
                 "https://api.siliconflow.cn/v1",
-                "Qwen/Qwen3-8B"
-            )),
-            Some(serde_json::json!({"enable_thinking": false}))
-        );
-        assert_eq!(
-            resolve_thinking_params(&request(
+                "Qwen/Qwen3-8B",
+                vec![off],
+            ),
+            (
                 "custom-openai",
                 "https://ark.cn-beijing.volces.com/api/v3",
-                "doubao-seed"
-            )),
-            Some(serde_json::json!({"thinking": {"type": "disabled"}}))
-        );
-        assert_eq!(
-            resolve_thinking_params(&request("ollama", "http://localhost:11434", "qwen3:8b")),
-            Some(serde_json::json!({"think": false}))
-        );
-        assert_eq!(
-            resolve_thinking_params(&request(
+                "doubao-seed",
+                vec![disabled.clone()],
+            ),
+            (
+                "ollama",
+                "http://localhost:11434",
+                "qwen3:8b",
+                vec![serde_json::json!({"think": false})],
+            ),
+            // Gemini 自己的接口要写在 generationConfig 里，写成 reasoning_effort 会被拒绝。
+            (
                 "gemini",
-                "https://generativelanguage.googleapis.com",
-                "gemini-2.5-flash"
-            )),
-            Some(serde_json::json!({"reasoning_effort": "none"}))
-        );
-        assert_eq!(
-            resolve_thinking_params(&request(
+                google,
+                "gemini-3.8-flash",
+                vec![level("minimal"), level("low")],
+            ),
+            ("gemini", google, "models/gemini-2.5-flash-lite", vec![]),
+            (
                 "custom-openai",
-                "https://api.openai.com/v1",
-                "gpt-5-mini"
-            )),
-            Some(serde_json::json!({"reasoning_effort": "minimal"}))
-        );
-        assert_eq!(
-            resolve_thinking_params(&request(
-                "azureopenai",
-                "https://example.openai.azure.com",
-                "o3-mini"
-            )),
-            Some(serde_json::json!({"reasoning_effort": "low"}))
-        );
-        assert!(resolve_thinking_params(&request(
-            "custom-openai",
-            "https://gateway.example.com/v1",
-            "gpt-4o"
-        ))
-        .is_none());
-        assert!(resolve_thinking_params(&request(
-            "deepseek",
-            "https://api.deepseek.com/v1",
-            "deepseek-chat"
-        ))
-        .is_none());
-        assert!(resolve_thinking_params(&request(
-            "qwen",
-            "https://example.com/v1",
-            "qwen3-235b-thinking-2507"
-        ))
-        .is_none());
+                google_openai,
+                "gemini-3.6-flash",
+                vec![effort("minimal"), effort("low")],
+            ),
+            (
+                "custom-openai",
+                google_openai,
+                "gemini-2.5-flash",
+                vec![effort("none")],
+            ),
+            ("deepseek", "", "deepseek-flash", vec![disabled.clone()]),
+            (
+                "custom-openai",
+                "https://api.deepseek.com",
+                "deepseek-v4-pro",
+                vec![disabled],
+            ),
+            ("deepseek", gateway, "deepseek-flash", vec![]),
+            (
+                "custom-openai",
+                openai,
+                "gpt-6-luna",
+                vec![effort("none"), effort("minimal"), effort("low")],
+            ),
+            ("azureopenai", azure, "o3-mini", vec![effort("low")]),
+            ("azureopenai", azure, "gpt-35-turbo", vec![]),
+            ("custom-openai", gateway, "gpt-4o", vec![]),
+            ("custom-openai", gateway, "gpt-oss-20b", vec![]),
+        ] {
+            let request = thinking_request(provider, endpoint, model);
+            assert_eq!(
+                thinking_off_params(&request),
+                expected,
+                "{provider} {endpoint} {model}"
+            );
+        }
 
+        let thinking_only = thinking_request("qwen", gateway, "qwen3-235b-thinking-2507");
+        assert!(resolve_thinking_params(&thinking_only).is_none());
         let enabled = TranslateRequest {
             enable_thinking: Some(true),
-            ..request("qwen", "https://example.com/v1", "qwen-plus")
+            ..thinking_request("qwen", gateway, "qwen-plus")
         };
         assert!(resolve_thinking_params(&enabled).is_none());
+    }
+
+    #[test]
+    fn temperature_is_left_out_when_an_openai_model_thinks() {
+        let temperature = |request: &TranslateRequest| {
+            with_default_temperature(serde_json::json!({}), request)["temperature"].as_f64()
+        };
+        let endpoint = "https://temperature-rule.example.com/v1";
+        let luna = thinking_request("custom-openai", endpoint, "gpt-6-luna");
+        assert_eq!(temperature(&luna), Some(DEFAULT_TEMPERATURE));
+        mark_refused(&luna, serde_json::json!({"reasoning_effort": "none"}));
+        assert_eq!(temperature(&luna), None);
+        clear_refused_params(&luna);
+
+        let thinking = TranslateRequest {
+            enable_thinking: Some(true),
+            ..luna
+        };
+        assert_eq!(temperature(&thinking), None);
+        let o_series = thinking_request("custom-openai", endpoint, "o4-mini");
+        assert_eq!(temperature(&o_series), None);
+        let other = thinking_request("custom-openai", endpoint, "gpt-4o");
+        assert_eq!(temperature(&other), Some(DEFAULT_TEMPERATURE));
+    }
+
+    #[test]
+    fn refusals_are_matched_to_the_parameter_we_added() {
+        let refused = |request: &TranslateRequest, message: &str| {
+            refused_param(request, &FinalSubError::Validation(message.into()))
+        };
+        let luna = thinking_request(
+            "custom-openai",
+            "https://refusal-match.example.com/v1",
+            "gpt-6-luna",
+        );
+        assert_eq!(
+            refused(
+                &luna,
+                "Unsupported value: 'reasoning_effort' does not support 'none'"
+            ),
+            Some(serde_json::json!({"reasoning_effort": "none"}))
+        );
+        let temperature =
+            "Unsupported value: 'temperature' does not support 0.3 unless reasoning_effort is none";
+        assert_eq!(refused(&luna, temperature), Some(temperature_param()));
+        assert_eq!(refused(&luna, "invalid api key"), None);
+
+        let own_values = TranslateRequest {
+            custom_body: serde_json::json!({
+                "temperature": 0.8,
+                "extra_body": {"google": {"thinking_config": {"thinking_budget": 0}}}
+            })
+            .as_object()
+            .cloned(),
+            ..luna
+        };
+        assert_eq!(refused(&own_values, temperature), None);
+        assert_eq!(refused(&own_values, "unknown field thinking_config"), None);
     }
 
     #[test]
@@ -3343,7 +3474,24 @@ mod tests {
         let body = apply_thinking_control(body, &request);
 
         assert_eq!(body["enable_thinking"], true);
-        assert!(!can_retry_without_thinking_params(&request));
+        assert!(resolve_thinking_params(&request).is_none());
+    }
+
+    #[test]
+    fn gemini_thinking_level_joins_the_existing_generation_config() {
+        let request = thinking_request(
+            "gemini",
+            "https://generativelanguage.googleapis.com",
+            "gemini-3.6-flash",
+        );
+        let body = serde_json::json!({"generationConfig": {"temperature": 0.2}});
+        assert_eq!(
+            apply_thinking_control(body, &request),
+            serde_json::json!({"generationConfig": {
+                "temperature": 0.2,
+                "thinkingConfig": {"thinkingLevel": "minimal"}
+            }})
+        );
     }
 
     #[test]
@@ -3363,9 +3511,9 @@ mod tests {
         };
         assert!(!translation_system_prompt(&mapped).contains("/no_think"));
 
-        mark_thinking_param_rejected(&mapped);
+        mark_refused(&mapped, serde_json::json!({"enable_thinking": false}));
         assert!(translation_system_prompt(&mapped).ends_with("/no_think"));
-        clear_thinking_param_rejection(&mapped);
+        clear_refused_params(&mapped);
     }
 
     #[test]
@@ -3430,16 +3578,70 @@ mod tests {
             enable_thinking: Some(false),
             ..base_test_request()
         };
-        clear_thinking_param_rejection(&request);
+        clear_refused_params(&request);
 
         let first = translate_text(&request).await.unwrap();
         let second = translate_text(&request).await.unwrap();
         assert_eq!(first.translated_text, "你好");
         assert_eq!(second.translated_text, "你好");
-        assert!(has_thinking_param_rejection(&request));
+        assert!(resolve_thinking_params(&request).is_none());
 
-        clear_thinking_param_rejection(&request);
+        clear_refused_params(&request);
         server.join().unwrap();
+    }
+
+    /// 仿照 GPT-6.2 Sol 的规则：不支持 none 和 minimal，思考时也不接受温度。
+    #[tokio::test]
+    async fn steps_down_to_the_lowest_effort_the_model_accepts() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let mut efforts = Vec::new();
+            for _ in 0..4 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let request = read_http_request(&mut stream);
+                let body = request.split_once("\r\n\r\n").unwrap().1;
+                let json: serde_json::Value = serde_json::from_str(body).unwrap();
+                let effort = json["reasoning_effort"].as_str().unwrap().to_string();
+                let (status, response) = if effort != "low" {
+                    let detail = format!(
+                        "Unsupported value: 'reasoning_effort' does not support '{effort}' with this model."
+                    );
+                    (
+                        "400 Bad Request",
+                        serde_json::json!({"error": {"message": detail}}),
+                    )
+                } else {
+                    assert!(json.get("temperature").is_none());
+                    (
+                        "200 OK",
+                        serde_json::json!({"choices": [{"message": {"content": "你好"}}]}),
+                    )
+                };
+                efforts.push(effort);
+                let response = response.to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                    response.len(),
+                )
+                .unwrap();
+            }
+            efforts
+        });
+
+        let request = thinking_request(
+            "custom-openai",
+            &format!("http://{endpoint}/v1"),
+            "gpt-6.2-sol",
+        );
+        for _ in 0..2 {
+            let response = translate_text(&request).await.unwrap();
+            assert_eq!(response.translated_text, "你好");
+        }
+        // 第二次翻译直接用已知可用的一档，不再试错。
+        assert_eq!(server.join().unwrap(), ["none", "minimal", "low", "low"]);
+        clear_refused_params(&request);
     }
 
     #[tokio::test]

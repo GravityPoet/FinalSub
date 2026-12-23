@@ -1210,7 +1210,6 @@ async fn run_task_impl(
                         response_json_schema: None,
                         glossary_prompt: None,
                         enable_thinking: Some(enable_thinking),
-                        thinking_control_bypassed: false,
                     };
                     let mut child_cancel = cancel_rx.clone();
                     let backups = backup_requests.clone();
@@ -1330,7 +1329,6 @@ async fn run_task_impl(
                     response_json_schema: None,
                     glossary_prompt: (!glossary_prompt.is_empty()).then_some(glossary_prompt),
                     enable_thinking: Some(enable_thinking),
-                    thinking_control_bypassed: false,
                 };
 
                 match translate_aligned_batch(
@@ -1458,7 +1456,6 @@ async fn run_task_impl(
                 response_json_schema: None,
                 glossary_prompt: single_glossary_prompt,
                 enable_thinking: Some(enable_thinking),
-                thinking_control_bypassed: false,
             };
 
             let translated_text = match translate_with_retries(
