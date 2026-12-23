@@ -1,23 +1,15 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import {
-  Sparkles,
-  Loader2,
-  CheckCircle2,
-  XCircle,
-  ChevronDown,
-  ChevronUp,
-  Play,
-  RotateCcw,
-  Check,
-  Square,
-} from 'lucide-react';
-import { Subtitle } from '../useStandaloneSubtitles';
+import { RotateCcw, Sparkles } from 'lucide-react';
+import type { Subtitle } from '../useStandaloneSubtitles';
 import { getSettings, listTranslationProviders, optimizeSubtitlePrompt } from '../../../lib/tauri';
-import { useToast } from '../Toast';
+import { useToast } from '../../../components/ui/Toast';
 import { useI18n } from '../../../lib/i18n';
 import { Button } from '../../../components/ui/Button';
+import { Field } from '../../../components/ui/Field';
 import { Input, Select, Textarea } from '../../../components/ui/Input';
 import { Modal } from '../../../components/ui/Modal';
+import { Notice } from '../../../components/ui/Notice';
+import { Progress } from '../../../components/ui/Progress';
 
 interface OptimizationResult {
   id: string;
@@ -37,7 +29,6 @@ interface BatchAiOptimizeDialogProps {
   onApplyOptimizations: (
     optimizations: Array<{ index: number; targetContent: string }>,
   ) => void;
-  shouldShowTranslation: boolean;
 }
 
 export default function BatchAiOptimizeDialog({
@@ -45,7 +36,6 @@ export default function BatchAiOptimizeDialog({
   onOpenChange,
   subtitles,
   onApplyOptimizations,
-  shouldShowTranslation: _shouldShowTranslation,
 }: BatchAiOptimizeDialogProps) {
   const { showToast } = useToast();
   const { t } = useI18n();
@@ -397,94 +387,45 @@ Only output the optimized translation, nothing else.`;
 
     onApplyOptimizations(optimizations);
     onOpenChange(false);
-    showToast('success', t('proofread.batchAi.toastApplySuccess').replace('{count}', String(optimizations.length)));
+    showToast('success', t('proofread.batchAi.toastApplySuccess', { count: optimizations.length }));
   };
 
   const selectedCount = results.filter((r) => r.selected).length;
   const selectableCount = results.filter(
     (r) => r.status === 'success' && r.optimizedTarget !== r.originalTarget,
   ).length;
+  // 没有改动的条目不占地方，只报个数
+  const reviewable = results.filter((r) => r.status !== 'success' || r.optimizedTarget !== r.originalTarget);
+  const unchangedCount = results.length - reviewable.length;
+  const lineCount = subtitles.filter((s) => s.sourceContent?.trim()).length;
 
-  const modalTitle =
-    step === 'config'
-      ? t('proofread.batchAi.titleConfig')
-      : step === 'running'
-        ? t('proofread.batchAi.titleRunning')
-        : t('proofread.batchAi.titleReview');
+  const modalTitle = t(step === 'config' ? 'proofread.batchAi.titleConfig' : step === 'running' ? 'proofread.batchAi.titleRunning' : 'proofread.batchAi.titleReview');
+  const modalSubtitle = t(step === 'config' ? 'proofread.batchAi.descConfig' : step === 'running' ? 'proofread.batchAi.descRunning' : 'proofread.batchAi.descReview');
 
-  const modalSubtitle =
-    step === 'config'
-      ? t('proofread.batchAi.descConfig')
-      : step === 'running'
-        ? t('proofread.batchAi.descRunning')
-        : t('proofread.batchAi.descReview');
-
-  const modalFooter = (
+  const modalFooter = step === 'config' ? (
     <>
-      {step === 'config' && (
-        <>
-          <Button variant="ghost" onClick={() => onOpenChange(false)}>
-            {t('proofread.batchAi.cancel')}
-          </Button>
-          <Button
-            variant="primary"
-            onClick={() => handleStartOptimization(false)}
-            disabled={
-              aiProviders.length === 0 ||
-              subtitles.filter((s) => s.sourceContent?.trim()).length === 0
-            }
-          >
-            <Play className="h-4 w-4 mr-1.5" />
-            {t('proofread.batchAi.start')}
-          </Button>
-        </>
+      <Button variant="ghost" onClick={() => onOpenChange(false)}>{t('common.cancel')}</Button>
+      <Button variant="primary" onClick={() => void handleStartOptimization(false)} disabled={aiProviders.length === 0 || lineCount === 0}>
+        <Sparkles size={15} />
+        {t('proofread.batchAi.start')}
+      </Button>
+    </>
+  ) : step === 'running' ? (
+    <Button onClick={() => { cancelledRef.current = true; setCancelling(true); }} disabled={cancelling}>
+      {t(cancelling ? 'proofread.batchAi.stopping' : 'proofread.batchAi.stop')}
+    </Button>
+  ) : (
+    <>
+      {summary && summary.error > 0 && (
+        <Button variant="ghost" onClick={() => void handleStartOptimization(true)} className="mr-auto">
+          <RotateCcw size={14} />
+          {t('proofread.batchAi.retryFailed', { count: summary.error })}
+        </Button>
       )}
-
-      {step === 'running' && (
-        <>
-          <Button
-            variant="danger"
-            onClick={() => {
-              cancelledRef.current = true;
-              setCancelling(true);
-            }}
-            disabled={cancelling}
-          >
-            <Square className="h-3.5 w-3.5 mr-1.5" />
-            {t('common.cancel')}
-          </Button>
-          <Button variant="secondary" disabled>
-            <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
-            {t('proofread.batchAi.processing')}
-          </Button>
-        </>
-      )}
-
-      {step === 'review' && (
-        <>
-          {summary && summary.error > 0 && (
-            <Button
-              variant="danger"
-              onClick={() => handleStartOptimization(true)}
-              className="mr-auto"
-            >
-              <RotateCcw className="h-4 w-4 mr-1.5" />
-              {t('proofread.batchAi.retryFailed').replace('{count}', String(summary.error))}
-            </Button>
-          )}
-          <Button variant="secondary" onClick={() => setStep('config')}>
-            <RotateCcw className="h-4 w-4 mr-1.5" />
-            {t('proofread.batchAi.reconfigure')}
-          </Button>
-          <Button variant="secondary" onClick={() => onOpenChange(false)}>
-            {t('proofread.batchAi.cancelClose')}
-          </Button>
-          <Button variant="primary" onClick={handleApply} disabled={selectedCount === 0}>
-            <Check className="h-4 w-4 mr-1.5" />
-            {t('proofread.batchAi.applySelected').replace('{count}', String(selectedCount))}
-          </Button>
-        </>
-      )}
+      <Button onClick={() => setStep('config')}>{t('proofread.batchAi.reconfigure')}</Button>
+      <Button variant="primary" onClick={handleApply} disabled={selectedCount === 0}>
+        {t('proofread.batchAi.applySelected', { count: selectedCount })}
+      </Button>
     </>
   );
 
@@ -495,226 +436,124 @@ Only output the optimized translation, nothing else.`;
         if (step !== 'running') onOpenChange(false);
       }}
       disableClose={step === 'running'}
-      size="4xl"
+      size={step === 'review' ? '4xl' : 'lg'}
       title={modalTitle}
       subtitle={modalSubtitle}
-      icon={<Sparkles className="mt-0.5 h-5 w-5 text-brand" />}
       closeLabel={t('common.close')}
       footer={modalFooter}
-      bodyClassName="bg-app-bg/30 p-6"
+      bodyClassName={step === 'review' ? 'p-0!' : ''}
     >
-          {step === 'config' && (
-            <div className="space-y-5">
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-text-secondary">{t('proofread.batchAi.selectService')}</label>
-                {aiProviders.length === 0 ? (
-                  <div className="p-3 bg-surface-overlay border border-border-subtle text-xs text-text-tertiary italic rounded-lg">
-                    {t('proofread.batchAi.noServiceAlert')}
-                  </div>
-                ) : (
-                  <Select
-                    value={selectedProviderId}
-                    onChange={(e) => setSelectedProviderId(e.target.value)}
-                  >
-                    {aiProviders.map((provider) => (
-                      <option key={provider.id} value={provider.id}>
-                        {provider.name}
-                      </option>
-                    ))}
-                  </Select>
-                )}
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-text-secondary">{t('proofread.batchAi.batchSize')}</label>
-                <div className="flex items-center gap-3">
-                  <Input
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={batchSize}
-                    onChange={(e) => setBatchSize(Math.max(1, Math.min(20, parseInt(e.target.value) || 5)))}
-                    className="w-24 text-center font-mono"
-                  />
-                  <span className="text-xs text-text-secondary">
-                    {t('proofread.batchAi.batchSizeDesc')}
-                  </span>
-                </div>
-              </div>
-
-              <div className="p-4 bg-surface border border-border-subtle rounded-xl flex items-center justify-between shadow-sm">
-                <div>
-                  <span className="text-xs text-text-secondary">{t('proofread.batchAi.totalSubs')}</span>
-                  <div className="text-xl font-bold text-text-primary mt-1 font-mono">
-                    {t('proofread.batchAi.totalSubsCount').replace('{count}', String(subtitles.filter((s) => s.sourceContent?.trim()).length))}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <span className="text-xs text-text-secondary">{t('proofread.batchAi.expectedBatches')}</span>
-                  <div className="text-xl font-bold text-brand mt-1 font-mono">
-                    {t('proofread.batchAi.expectedBatchesCount').replace('{count}', String(Math.ceil(subtitles.filter((s) => s.sourceContent?.trim()).length / batchSize)))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-text-secondary">{t('proofread.batchAi.customPrompt')}</label>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => {
-                        setCustomPrompt(defaultBatchPrompt);
-                        localStorage.removeItem(BATCH_PROMPT_CACHE_KEY);
-                      }}
-                      className="text-xs text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
-                    >
-                      {t('proofread.batchAi.resetDefault')}
-                    </button>
-                    <button
-                      onClick={() => setShowCustomPrompt(!showCustomPrompt)}
-                      className="text-text-secondary hover:text-text-primary transition-colors cursor-pointer"
-                    >
-                      {showCustomPrompt ? <ChevronUp className="h-4.5 w-4.5" /> : <ChevronDown className="h-4.5 w-4.5" />}
-                    </button>
-                  </div>
-                </div>
-                {showCustomPrompt && (
-                  <Textarea
-                    value={customPrompt}
-                    onChange={(e) => setCustomPrompt(e.target.value)}
-                    className="font-mono min-h-[160px]"
-                  />
-                )}
-              </div>
-            </div>
+      {step === 'config' && (
+        <div className="space-y-4">
+          {aiProviders.length === 0 ? (
+            <Notice tone="warning">{t('proofread.batchAi.noServiceAlert')}</Notice>
+          ) : (
+            <Field label={t('proofread.batchAi.selectService')} htmlFor="batch-polish-provider">
+              <Select id="batch-polish-provider" value={selectedProviderId} onChange={(event) => setSelectedProviderId(event.target.value)}>
+                {aiProviders.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
+              </Select>
+            </Field>
           )}
-
-          {step === 'running' && (
-            <div className="py-12 flex flex-col items-center justify-center space-y-6">
-              <Loader2 className="h-14 w-14 animate-spin text-brand" />
-              <div className="text-center space-y-1.5">
-                <p className="text-base font-semibold text-text-primary">{t('proofread.batchAi.optimizing')}</p>
-                <p className="text-xs text-text-secondary font-mono">
-                  {t('proofread.batchAi.currentBatch').replace('{current}', String(currentBatch)).replace('{total}', String(totalBatches))}
-                </p>
-              </div>
-
-              <div className="w-full max-w-md bg-surface border border-border-subtle rounded-full h-2.5 overflow-hidden shadow-sm">
-                <div
-                  className="bg-brand h-full rounded-full transition-all duration-300 ease-out"
-                  style={{ width: `${progress}%` }}
-                />
-              </div>
-              <span className="text-xs font-medium text-text-secondary font-mono">
-                {t('proofread.batchAi.processed').replace('{processed}', String(processedCount)).replace('{total}', String(subtitles.filter((s) => s.sourceContent?.trim()).length)).replace('{percent}', String(Math.round(progress)))}
+          <Field label={t('proofread.batchAi.batchSize')} htmlFor="batch-polish-size" hint={t('proofread.batchAi.batchSizeDesc')}>
+            <div className="flex items-center gap-3">
+              <Input
+                id="batch-polish-size"
+                type="number"
+                min={1}
+                max={20}
+                value={batchSize}
+                onChange={(event) => setBatchSize(Math.max(1, Math.min(20, parseInt(event.target.value) || 5)))}
+                className="w-20! flex-none tabular-nums"
+              />
+              <span className="text-[13px] tabular-nums text-text-secondary">
+                {t('proofread.batchAi.plan', { count: lineCount, batches: Math.ceil(lineCount / batchSize) })}
               </span>
             </div>
-          )}
+          </Field>
+          <Field
+            label={t('proofread.batchAi.customPrompt')}
+            action={
+              <span className="flex gap-3 text-xs">
+                {showCustomPrompt && (
+                  <button type="button" className="text-link" onClick={() => { setCustomPrompt(defaultBatchPrompt); localStorage.removeItem(BATCH_PROMPT_CACHE_KEY); }}>
+                    {t('proofread.batchAi.resetDefault')}
+                  </button>
+                )}
+                <button type="button" className="text-link" aria-expanded={showCustomPrompt} onClick={() => setShowCustomPrompt(!showCustomPrompt)}>
+                  {t(showCustomPrompt ? 'proofread.toolbar.hideCustom' : 'proofread.toolbar.showCustom')}
+                </button>
+              </span>
+            }
+          >
+            {showCustomPrompt && (
+              <Textarea value={customPrompt} onChange={(event) => setCustomPrompt(event.target.value)} rows={9} aria-label={t('proofread.batchAi.customPrompt')} className="text-xs" />
+            )}
+          </Field>
+        </div>
+      )}
 
-          {step === 'review' && (
-            <div className="flex flex-col h-[52vh] space-y-4">
-              {summary && (
-                <div className="flex items-center justify-between p-3.5 bg-surface border border-border-subtle rounded-xl flex-shrink-0 shadow-sm">
-                  <div className="flex items-center gap-4 text-xs">
-                    <span className="flex items-center gap-1 text-text-secondary font-medium">
-                      <CheckCircle2 className="h-4 w-4 text-success" />
-                      {t('proofread.batchAi.successCount').replace('{count}', String(summary.success))}
-                    </span>
-                    <span className="flex items-center gap-1 text-text-secondary font-medium">
-                      <XCircle className="h-4 w-4 text-danger" />
-                      {t('proofread.batchAi.errorCount').replace('{count}', String(summary.error))}
-                    </span>
-                  </div>
+      {step === 'running' && (
+        <div className="py-6">
+          <Progress value={progress} label={modalTitle} />
+          <p className="mt-3 flex justify-between text-[13px] tabular-nums text-text-secondary">
+            <span>{t('proofread.batchAi.processed', { processed: processedCount, total: lineCount })}</span>
+            <span>{t('proofread.batchAi.currentBatch', { current: currentBatch, total: totalBatches })}</span>
+          </p>
+        </div>
+      )}
 
-                  <div className="flex items-center gap-2">
+      {step === 'review' && (
+        <>
+          <div className="sticky top-0 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border-subtle bg-surface-card px-5 py-2.5 text-[13px] text-text-secondary">
+            <label className="flex items-center gap-2 text-text-primary">
+              <input
+                type="checkbox"
+                checked={selectedCount > 0 && selectedCount === selectableCount}
+                disabled={selectableCount === 0}
+                onChange={(event) => toggleSelectAll(event.target.checked)}
+                className="h-4 w-4 accent-[var(--color-brand-strong)]"
+              />
+              {t('proofread.batchAi.selectAll', { selected: selectedCount, total: selectableCount })}
+            </label>
+            {summary && summary.error > 0 && <span className="text-danger">{t('proofread.batchAi.errorCount', { count: summary.error })}</span>}
+            {unchangedCount > 0 && <span>{t('proofread.batchAi.unchanged', { count: unchangedCount })}</span>}
+          </div>
+          <ul className="bg-surface-card">
+            {reviewable.map((result) => {
+              const changed = result.status === 'success';
+              return (
+                <li key={result.id} className="border-b border-border-subtle last:border-0">
+                  <label className="grid grid-cols-[16px_minmax(0,1fr)] gap-x-3 px-5 py-3">
                     <input
                       type="checkbox"
-                      id="select-all-checkbox"
-                      checked={selectedCount > 0 && selectedCount === selectableCount}
-                      onChange={(e) => toggleSelectAll(e.target.checked)}
-                      className="rounded bg-surface border-border-strong text-brand focus:ring-0 w-4 h-4 cursor-pointer"
+                      checked={result.selected}
+                      onChange={() => toggleResultSelection(result.id)}
+                      disabled={!changed}
+                      aria-label={`${result.index + 1}`}
+                      className="mt-0.5 h-4 w-4 accent-[var(--color-brand-strong)] disabled:opacity-35"
                     />
-                    <label htmlFor="select-all-checkbox" className="text-xs font-medium text-text-secondary cursor-pointer">
-                      {t('proofread.batchAi.selectAll').replace('{selected}', String(selectedCount)).replace('{total}', String(selectableCount))}
-                    </label>
-                  </div>
-                </div>
-              )}
-
-              <div className="flex-1 border border-border-subtle bg-surface rounded-xl overflow-y-auto divide-y divide-border-subtle shadow-sm">
-                {results.map((result) => (
-                  <div
-                    key={result.id}
-                    className={`p-4 transition-colors ${
-                      result.status === 'error'
-                        ? 'bg-danger/5 border-l-2 border-l-danger'
-                        : 'hover:bg-surface-raised/40'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <input
-                        type="checkbox"
-                        checked={result.selected}
-                        onChange={() => toggleResultSelection(result.id)}
-                        disabled={
-                          result.status !== 'success' ||
-                          result.optimizedTarget === result.originalTarget
-                        }
-                        className="rounded bg-surface border-border-strong text-brand focus:ring-0 w-4 h-4 mt-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                      />
-
-                      <div className="flex-1 min-w-0 space-y-2.5">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-mono bg-surface-overlay text-text-secondary px-2 py-0.5 rounded border border-border-subtle">
-                            #{result.index + 1}
-                          </span>
-                          {result.status === 'success' ? (
-                            result.optimizedTarget !== result.originalTarget ? (
-                              <span className="text-xs bg-success/10 text-success border border-success/20 px-2 py-0.5 rounded font-medium">
-                                {t('proofread.batchAi.optimized')}
-                              </span>
-                            ) : (
-                              <span className="text-xs bg-surface-overlay text-text-tertiary px-2 py-0.5 rounded font-medium border border-border-subtle">
-                                {t('proofread.batchAi.noChange')}
-                              </span>
-                            )
-                          ) : (
-                            <span className="text-xs bg-danger/10 text-danger border border-danger/20 px-2 py-0.5 rounded font-medium">
-                              {t('proofread.batchAi.failed')}
-                            </span>
-                          )}
+                    <div className="min-w-0 text-sm leading-6">
+                      <p className="text-[13px] text-text-secondary">
+                        <span className="mr-2 tabular-nums text-text-tertiary">{result.index + 1}</span>
+                        {result.sourceContent}
+                      </p>
+                      {changed ? (
+                        <div className="mt-1 grid gap-x-5 md:grid-cols-2">
+                          <p className="text-text-tertiary line-through decoration-text-tertiary/50">{result.originalTarget || t('proofread.batchAi.emptyText')}</p>
+                          <p className="font-medium">{result.optimizedTarget}</p>
                         </div>
-
-                        <div className="text-xs text-text-secondary italic">
-                          {result.sourceContent}
-                        </div>
-
-                        {result.status === 'success' &&
-                          result.optimizedTarget !== result.originalTarget && (
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                              <div className="p-3 bg-surface-raised rounded-xl text-xs border border-border-subtle">
-                                <div className="text-xs text-text-tertiary mb-1.5">{t('proofread.batchAi.originalTarget')}</div>
-                                <div className="text-text-secondary font-medium">{result.originalTarget || t('proofread.batchAi.emptyText')}</div>
-                              </div>
-                              <div className="p-3 bg-brand-subtle rounded-xl text-xs border border-brand/15">
-                                <div className="text-xs text-brand-text mb-1.5">{t('proofread.batchAi.optimizedTarget')}</div>
-                                <div className="text-brand-text font-medium">{result.optimizedTarget}</div>
-                              </div>
-                            </div>
-                          )}
-
-                        {result.error && (
-                          <div className="text-xs text-danger bg-danger/5 border border-danger/10 rounded-lg p-2 font-mono">
-                            {result.error}
-                          </div>
-                        )}
-                      </div>
+                      ) : (
+                        <p className="mt-1 break-words text-[13px] text-danger">{result.error || t('proofread.batchAi.failed')}</p>
+                      )}
                     </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+                  </label>
+                </li>
+              );
+            })}
+            {reviewable.length === 0 && <li className="px-5 py-10 text-center text-text-secondary">{t('proofread.batchAi.noChange')}</li>}
+          </ul>
+        </>
+      )}
     </Modal>
   );
 }

@@ -239,7 +239,7 @@ fn default_root_dir() -> PathBuf {
     }
 }
 
-fn default_models_path() -> String {
+pub fn default_models_path() -> String {
     default_root_dir()
         .join("whisper-models")
         .to_string_lossy()
@@ -250,7 +250,7 @@ pub fn default_storage_root() -> String {
     default_root_dir().to_string_lossy().to_string()
 }
 
-fn default_parakeet_models_path() -> String {
+pub fn default_parakeet_models_path() -> String {
     default_root_dir()
         .join("parakeet-models")
         .to_string_lossy()
@@ -578,7 +578,15 @@ pub fn export_config(app_config_dir: &Path) -> Result<String> {
     Ok(serde_json::to_string_pretty(&export)?)
 }
 
+/// 选到的是加密配置：界面看到这个代码就改为询问口令。
+const ENCRYPTED_CONFIG: &str = "finalsub:config-encrypted";
+
 pub fn import_config(app_config_dir: &Path, json: &str) -> Result<Settings> {
+    if serde_json::from_str::<EncryptedConfigEnvelope>(json).is_ok() {
+        return Err(crate::error::FinalSubError::Validation(
+            ENCRYPTED_CONFIG.into(),
+        ));
+    }
     let export: ConfigExport = serde_json::from_str(json)?;
     if export.version != 1 {
         return Err(crate::error::FinalSubError::Validation(format!(
@@ -1320,6 +1328,8 @@ mod tests {
         let encrypted = export_encrypted_config(&dir, "correct horse battery staple").unwrap();
         assert!(!encrypted.contains("target_language"));
         assert!(!encrypted.contains("\"ja\""));
+        let plain = import_config(&dir, &encrypted).unwrap_err().to_string();
+        assert!(plain.contains(ENCRYPTED_CONFIG), "{plain}");
 
         let (_tmp2, dir2) = test_config_dir();
         let restored =

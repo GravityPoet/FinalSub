@@ -1,148 +1,39 @@
-import { useEffect, useState, useRef, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { ListChecks, Plus, RefreshCw, Search } from "lucide-react";
+import { Page, PageToolbar } from "../components/PageToolbar";
+import { Button } from "../components/ui/Button";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Input } from "../components/ui/Input";
+import { Modal } from "../components/ui/Modal";
+import { Notice } from "../components/ui/Notice";
+import { Segmented } from "../components/ui/Segmented";
 import { useI18n, type TranslationKey } from "../lib/i18n";
-import { useTauriEvent } from "../lib/useTauriEvent";
-import { formatEngineLabel } from "../lib/languages";
 import {
-  approveTask,
   approveTasks,
   cancelTask,
   deleteTask,
   deleteTasks,
+  openPath,
   pauseTask,
   resumeTask,
   retryTask,
-  getTaskLogs,
-  listTasks,
-  listen,
-  openPath,
   revealItemInDir,
-  TASK_DELETED_EVENT,
-  TASK_UPDATED_EVENT,
   type Task,
-  type TaskDeletedPayload,
-  type PipelineStageKind,
 } from "../lib/tauri";
-import {
-  AlertCircle,
-  RefreshCw,
-  XCircle,
-  Play,
-  Pause,
-  RotateCcw,
-  FileText,
-  Trash2,
-  X,
-  Copy,
-  CheckCircle,
-  Link2,
-  AudioLines,
-  Search,
-  FileEdit,
-} from "lucide-react";
+import { useTaskFeed } from "../lib/taskFeed";
+import { TaskLogModal } from "./tasks/TaskLogModal";
+import { TaskRow, canDeleteTask, type TaskActions } from "./tasks/TaskRow";
 
-import { Button } from "../components/ui/Button";
-import { Card } from "../components/ui/Card";
-import { Badge } from "../components/ui/Badge";
-import { Input } from "../components/ui/Input";
-import { Modal } from "../components/ui/Modal";
-import { Progress } from "../components/ui/Progress";
+type GroupId = "review" | "active" | "error" | "done";
 
-function StatusPill({ status }: { status: string }) {
-  const { t } = useI18n();
-  const variants: Record<string, "default" | "success" | "warning" | "danger" | "info"> = {
-    pending: "default",
-    running: "info",
-    paused: "warning",
-    cancelled: "default",
-    review: "warning",
-    done: "success",
-    error: "danger",
-  };
-  return (
-    <Badge variant={variants[status] ?? "default"}>
-      {t(`tasks.status.${status}` as any)}
-    </Badge>
-  );
-}
-
-function TaskTypeLabel({ type }: { type: string }) {
-  const { t } = useI18n();
-  return (
-    <Badge variant="default" className="font-normal border-none bg-surface-overlay text-text-secondary">
-      {t(`tasks.type.${type}` as any)}
-    </Badge>
-  );
-}
-
-function sortTasks(tasks: Task[]): Task[] {
-  return [...tasks].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
-}
-
-function upsertTask(tasks: Task[], task: Task): Task[] {
-  const existingIndex = tasks.findIndex((item) => item.id === task.id);
-  if (existingIndex === -1) {
-    return sortTasks([task, ...tasks]);
-  }
-
-  const next = [...tasks];
-  next[existingIndex] = task;
-  return sortTasks(next);
-}
-
-function canDeleteTask(task: Task): boolean {
-  return ["review", "done", "error", "cancelled", "paused"].includes(task.status);
-}
-
-const pipelineStageKeys: Record<PipelineStageKind, TranslationKey> = {
-  transcribe: "home.stageTranscribe",
-  translate: "home.stageTranslate",
-  "subtitle-review": "home.stageSubtitleReview",
-  dub: "home.stageDub",
-  "dubbing-review": "home.stageDubbingReview",
-  compose: "home.stageCompose",
-  done: "home.stageDeliver",
-};
-
-function PipelineRail({ task }: { task: Task }) {
-  const { t } = useI18n();
-  if (!task.pipeline?.stages?.length) return null;
-  return (
-    <div className="mt-3.5 border-t border-border-subtle pt-3" data-testid="task-pipeline-rail">
-      <div className="mb-2 flex items-center justify-between gap-3">
-        <p className="text-xs font-semibold text-text-tertiary">{t("tasks.pipelineProgress")}</p>
-        {task.status === "review" && <span className="text-xs font-semibold text-warning">{t("tasks.pipelineWaiting")}</span>}
-      </div>
-      <ol className="flex min-w-0 flex-wrap items-center gap-1.5">
-        {task.pipeline.stages.map((stage, index) => {
-          const isCurrent = task.pipeline?.current_stage === stage.kind;
-          const color = stage.status === "done"
-            ? "border-success/25 bg-success/10 text-success"
-            : stage.status === "running"
-              ? "border-brand/35 bg-brand-subtle text-brand"
-              : stage.status === "review"
-                ? "border-warning/30 bg-warning/10 text-warning"
-                : stage.status === "error"
-                  ? "border-danger/30 bg-danger/10 text-danger"
-                  : "border-border-subtle bg-surface-raised/80 text-text-tertiary";
-          return (
-            <li key={stage.kind} className="flex items-center gap-1.5">
-              <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold ${color} ${isCurrent ? "ring-2 ring-brand/20" : ""}`}
-                title={stage.message || undefined}
-              >
-                <span className={`h-1.5 w-1.5 rounded-full ${stage.status === "done" ? "bg-success" : stage.status === "running" ? "bg-brand animate-pulse" : stage.status === "review" ? "bg-warning" : stage.status === "error" ? "bg-danger" : "bg-border-strong"}`} />
-                {t(pipelineStageKeys[stage.kind])}
-                {stage.status === "running" && stage.progress > 0 && ` ${Math.round(stage.progress * 100)}%`}
-              </span>
-              {index < task.pipeline!.stages!.length - 1 && <span className="text-xs text-text-tertiary/60">›</span>}
-            </li>
-          );
-        })}
-      </ol>
-    </div>
-  );
-}
+/** 从上到下就是该先看什么：等你处理 → 正在跑 → 失败 → 做完的。 */
+const GROUPS: Array<{ id: GroupId; statuses: string[]; heading: TranslationKey; filter: TranslationKey }> = [
+  { id: "review", statuses: ["review"], heading: "tasks.groupReview", filter: "tasks.filterReview" },
+  { id: "active", statuses: ["running", "pending", "paused"], heading: "tasks.filterActive", filter: "tasks.filterActive" },
+  { id: "error", statuses: ["error", "cancelled"], heading: "tasks.filterError", filter: "tasks.filterError" },
+  { id: "done", statuses: ["done"], heading: "tasks.filterDone", filter: "tasks.filterDone" },
+];
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -151,816 +42,253 @@ function errorMessage(error: unknown): string {
 export default function TasksPage() {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [activeLogTaskId, setActiveLogTaskId] = useState<string | null>(null);
-  const [logsText, setLogsText] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
-  const [pendingDeleteTaskIds, setPendingDeleteTaskIds] = useState<string[] | null>(null);
-  const [deletingTaskIds, setDeletingTaskIds] = useState<string[]>([]);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const [approvingTaskIds, setApprovingTaskIds] = useState<string[]>([]);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "review" | "done" | "error">("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const logContainerRef = useRef<HTMLPreElement>(null);
+  const { tasks, loaded, refreshing, error: loadError, refresh, apply, remove } = useTaskFeed();
+  const [filter, setFilter] = useState<GroupId | "all">("all");
+  const [query, setQuery] = useState("");
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [logTaskId, setLogTaskId] = useState<string | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [approvingIds, setApprovingIds] = useState<string[]>([]);
+  const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const [actionError, setActionError] = useState("");
 
-  const filterCounts = useMemo(() => ({
-    all: tasks.length,
-    active: tasks.filter((item) => ["pending", "running", "paused"].includes(item.status)).length,
-    review: tasks.filter((item) => item.status === "review").length,
-    done: tasks.filter((item) => item.status === "done").length,
-    error: tasks.filter((item) => ["error", "cancelled"].includes(item.status)).length,
-  }), [tasks]);
+  const matching = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return needle
+      ? tasks.filter((task) => `${task.media_name} ${task.media_path} ${task.id}`.toLowerCase().includes(needle))
+      : tasks;
+  }, [query, tasks]);
+  const groups = GROUPS
+    .filter((group) => filter === "all" || filter === group.id)
+    .map((group) => ({ ...group, tasks: matching.filter((task) => group.statuses.includes(task.status)) }))
+    .filter((group) => group.tasks.length > 0);
 
-  const filteredTasks = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    return tasks.filter((item) => {
-      if (statusFilter === "active" && !["pending", "running", "paused"].includes(item.status)) return false;
-      if (statusFilter === "review" && item.status !== "review") return false;
-      if (statusFilter === "done" && item.status !== "done") return false;
-      if (statusFilter === "error" && !["error", "cancelled"].includes(item.status)) return false;
-      if (query) {
-        const haystack = `${item.media_name} ${item.media_path} ${item.id}`.toLowerCase();
-        if (!haystack.includes(query)) return false;
-      }
-      return true;
-    });
-  }, [searchQuery, statusFilter, tasks]);
+  const byId = new Map(tasks.map((task) => [task.id, task]));
+  // 选中的任务可能已被删除或重新跑起来，只对仍然能操作的生效
+  const selected = selectedIds.map((id) => byId.get(id)).filter((task): task is Task => Boolean(task && canDeleteTask(task)));
+  const selectable = groups.flatMap((group) => group.tasks).filter(canDeleteTask);
+  const selectedReviewIds = selected.filter((task) => task.status === "review").map((task) => task.id);
+  const pendingDelete = (pendingDeleteIds ?? []).map((id) => byId.get(id)).filter((task): task is Task => Boolean(task));
 
-  const completedTaskIds = useMemo(
-    () => tasks.filter((item) => item.status === "done").map((item) => item.id),
-    [tasks],
-  );
+  useEffect(refresh, [refresh]);
 
-  const deletableTasks = filteredTasks.filter(canDeleteTask);
-  const selectedDeletableIds = selectedTaskIds.filter((taskId) =>
-    deletableTasks.some((task) => task.id === taskId),
-  );
-  const allDeletableSelected =
-    deletableTasks.length > 0 && selectedDeletableIds.length === deletableTasks.length;
-  const selectedReviewIds = selectedTaskIds.filter((taskId) =>
-    tasks.some((task) => task.id === taskId && task.status === "review"),
-  );
-  const pendingDeleteTasks = pendingDeleteTaskIds
-    ? pendingDeleteTaskIds
-        .map((taskId) => tasks.find((task) => task.id === taskId))
-        .filter((task): task is Task => Boolean(task))
-    : [];
-
-  const handleOpenFolder = async (outputPath: string) => {
-    setActionError(null);
-    try {
-      await revealItemInDir(outputPath);
-    } catch (e) {
-      setActionError(errorMessage(e));
-      console.error("Failed to open directory", e);
-    }
-  };
-
-  const handleOpenFile = async (outputPath: string) => {
-    setActionError(null);
-    try {
-      await openPath(outputPath);
-    } catch (e) {
-      setActionError(errorMessage(e));
-      console.error("Failed to open file", e);
-    }
-  };
-
-  const refresh = () => {
-    setLoading(true);
-    setLoadError(null);
-    listTasks()
-      .then((nextTasks) => setTasks(sortTasks(nextTasks)))
-      .catch((error) => {
-        setLoadError(errorMessage(error));
-        console.error("Failed to load tasks", error);
-      })
-      .finally(() => setLoading(false));
+  const leaveSelection = () => {
+    setSelecting(false);
+    setSelectedIds([]);
   };
 
   useEffect(() => {
-    let mounted = true;
-    let unlisten: (() => void) | undefined;
-    let unlistenDelete: (() => void) | undefined;
-
-    refresh();
-    listen<Task>(TASK_UPDATED_EVENT, (event) => {
-      setTasks((currentTasks) => upsertTask(currentTasks, event.payload));
-      setLoading(false);
-    }).then((cleanup) => {
-      if (mounted) {
-        unlisten = cleanup;
-      } else {
-        cleanup();
-      }
-    }).catch(console.error);
-    listen<TaskDeletedPayload>(TASK_DELETED_EVENT, (event) => {
-      const deletedTaskId = event.payload.task_id;
-      setTasks((currentTasks) => currentTasks.filter((task) => task.id !== deletedTaskId));
-      setSelectedTaskIds((currentIds) => currentIds.filter((taskId) => taskId !== deletedTaskId));
-      setActiveLogTaskId((currentTaskId) =>
-        currentTaskId === deletedTaskId ? null : currentTaskId,
-      );
-    }).then((cleanup) => {
-      if (mounted) {
-        unlistenDelete = cleanup;
-      } else {
-        cleanup();
-      }
-    }).catch(console.error);
-
-    return () => {
-      mounted = false;
-      unlisten?.();
-      unlistenDelete?.();
+    if (!selecting) return;
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !document.querySelector('[aria-modal="true"]')) leaveSelection();
     };
-  }, []);
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [selecting]);
 
-  useEffect(() => {
-    const deletableIds = new Set(tasks.filter(canDeleteTask).map((task) => task.id));
-    setSelectedTaskIds((currentIds) => currentIds.filter((taskId) => deletableIds.has(taskId)));
-  }, [tasks]);
-
-  useEffect(() => {
-    if (!activeLogTaskId) return;
-    let active = true;
-    setLogsText("");
-    getTaskLogs(activeLogTaskId)
-      .then((existingLogs) => {
-        if (active) setLogsText(existingLogs);
-      })
-      .catch(console.error);
-    return () => {
-      active = false;
-    };
-  }, [activeLogTaskId]);
-
-  useTauriEvent<{ task_id: string; message: string }>(
-    activeLogTaskId ? "task-log" : null,
-    (payload) => {
-      if (activeLogTaskId && payload.task_id === activeLogTaskId) {
-        setLogsText((prev) => prev + payload.message);
-      }
-    },
-  );
-
-  useEffect(() => {
-    if (logContainerRef.current) {
-      logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
-    }
-  }, [logsText]);
-
-  const handleCancel = async (taskId: string) => {
-    setActionError(null);
+  const run = async (label: string, work: () => Promise<Task[] | void>) => {
+    setActionError("");
     try {
-      const task = await cancelTask(taskId);
-      setTasks((currentTasks) => upsertTask(currentTasks, task));
-    } catch (e) {
-      setActionError(errorMessage(e));
-      console.error("Failed to cancel task", e);
+      const updated = await work();
+      if (updated) apply(updated);
+    } catch (reason) {
+      setActionError(errorMessage(reason));
+      console.error(`Failed to ${label}`, reason);
     }
   };
 
-  const handlePause = async (taskId: string) => {
-    setActionError(null);
-    try {
-      const task = await pauseTask(taskId);
-      setTasks((currentTasks) => upsertTask(currentTasks, task));
-    } catch (e) {
-      setActionError(errorMessage(e));
-      console.error("Failed to pause task", e);
-    }
-  };
-
-  const handleResume = async (taskId: string) => {
-    setActionError(null);
-    try {
-      const task = await resumeTask(taskId);
-      setTasks((currentTasks) => upsertTask(currentTasks, task));
-    } catch (e) {
-      setActionError(errorMessage(e));
-      console.error("Failed to resume task", e);
-    }
-  };
-
-  const handleRetry = async (taskId: string) => {
-    setActionError(null);
-    try {
-      const task = await retryTask(taskId);
-      setTasks((currentTasks) => upsertTask(currentTasks, task));
-    } catch (e) {
-      setActionError(errorMessage(e));
-      console.error("Failed to retry task", e);
-    }
-  };
-
-  const handleApprove = async (taskIds: string[]) => {
+  const approve = async (taskIds: string[]) => {
     if (taskIds.length === 0) return;
-    setApprovingTaskIds(taskIds);
-    setActionError(null);
+    setApprovingIds(taskIds);
+    await run("approve task", () => approveTasks(taskIds));
+    setApprovingIds([]);
+    setSelectedIds((current) => current.filter((id) => !taskIds.includes(id)));
+  };
+
+  const askDelete = (taskIds: string[]) => {
+    setDeleteError("");
+    setPendingDeleteIds(taskIds);
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDeleteIds?.length) return;
+    setDeleting(true);
+    setDeleteError("");
     try {
-      const approved = taskIds.length === 1
-        ? [await approveTask(taskIds[0])]
-        : await approveTasks(taskIds);
-      setTasks((currentTasks) => approved.reduce(upsertTask, currentTasks));
-      const approvedIds = new Set(approved.map((task) => task.id));
-      setSelectedTaskIds((currentIds) => currentIds.filter((taskId) => !approvedIds.has(taskId)));
-    } catch (error) {
-      setActionError(errorMessage(error));
-      console.error("Failed to approve task", error);
+      const deleted = pendingDeleteIds.length === 1
+        ? [await deleteTask(pendingDeleteIds[0])]
+        : await deleteTasks(pendingDeleteIds);
+      remove(deleted);
+      setPendingDeleteIds(null);
+      if (selecting) leaveSelection();
+    } catch (reason) {
+      setDeleteError(errorMessage(reason));
+      console.error("Failed to delete task", reason);
     } finally {
-      setApprovingTaskIds([]);
+      setDeleting(false);
     }
   };
 
-  const removeDeletedTasksFromView = (deletedTaskIds: string[]) => {
-    const deletedSet = new Set(deletedTaskIds);
-    setTasks((currentTasks) => currentTasks.filter((task) => !deletedSet.has(task.id)));
-    setSelectedTaskIds((currentIds) => currentIds.filter((taskId) => !deletedSet.has(taskId)));
-    setActiveLogTaskId((currentTaskId) =>
-      currentTaskId && deletedSet.has(currentTaskId) ? null : currentTaskId,
-    );
-  };
-
-  const handleToggleSelectTask = (taskId: string) => {
-    setSelectedTaskIds((currentIds) =>
-      currentIds.includes(taskId)
-        ? currentIds.filter((selectedTaskId) => selectedTaskId !== taskId)
-        : [...currentIds, taskId],
-    );
-  };
-
-  const handleToggleSelectAll = () => {
-    setSelectedTaskIds(allDeletableSelected ? [] : deletableTasks.map((task) => task.id));
-  };
-
-  const openDeleteDialog = (taskIds: string[]) => {
-    setDeleteError(null);
-    setPendingDeleteTaskIds(taskIds);
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!pendingDeleteTaskIds || pendingDeleteTaskIds.length === 0) {
-      return;
-    }
-
-    setDeletingTaskIds(pendingDeleteTaskIds);
-    setDeleteError(null);
-    try {
-      const deletedTaskIds =
-        pendingDeleteTaskIds.length === 1
-          ? [await deleteTask(pendingDeleteTaskIds[0])]
-          : await deleteTasks(pendingDeleteTaskIds);
-      removeDeletedTasksFromView(deletedTaskIds);
-      setPendingDeleteTaskIds(null);
-    } catch (error) {
-      const message = errorMessage(error);
-      setDeleteError(message);
-      console.error("Failed to delete task", error);
-    } finally {
-      setDeletingTaskIds([]);
-    }
-  };
-
-  const handleCopyLogs = () => {
-    navigator.clipboard.writeText(logsText).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
+  const actions: TaskActions = {
+    pause: (id) => void run("pause task", async () => [await pauseTask(id)]),
+    resume: (id) => void run("resume task", async () => [await resumeTask(id)]),
+    cancel: (id) => void run("cancel task", async () => [await cancelTask(id)]),
+    retry: (id) => void run("retry task", async () => [await retryTask(id)]),
+    approve: (ids) => void approve(ids),
+    remove: askDelete,
+    showLogs: setLogTaskId,
+    openFile: (path) => void run("open file", () => openPath(path)),
+    reveal: (path) => void run("open directory", () => revealItemInDir(path)),
+    go: navigate,
   };
 
   return (
-    <div className="page-shell queue-page space-y-5">
-      {/* Borderless Studio Queue Control Strip */}
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {tasks.length > 0 ? (
-            <div className="apple-segmented flex-wrap" role="tablist" aria-label={t("tasks.title")}>
-              {([
-                ["all", "tasks.filterAll", filterCounts.all],
-                ["active", "tasks.filterActive", filterCounts.active],
-                ["review", "tasks.filterReview", filterCounts.review],
-                ["done", "tasks.filterDone", filterCounts.done],
-                ["error", "tasks.filterError", filterCounts.error],
-              ] as const).map(([key, labelKey, count]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={statusFilter === key}
-                  onClick={() => setStatusFilter(key)}
-                  className="apple-segment-btn px-3 py-1.5 text-xs"
-                >
-                  <span>{t(labelKey)}</span>
-                  <span className="font-mono text-xs opacity-65">{count}</span>
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div />
-          )}
-
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            {tasks.length > 0 && (
-              <div className="relative w-48 sm:w-56">
-                <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary" />
-                <Input
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  placeholder={t("tasks.searchPlaceholder")}
-                  className="h-8 rounded-full pl-8 text-xs"
-                />
-              </div>
-            )}
-            <Button onClick={refresh} variant="secondary" size="sm">
-              <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
-              <span>{t("tasks.refresh")}</span>
-            </Button>
-          </div>
-        </div>
-
+    <Page testId="queue-page">
+      <PageToolbar route="/tasks">
         {tasks.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <label className="inline-flex h-7 cursor-pointer select-none items-center gap-2 text-xs font-medium text-text-tertiary transition hover:text-text-primary">
-              <input
-                type="checkbox"
-                checked={allDeletableSelected}
-                disabled={deletableTasks.length === 0}
-                onChange={handleToggleSelectAll}
-                className="h-3.5 w-3.5 cursor-pointer rounded border-border-default accent-brand disabled:opacity-40"
-              />
-              <span>{t("tasks.selectAllDeletable")}</span>
-            </label>
-            <div className="flex flex-wrap items-center gap-2">
-              {selectedReviewIds.length > 0 && (
-                <Button
-                  type="button"
-                  onClick={() => void handleApprove(selectedReviewIds)}
-                  disabled={approvingTaskIds.length > 0}
-                  size="sm"
-                  variant="primary"
-                >
-                  <CheckCircle size={13} />
-                  <span>{t("tasks.approveSelected")} ({selectedReviewIds.length})</span>
-                </Button>
-              )}
-              {selectedDeletableIds.length > 0 && (
-                <Button
-                  type="button"
-                  onClick={() => openDeleteDialog(selectedDeletableIds)}
-                  size="sm"
-                  variant="danger"
-                >
-                  <Trash2 size={13} />
-                  <span>{t("tasks.deleteSelected")} ({selectedDeletableIds.length})</span>
-                </Button>
-              )}
-              {completedTaskIds.length > 0 && (
-                <Button
-                  type="button"
-                  onClick={() => openDeleteDialog(completedTaskIds)}
-                  size="sm"
-                  variant="ghost"
-                >
-                  <Trash2 size={13} />
-                  <span>{t("tasks.clearCompleted", { count: completedTaskIds.length })}</span>
-                </Button>
-              )}
-            </div>
-          </div>
+          <Button type="button" size="sm" variant="ghost" onClick={() => (selecting ? leaveSelection() : setSelecting(true))} aria-pressed={selecting}>
+            <ListChecks size={15} />
+            <span className="max-sm:sr-only">{t(selecting ? "tasks.selectDone" : "tasks.select")}</span>
+          </Button>
         )}
-      </div>
+        <button type="button" className="toolbar-icon-btn max-sm:hidden" onClick={refresh} aria-label={t("tasks.refresh")} title={t("tasks.refresh")}>
+          <RefreshCw size={15} className={refreshing ? "animate-spin" : ""} />
+        </button>
+        <Button type="button" size="sm" variant="primary" onClick={() => navigate("/")}>
+          <Plus size={15} />
+          {t("nav.tasks")}
+        </Button>
+      </PageToolbar>
 
-      {actionError && (
-        <div className="rounded-xl border border-danger/20 bg-danger/10 px-3.5 py-3 text-sm text-danger" role="alert">
-          {actionError}
+      {tasks.length > 0 && (
+        <div className="mb-5 flex flex-wrap items-center gap-3">
+          <Segmented
+            className="segmented-scroll"
+            label={t("tasks.title")}
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: "all", label: <>{t("tasks.filterAll")} <span className="tabular-nums opacity-60">{tasks.length}</span></> },
+              ...GROUPS.map((group) => ({
+                value: group.id,
+                label: <>{t(group.filter)} <span className="tabular-nums opacity-60">{tasks.filter((task) => group.statuses.includes(task.status)).length}</span></>,
+              })),
+            ]}
+          />
+          <div className="relative ml-auto w-60 max-sm:w-full">
+            <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-text-tertiary" />
+            <Input value={query} onChange={(event) => setQuery(event.target.value)} placeholder={t("tasks.searchPlaceholder")} aria-label={t("tasks.searchPlaceholder")} className="pl-8" />
+          </div>
         </div>
       )}
 
+      {actionError && <Notice tone="danger" className="mb-4">{actionError}</Notice>}
       {loadError && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger/20 bg-danger/10 px-3.5 py-3 text-sm text-danger" role="alert">
-          <span>{t("tasks.loadFailed")}: {loadError}</span>
-          <Button type="button" onClick={refresh} variant="secondary" size="sm" disabled={loading}>
-            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-            {t("tasks.retryLoad")}
+        <Notice
+          tone="danger"
+          className="mb-4"
+          action={<Button type="button" size="sm" onClick={refresh} disabled={refreshing}>{t("tasks.retryLoad")}</Button>}
+        >
+          {t("tasks.loadFailed")}: {loadError}
+        </Notice>
+      )}
+
+      {!loaded ? (
+        <p className="py-20 text-center text-sm text-text-tertiary">{t("tasks.loading")}</p>
+      ) : tasks.length === 0 && !loadError ? (
+        <EmptyState
+          title={t("tasks.noTasks")}
+          description={t("tasks.noTasksDesc")}
+          action={<Button type="button" variant="primary" onClick={() => navigate("/")}><Plus size={15} />{t("nav.tasks")}</Button>}
+        />
+      ) : groups.length === 0 && tasks.length > 0 ? (
+        <EmptyState title={t("tasks.noMatchingTasks")} />
+      ) : (
+        <div className="queue space-y-7">
+          {groups.map((group) => (
+            <section key={group.id} aria-labelledby={`task-group-${group.id}`}>
+              <div className="flex items-start justify-between gap-3">
+                <h2 id={`task-group-${group.id}`} className={`list-title ${group.id === "review" ? "text-warning" : ""}`}>
+                  {t(group.heading)}
+                  <span className="font-normal tabular-nums text-text-tertiary">{group.tasks.length}</span>
+                </h2>
+                {group.id === "done" && !selecting && (
+                  <button type="button" className="text-link text-[13px]" onClick={() => askDelete(group.tasks.map((task) => task.id))}>
+                    {t("tasks.clearCompleted")}
+                  </button>
+                )}
+              </div>
+              <ul className="list-group">
+                {group.tasks.map((task) => (
+                  <TaskRow
+                    key={task.id}
+                    task={task}
+                    expanded={expandedId === task.id}
+                    onToggle={() => setExpandedId((current) => (current === task.id ? null : task.id))}
+                    selecting={selecting}
+                    selected={selectedIds.includes(task.id)}
+                    onSelect={() => setSelectedIds((current) => (current.includes(task.id) ? current.filter((id) => id !== task.id) : [...current, task.id]))}
+                    approving={approvingIds.includes(task.id)}
+                    actions={actions}
+                  />
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+
+      {selecting && (
+        <div className="selection-bar" role="toolbar" aria-label={t("tasks.select")}>
+          <span className="text-[13px] font-medium tabular-nums">{t("tasks.selectedCount", { count: selected.length })}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => setSelectedIds(selected.length === selectable.length ? [] : selectable.map((task) => task.id))}
+          >
+            {t(selected.length === selectable.length && selectable.length > 0 ? "tasks.selectNone" : "tasks.selectAll")}
+          </Button>
+          <span className="toolbar-divider" aria-hidden="true" />
+          <Button type="button" size="sm" disabled={selectedReviewIds.length === 0 || approvingIds.length > 0} onClick={() => void approve(selectedReviewIds)}>
+            {t("tasks.approveSelected", { count: selectedReviewIds.length })}
+          </Button>
+          <Button type="button" size="sm" variant="danger" disabled={selected.length === 0} onClick={() => askDelete(selected.map((task) => task.id))}>
+            {t("tasks.deleteSelected", { count: selected.length })}
           </Button>
         </div>
       )}
 
-      {loading && tasks.length === 0 ? (
-        <div className="py-20 text-center text-sm text-text-tertiary">{t("tasks.loading")}</div>
-      ) : tasks.length === 0 && !loadError ? (
-        <div className="studio-home-stage mx-auto flex min-h-[18rem] max-w-2xl flex-col items-center justify-center px-6 py-16 text-center">
-          <p className="font-display text-lg font-semibold tracking-[-0.02em] text-text-primary">{t("tasks.noTasks")}</p>
-          <p className="mt-2 max-w-sm text-[13px] leading-relaxed text-text-tertiary">
-            {t("tasks.noTasksDesc")}
-          </p>
-        </div>
-      ) : filteredTasks.length === 0 ? (
-        <Card className="px-6 py-14 text-center">
-          <p className="text-sm font-medium text-text-secondary">{t("tasks.noMatchingTasks")}</p>
-        </Card>
-      ) : (
-        <div className="task-list space-y-2.5">
-          {filteredTasks.map((task) => {
-            const isSelected = selectedTaskIds.includes(task.id);
-            const reviewStage = task.pipeline?.current_stage;
-            const needsAlignmentReview = reviewStage === "dub";
-            const isDubbingReview = needsAlignmentReview || reviewStage === "dubbing-review";
-            const isSubtitleReview = reviewStage === "subtitle-review" || !task.pipeline;
-            const reviewTitle = needsAlignmentReview
-              ? t("tasks.dubbingAlignmentReviewTitle")
-              : reviewStage === "dubbing-review"
-              ? t("tasks.dubbingReviewTitle")
-              : (task.pipeline ? t("tasks.subtitleReviewTitle") : t("tasks.reviewTitle"));
-            const reviewDescription = needsAlignmentReview
-              ? t("tasks.dubbingAlignmentReviewDesc")
-              : reviewStage === "dubbing-review"
-              ? t("tasks.dubbingReviewDesc")
-              : (task.pipeline ? t("tasks.subtitleReviewDesc") : t("tasks.reviewDesc"));
-            const subtitlePaths = task.output_paths?.length ? task.output_paths : [task.pipeline?.subtitle_output_path ?? task.output_path];
-            const artifactPaths = [
-              ...subtitlePaths.map((path) => ({ label: `${t("tasks.artifactSubtitle")} · ${path?.split('.').pop()?.toUpperCase() ?? ''}`, path })),
-              { label: t("tasks.artifactDubbing"), path: task.pipeline?.dubbed_audio_path },
-              { label: t("tasks.artifactVideo"), path: task.pipeline?.final_video_path },
-            ].filter((artifact): artifact is { label: string; path: string } => Boolean(artifact.path));
-            return (
-              <Card
-                key={task.id}
-                className={`task-card p-5 transition-all duration-150 ${
-                  isSelected ? "border-border-strong bg-surface-elevated" : ""
-                }`}
-              >
-                <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
-                  <div className="flex items-start pt-1.5">
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      disabled={!canDeleteTask(task)}
-                      onChange={() => handleToggleSelectTask(task.id)}
-                      aria-label={t('tasks.selectTaskAria', { name: task.media_name })}
-                      title={canDeleteTask(task) ? t("tasks.selectTask") : t("tasks.deleteRunningPrereq")}
-                      className="h-3.5 w-3.5 rounded border-border-default text-brand focus:ring-0 cursor-pointer disabled:cursor-not-allowed disabled:opacity-35"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <h4 className="truncate font-display text-lg font-semibold tracking-tight text-text-primary">{task.media_name}</h4>
-                    <p className="mt-1.5 truncate font-mono text-sm text-text-tertiary" title={task.media_path}>
-                      {task.media_path}
-                    </p>
-                    <div className="mt-3 flex flex-wrap items-center gap-2">
-                      <TaskTypeLabel type={task.task_type} />
-                      <span className="text-xs text-border-strong">|</span>
-                      {task.provided_subtitle_path ? (
-                        <Badge variant="success" title={task.provided_subtitle_path}>
-                          <Link2 size={11} className="mr-1" />
-                          {t("tasks.usingPairedSubtitle")}
-                        </Badge>
-                      ) : (
-                        <span className="text-sm text-text-secondary">
-                          {formatEngineLabel(task.engine_id)} · {task.model_id}
-                        </span>
-                      )}
-                      <span className="text-sm text-text-secondary">
-                        {task.source_language && ` · ${task.source_language}`}
-                        {task.target_language && ` → ${task.target_language}`}
-                        {" · "}{task.output_format.toUpperCase()}
-                      </span>
-                      {task.created_at && (
-                        <span className="text-xs text-text-tertiary">
-                          · {new Date(task.created_at).toLocaleString()}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="col-span-2 flex items-center justify-between gap-4 border-t border-border-subtle pt-3 sm:col-span-1 sm:justify-end sm:border-0 sm:pt-0">
-                    <StatusPill status={task.status} />
-
-                    <div className="flex items-center gap-2">
-                      {/* Log button */}
-                      <button
-                        type="button"
-                        title={t("tasks.viewLogs")}
-                        aria-label={t("tasks.viewLogs")}
-                        onClick={() => setActiveLogTaskId(task.id)}
-                        className="rounded-lg p-2 text-text-secondary transition hover:bg-surface-overlay hover:text-text-primary"
-                      >
-                        <FileText size={16} />
-                      </button>
-
-                      {/* Pause button */}
-                      {(task.status === "running" || task.status === "pending") && (
-                        <button
-                          type="button"
-                          title={t("tasks.pauseTask")}
-                          aria-label={t("tasks.pauseTask")}
-                          onClick={() => handlePause(task.id)}
-                          className="rounded-lg p-2 text-warning transition hover:bg-warning/10"
-                        >
-                          <Pause size={16} />
-                        </button>
-                      )}
-
-                      {/* Resume button */}
-                      {task.status === "paused" && (
-                        <button
-                          type="button"
-                          title={t("tasks.resumeTask")}
-                          aria-label={t("tasks.resumeTask")}
-                          onClick={() => handleResume(task.id)}
-                          className="rounded-lg p-2 text-success transition hover:bg-success/10"
-                        >
-                          <Play size={16} />
-                        </button>
-                      )}
-
-                      {/* Retry button */}
-                      {(task.status === "error" || task.status === "cancelled") && (
-                        <button
-                          type="button"
-                          title={t("tasks.retryTask")}
-                          aria-label={t("tasks.retryTask")}
-                          onClick={() => handleRetry(task.id)}
-                          className="rounded-lg p-2 text-brand transition hover:bg-brand-subtle"
-                        >
-                          <RotateCcw size={16} />
-                        </button>
-                      )}
-
-                      {/* Cancel button */}
-                      {(task.status === "running" || task.status === "pending" || task.status === "paused") && (
-                        <button
-                          type="button"
-                          title={t("tasks.cancelTask")}
-                          aria-label={t("tasks.cancelTask")}
-                          onClick={() => handleCancel(task.id)}
-                          className="rounded-lg p-2 text-danger transition hover:bg-danger/10"
-                        >
-                          <XCircle size={16} />
-                        </button>
-                      )}
-                      {canDeleteTask(task) && (
-                        <button
-                          type="button"
-                          title={t("tasks.deleteTaskRecord")}
-                          aria-label={t("tasks.deleteTaskRecord")}
-                          onClick={() => openDeleteDialog([task.id])}
-                          disabled={deletingTaskIds.includes(task.id)}
-                          className="rounded-lg p-2 text-text-tertiary transition hover:bg-danger/10 hover:text-danger disabled:opacity-45"
-                        >
-                          <Trash2 size={16} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {task.status !== "pending" && (
-                  <div className="mt-4 space-y-2">
-                    <Progress value={Math.round(task.progress * 100)} />
-                    <div className="flex items-center justify-between text-sm">
-                      <p className="text-text-secondary truncate max-w-[80%]">
-                        {task.status_message}
-                      </p>
-                      <p className="font-semibold text-text-primary shrink-0">
-                        {Math.round(task.progress * 100)}%
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                <PipelineRail task={task} />
-
-                {task.quality_report && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-overlay px-3 py-2">
-                    <span className="text-xs text-text-secondary">{t("quality.summary", { count: task.quality_report.affected_cues, total: task.quality_report.cue_count })}</span>
-                    <Button size="sm" variant="secondary" onClick={() => navigate(`/proofread?task=${encodeURIComponent(task.id)}`)}>{t("quality.open")}</Button>
-                  </div>
-                )}
-                {task.status === "error" && !task.quality_report && <Button size="sm" variant="ghost" onClick={() => navigate(`/proofread?task=${encodeURIComponent(task.id)}`)}>{t("quality.open")}</Button>}
-                {(task.status === "review" || artifactPaths.length > 0) && (
-                  <div className="mt-3.5 space-y-2.5 border-t border-border-subtle pt-3.5 text-sm">
-                    {task.status === "review" && (
-                      <div className="flex flex-col gap-3 rounded-[12px] border border-warning/25 bg-warning/[0.08] px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="flex min-w-0 items-start gap-2.5">
-                          <AlertCircle size={15} className="mt-0.5 shrink-0 text-warning" />
-                          <div>
-                            <p className="text-[13px] font-semibold text-text-primary">{reviewTitle}</p>
-                            <p className="mt-0.5 text-xs leading-5 text-text-secondary">{reviewDescription}</p>
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 flex-wrap gap-2">
-                          {isSubtitleReview && (
-                            <Button
-                              type="button"
-                              onClick={() => navigate(`/proofread?task=${encodeURIComponent(task.id)}`)}
-                              variant="secondary"
-                              size="sm"
-                            >
-                              <FileEdit size={13} />
-                              {t("tasks.openProofread")}
-                            </Button>
-                          )}
-                          {isDubbingReview && task.pipeline?.dubbing_session_id && (
-                            <Button
-                              type="button"
-                              onClick={() => navigate(`/dubbing?session=${encodeURIComponent(task.pipeline!.dubbing_session_id!)}`)}
-                              variant="secondary"
-                              size="sm"
-                            >
-                              <AudioLines size={13} />
-                              {t("tasks.openDubbingWorkbench")}
-                            </Button>
-                          )}
-                          <Button
-                            type="button"
-                            onClick={() => void handleApprove([task.id])}
-                            disabled={approvingTaskIds.includes(task.id)}
-                            variant="primary"
-                            size="sm"
-                          >
-                            <CheckCircle size={13} />
-                            {approvingTaskIds.includes(task.id)
-                              ? t("tasks.approving")
-                              : (needsAlignmentReview
-                                ? t("tasks.retryDubbingAlignment")
-                                : task.pipeline ? t("tasks.approveAndContinue") : t("tasks.approveTask"))}
-                          </Button>
-                        </div>
-                      </div>
-                    )}
-                    <div className="divide-y divide-border-subtle">
-                      {artifactPaths.map((artifact) => (
-                        <div key={`${artifact.label}-${artifact.path}`} className="flex flex-col gap-2 py-2 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold uppercase tracking-[0.06em] text-text-tertiary">{artifact.label}</p>
-                            <p className="mt-0.5 truncate font-mono text-xs text-text-secondary" title={artifact.path}>{artifact.path}</p>
-                          </div>
-                          <div className="flex shrink-0 gap-1.5">
-                            <Button type="button" onClick={() => handleOpenFile(artifact.path)} variant="secondary" size="sm">{t("tasks.openOutputFile")}</Button>
-                            <Button type="button" onClick={() => handleOpenFolder(artifact.path)} variant="ghost" size="sm">{t("tasks.openOutputDir")}</Button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {task.error && (
-                  <div className="mt-3.5 break-all rounded-xl border border-danger/20 bg-danger/10 p-3.5 font-mono text-sm leading-6 text-danger">
-                    {t("tasks.errorLog")}{task.error}
-                  </div>
-                )}
-              </Card>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Delete Confirmation Modal */}
       <Modal
-        open={Boolean(pendingDeleteTaskIds)}
-        onClose={() => { if (deletingTaskIds.length === 0) setPendingDeleteTaskIds(null); }}
+        open={Boolean(pendingDeleteIds)}
+        onClose={() => setPendingDeleteIds(null)}
+        disableClose={deleting}
         titleId="delete-task-title"
-        maxWidthClass="max-w-md"
-        closeOnBackdrop={deletingTaskIds.length === 0}
-        closeOnEscape={deletingTaskIds.length === 0}
+        title={t("tasks.deleteModalTitle", { count: pendingDeleteIds?.length ?? 0 })}
+        closeLabel={t("common.close")}
+        footer={(
+          <>
+            <Button type="button" onClick={() => setPendingDeleteIds(null)} disabled={deleting}>{t("common.cancel")}</Button>
+            <Button type="button" variant="danger" onClick={() => void confirmDelete()} disabled={deleting}>
+              {t(deleting ? "tasks.deleting" : "tasks.deleteModalConfirm")}
+            </Button>
+          </>
+        )}
       >
-        <div className="p-6">
-          <div className="mb-5 flex items-start gap-3">
-            <div className="rounded-full bg-danger/10 p-2 text-danger">
-              <AlertCircle size={20} />
-            </div>
-            <div className="min-w-0">
-              <h3 id="delete-task-title" className="font-semibold text-text-primary text-h2 mb-1.5">
-                {t("tasks.deleteModalTitle")}
-              </h3>
-              <p className="text-sm leading-6 text-text-secondary">
-                {t("tasks.deleteModalDesc")}
-              </p>
-              {pendingDeleteTasks.length > 0 && pendingDeleteTaskIds && (
-                <p className="mt-3 truncate font-mono text-xs text-text-tertiary" title={pendingDeleteTasks[0].media_name}>
-                  {pendingDeleteTasks[0].media_name}
-                  {pendingDeleteTaskIds.length > 1 && ` (+${pendingDeleteTaskIds.length - 1})`}
-                </p>
-              )}
-              {deleteError && (
-                <p className="mt-3 rounded-xl border border-danger/20 bg-danger/10 px-3.5 py-2.5 text-sm text-danger">
-                  {deleteError}
-                </p>
-              )}
-            </div>
-          </div>
-          <div className="flex justify-end gap-2.5">
-            <Button
-              type="button"
-              onClick={() => setPendingDeleteTaskIds(null)}
-              disabled={deletingTaskIds.length > 0}
-              variant="secondary"
-              size="sm"
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              type="button"
-              onClick={handleConfirmDelete}
-              disabled={deletingTaskIds.length > 0}
-              variant="danger"
-              size="sm"
-            >
-              {deletingTaskIds.length > 0 ? t("tasks.deleting") : t("tasks.deleteModalConfirm")}
-            </Button>
-          </div>
-        </div>
+        <p className="text-sm text-text-secondary">{t("tasks.deleteModalDesc")}</p>
+        {pendingDelete.length > 0 && (
+          <ul className="mt-3 text-[13px] font-medium">
+            {pendingDelete.slice(0, 3).map((task) => <li key={task.id} className="truncate">{task.media_name}</li>)}
+            {pendingDelete.length > 3 && <li className="font-normal text-text-tertiary">{t("tasks.andMore", { count: pendingDelete.length - 3 })}</li>}
+          </ul>
+        )}
+        {deleteError && <Notice tone="danger" className="mt-3">{deleteError}</Notice>}
       </Modal>
 
-      {/* Logs Modal */}
-      <Modal
-        open={Boolean(activeLogTaskId)}
-        onClose={() => setActiveLogTaskId(null)}
-        titleId="task-log-title"
-        maxWidthClass="max-w-3xl"
-        panelClassName="h-[80vh] flex flex-col overflow-hidden"
-      >
-        {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border-subtle bg-surface">
-          <div className="min-w-0">
-            <h3 id="task-log-title" className="text-base font-bold text-text-primary truncate">
-              {t("tasks.modal.title")}
-            </h3>
-            <p className="text-xs text-text-tertiary font-mono truncate mt-0.5">
-              ID: {activeLogTaskId}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              onClick={handleCopyLogs}
-              disabled={!logsText}
-              variant="secondary"
-              size="sm"
-            >
-              {copied ? (
-                <>
-                  <CheckCircle size={12} className="text-success" />
-                  <span>{t("tasks.modal.copied")}</span>
-                </>
-              ) : (
-                <>
-                  <Copy size={12} />
-                  <span>{t("tasks.modal.copy")}</span>
-                </>
-              )}
-            </Button>
-            <button
-              type="button"
-              onClick={() => setActiveLogTaskId(null)}
-              aria-label={t("common.close")}
-              className="p-1.5 rounded-lg text-text-tertiary hover:text-text-primary hover:bg-surface transition"
-            >
-              <X size={18} />
-            </button>
-          </div>
-        </div>
-
-        {/* Modal Body (Logs) */}
-        <div className="flex-1 p-6 overflow-hidden bg-black">
-          <pre
-            ref={logContainerRef}
-            className="h-full w-full overflow-y-auto whitespace-pre-wrap font-mono text-sm leading-relaxed text-green-400 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-gray-800"
-          >
-            {logsText || t("tasks.logModalNoLogs")}
-          </pre>
-        </div>
-
-        {/* Modal Footer */}
-        <div className="px-6 py-3 border-t border-border-subtle bg-surface flex justify-end text-xs text-text-tertiary font-mono">
-          {(() => {
-            const activeLogTask = tasks.find((t) => t.id === activeLogTaskId);
-            switch (activeLogTask?.status) {
-              case "running":
-                return t("tasks.log.streaming");
-              case "pending":
-                return t("tasks.log.pending");
-              case "paused":
-                return t("tasks.log.paused");
-              case "review":
-                return t("tasks.log.review");
-              case "done":
-                return t("tasks.log.done");
-              case "error":
-                return t("tasks.log.error");
-              case "cancelled":
-                return t("tasks.log.cancelled");
-              default:
-                return t("tasks.log.streaming");
-            }
-          })()}
-        </div>
-      </Modal>
-    </div>
+      <TaskLogModal task={logTaskId ? byId.get(logTaskId) ?? null : null} onClose={() => setLogTaskId(null)} />
+    </Page>
   );
 }

@@ -315,7 +315,7 @@ export async function loadPendingFileFromItem(item: ProofreadItem): Promise<Pend
     videoPath: item.videoPath,
     fileName: item.videoPath
       ? item.videoPath.split('/').pop() || ''
-      : item.sourceSubtitlePath.split('/').pop() || '',
+      : (item.sourceSubtitlePath.split('/').pop() || '').replace(/\.[^.]+$/, ''),
     detectedSubtitles,
     selectedSource: item.sourceSubtitlePath,
     selectedTarget: item.targetSubtitlePath,

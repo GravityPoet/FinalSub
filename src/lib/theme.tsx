@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
+import React, { createContext, useContext, useLayoutEffect, useState } from "react";
 
 export type Theme = "light" | "dark" | "system";
 
@@ -24,7 +24,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem("finalsub-theme", newTheme);
   };
 
-  useEffect(() => {
+  // 要赶在第一次绘制之前，否则深色主题启动时会先闪一帧浅色
+  useLayoutEffect(() => {
     const root = window.document.documentElement;
     
     const applyTheme = () => {

@@ -14,6 +14,13 @@ export function replaceMediaExtension(path: string, extension: "mp4" | "mkv"): s
   return `${withoutExtension}.${extension}`;
 }
 
+/** 名字是按视频自动起的（含自动编号），换视频时可以跟着换；用户自己起的名字不动。 */
+export function isDefaultComposeOutput(outputPath: string, videoPath: string): boolean {
+  const auto = defaultComposeOutputPath(videoPath, false).slice(0, -".mp4".length);
+  const stem = outputPath.replace(/\.(mp4|mkv)$/i, "");
+  return stem === auto || (stem.startsWith(`${auto}-`) && /^\d+$/.test(stem.slice(auto.length + 1)));
+}
+
 export function defaultComposeOutputPath(
   videoPath: string,
   requiresMkv: boolean,

@@ -17,7 +17,10 @@
         "height": 800,
         "minWidth": 360,
         "minHeight": 600,
-        "visible": false
+        "visible": false,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": { "x": 22, "y": 30 }
       }
     ],
     "security": {
@@ -27,6 +30,15 @@
         "img-src": ["'self'", "asset:", "http://asset.localhost", "data:", "blob:"],
         "media-src": ["'self'", "asset:", "http://asset.localhost", "data:", "blob:"],
         "style-src": ["'self'", "'unsafe-inline'"]
+      },
+      "assetProtocol": {
+        "enable": true,
+        "scope": [
+          "$APPCONFIG/tts/dubbing-sessions/*/cues/*.wav",
+          "$APPCONFIG/tts/voice-profiles/*/ref.wav",
+          "$APPCONFIG/tts/voice-profiles/.staging/*/ref.wav",
+          "$APPCONFIG/tts/previews/*.wav"
+        ]
       }
     }
   },

@@ -1,373 +1,226 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ChevronUp,
-  ChevronDown,
-  AlertTriangle,
-  Sparkles,
-  Scissors,
-  Clock,
-  Check,
-  X,
-} from 'lucide-react';
-import { Subtitle } from '../useStandaloneSubtitles';
+import { memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react';
+import { Check, Combine, Ellipsis, Scissors, Sparkles, X } from 'lucide-react';
+import type { Subtitle } from '../useStandaloneSubtitles';
+import { ActionMenu } from '../../../components/ui/ActionMenu';
+import { Button } from '../../../components/ui/Button';
 import { useI18n } from '../../../lib/i18n';
 import { msToTime, timeToMs } from '../../../lib/subtitleTime';
 
-const INITIAL_VISIBLE_WINDOW = 200;
 const WINDOW_STEP = 200;
 
+type CueField = 'sourceContent' | 'targetContent';
+
 interface SubtitleListProps {
-  mergedSubtitles: Subtitle[];
-  currentSubtitleIndex: number;
-  isPlaying: boolean;
-  playbackTime: number;
-  shouldShowTranslation: boolean;
-  handleSubtitleClick: (index: number) => void;
-  handleSubtitleChange: (
-    index: number,
-    field: 'sourceContent' | 'targetContent',
-    value: string,
-  ) => void;
-  isTranslationFailed: (subtitle: Subtitle) => boolean;
-  getFailedTranslationIndices: () => number[];
-  goToNextFailedTranslation: () => void;
-  goToPreviousFailedTranslation: () => void;
-  onCursorPositionChange?: (position: number) => void;
-  onAiOptimizeClick?: (index: number) => void;
-  onSplitClick?: (index: number) => void;
-  onTimestampChange?: (
-    index: number,
-    startMs: number,
-    endMs: number,
-    formattedRange: string,
-  ) => void;
+  subtitles: Subtitle[];
+  currentIndex: number;
+  bilingual: boolean;
+  isFailed: (subtitle: Subtitle) => boolean;
+  /** 有待检查问题的行：序号 → 问题说明 */
+  flags: Map<number, string>;
+  onSelect: (index: number) => void;
+  onChange: (index: number, field: CueField, value: string) => void;
+  onCursorChange: (position: number) => void;
+  onPolish: (index: number) => void;
+  onSplit: (index: number) => void;
+  onMergeNext: (index: number) => void;
+  onTimeChange: (index: number, startMs: number, endMs: number, formattedRange: string) => void;
 }
 
-const SubtitleList: React.FC<SubtitleListProps> = ({
-  mergedSubtitles,
-  currentSubtitleIndex,
-  isPlaying,
-  playbackTime,
-  shouldShowTranslation,
-  handleSubtitleClick,
-  handleSubtitleChange,
-  isTranslationFailed,
-  getFailedTranslationIndices,
-  goToNextFailedTranslation,
-  goToPreviousFailedTranslation,
-  onCursorPositionChange,
-  onAiOptimizeClick,
-  onSplitClick,
-  onTimestampChange,
-}) => {
+/** 一小时以内不显示小时位，毫秒保留 */
+function shortTime(seconds: number | undefined): string {
+  const text = msToTime(Math.round((seconds ?? 0) * 1000)).replace(',', '.');
+  return text.startsWith('00:') ? text.slice(3) : text;
+}
+
+interface CueRowProps {
+  cue: Subtitle;
+  index: number;
+  isLast: boolean;
+  current: boolean;
+  bilingual: boolean;
+  failed: boolean;
+  flag: string | undefined;
+  handlers: { current: Omit<SubtitleListProps, 'subtitles' | 'currentIndex' | 'bilingual' | 'isFailed' | 'flags'> & { move: (index: number, field: CueField) => void } };
+}
+
+const CueRow = memo(function CueRow({ cue, index, isLast, current, bilingual, failed, flag, handlers }: CueRowProps) {
   const { t } = useI18n();
-  const failedIndices = getFailedTranslationIndices();
-  const hasFailedTranslations = failedIndices.length > 0;
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const skipNextAutoScrollRef = useRef(false);
+  const [editingTime, setEditingTime] = useState<{ start: string; end: string } | null>(null);
+  const [timeError, setTimeError] = useState(false);
 
-  const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_WINDOW);
-  const [editingTimeIndex, setEditingTimeIndex] = useState<number | null>(null);
-  const [editStartInput, setEditStartInput] = useState('');
-  const [editEndInput, setEditEndInput] = useState('');
-  const [timeError, setTimeError] = useState('');
-
-  // Ensure the active cue is always inside the rendered window.
-  useEffect(() => {
-    if (currentSubtitleIndex >= visibleLimit - 20) {
-      setVisibleLimit((prev) =>
-        Math.min(
-          mergedSubtitles.length,
-          Math.max(prev, currentSubtitleIndex + WINDOW_STEP),
-        ),
-      );
-    }
-  }, [currentSubtitleIndex, mergedSubtitles.length, visibleLimit]);
-
-  const visibleSubtitles = useMemo(
-    () => mergedSubtitles.slice(0, Math.min(mergedSubtitles.length, visibleLimit)),
-    [mergedSubtitles, visibleLimit],
-  );
-
-  const handleSelectionChange = (
-    e: React.SyntheticEvent<HTMLTextAreaElement>,
-  ) => {
-    const target = e.target as HTMLTextAreaElement;
-    if (onCursorPositionChange) {
-      onCursorPositionChange(target.selectionStart || 0);
-    }
+  const openTime = () => {
+    setTimeError(false);
+    setEditingTime({
+      start: msToTime(Math.round((cue.startTimeInSeconds || 0) * 1000)),
+      end: msToTime(Math.round((cue.endTimeInSeconds || 0) * 1000)),
+    });
+  };
+  const commitTime = () => {
+    if (!editingTime) return;
+    const start = timeToMs(editingTime.start);
+    const end = timeToMs(editingTime.end);
+    if (end <= start) { setTimeError(true); return; }
+    handlers.current.onTimeChange(index, start, end, `${msToTime(start)} --> ${msToTime(end)}`);
+    setEditingTime(null);
   };
 
-  useEffect(() => {
-    if (skipNextAutoScrollRef.current) {
-      skipNextAutoScrollRef.current = false;
-      return;
-    }
-    if (currentSubtitleIndex >= 0 && scrollContainerRef.current) {
-      const element = scrollContainerRef.current.querySelector(
-        `#subtitle-${currentSubtitleIndex}`,
-      );
-      if (element) {
-        element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    }
-  }, [currentSubtitleIndex]);
-
-  const onSubtitleClick = (index: number) => {
-    skipNextAutoScrollRef.current = true;
-    handleSubtitleClick(index);
-  };
-
-  const openTimestampEditor = (index: number, subtitle: Subtitle) => {
-    const parts = subtitle.startEndTime.split(' --> ');
-    setEditStartInput(parts[0]?.trim() || msToTime(Math.round((subtitle.startTimeInSeconds || 0) * 1000)));
-    setEditEndInput(parts[1]?.trim() || msToTime(Math.round((subtitle.endTimeInSeconds || 0) * 1000)));
-    setTimeError('');
-    setEditingTimeIndex(index);
-  };
-
-  const commitTimestampEdit = (index: number) => {
-    if (!onTimestampChange) {
-      setEditingTimeIndex(null);
-      return;
-    }
-    const startMs = timeToMs(editStartInput);
-    const endMs = timeToMs(editEndInput);
-    if (endMs <= startMs) {
-      setTimeError(t('proofread.toolbar.invalidMergeRange'));
-      return;
-    }
-    const formatted = `${msToTime(startMs)} --> ${msToTime(endMs)}`;
-    onTimestampChange(index, startMs, endMs, formatted);
-    setEditingTimeIndex(null);
-    setTimeError('');
+  const field = (name: CueField, placeholder: string, missing: boolean) => {
+    const value = cue[name] ?? '';
+    const rememberCursor = (event: SyntheticEvent<HTMLTextAreaElement>) => {
+      if (name === 'sourceContent') handlers.current.onCursorChange(event.currentTarget.selectionStart || 0);
+    };
+    return (
+      <div className="cue-text" data-value={value} data-missing={missing || undefined}>
+        <textarea
+          rows={1}
+          dir="auto"
+          value={value}
+          data-cue-field={name}
+          placeholder={placeholder}
+          aria-label={`${index + 1} ${placeholder}`}
+          onChange={(event) => handlers.current.onChange(index, name, event.target.value)}
+          onFocus={() => { if (!current) handlers.current.onSelect(index); }}
+          onClick={rememberCursor}
+          onKeyUp={rememberCursor}
+          onKeyDown={(event: KeyboardEvent) => {
+            if (event.altKey && !event.metaKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+              event.preventDefault();
+              handlers.current.move(index + (event.key === 'ArrowDown' ? 1 : -1), name);
+            }
+          }}
+        />
+      </div>
+    );
   };
 
   return (
-    <div className="subtitle-list-panel h-full flex flex-col bg-surface border border-border-default rounded-[var(--radius-md)] overflow-hidden shadow-none">
-      {shouldShowTranslation && (
-        <div className="flex items-center justify-between px-4 py-2.5 bg-surface-raised border-b border-border-default flex-shrink-0">
-          <div className="flex items-center gap-2 text-xs text-text-secondary">
-            <AlertTriangle className="h-4 w-4 text-warning flex-shrink-0" />
-            <span>
-              {t('proofread.list.failedCount')}
-              <strong className="text-warning">{failedIndices.length}</strong> / {mergedSubtitles.length}
-            </span>
+    <div
+      id={`subtitle-${index}`}
+      className="cue-row"
+      data-current={current || undefined}
+      data-bilingual={bilingual || undefined}
+      onClick={(event) => {
+        if (!current && !(event.target as HTMLElement).closest('textarea, input, button')) handlers.current.onSelect(index);
+      }}
+    >
+      <button type="button" className="cue-index" onClick={() => handlers.current.onSelect(index)} title={flag}>
+        {(failed || flag) && (
+          <span className={`h-1.5 w-1.5 flex-none rounded-full ${failed ? 'bg-danger' : 'bg-[var(--color-attention)]'}`} aria-label={failed ? t('proofread.list.emptyTranslation') : flag} />
+        )}
+        {index + 1}
+      </button>
+
+      {editingTime ? (
+        <div className="cue-time-edit relative z-10 -mr-6 flex w-[116px] flex-col gap-1" onKeyDown={(event) => {
+          if (event.key === 'Enter') commitTime();
+          if (event.key === 'Escape') { event.stopPropagation(); setEditingTime(null); }
+        }}>
+          {(['start', 'end'] as const).map((side) => (
+            <input
+              key={side}
+              autoFocus={side === 'start'}
+              value={editingTime[side]}
+              onChange={(event) => setEditingTime({ ...editingTime, [side]: event.target.value })}
+              aria-label={t(side === 'start' ? 'proofread.list.startTime' : 'proofread.list.endTime')}
+              aria-invalid={timeError}
+              className={`surface-control h-7 w-full rounded-[var(--radius-sm)] px-1.5 text-xs tabular-nums ${timeError ? 'border-danger!' : ''}`}
+            />
+          ))}
+          {timeError && <p className="text-xs leading-4 text-danger">{t('proofread.list.timeError')}</p>}
+          <div className="flex gap-1">
+            <button type="button" onClick={commitTime} className="toolbar-icon-btn h-7 flex-1 bg-surface-overlay" title={t('common.save')} aria-label={t('common.save')}><Check size={14} /></button>
+            <button type="button" onClick={() => setEditingTime(null)} className="toolbar-icon-btn h-7 flex-1 bg-surface-overlay" title={t('common.cancel')} aria-label={t('common.cancel')}><X size={14} /></button>
           </div>
-          {hasFailedTranslations && (
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                onClick={goToPreviousFailedTranslation}
-                className="p-1 hover:bg-surface-overlay rounded text-text-secondary hover:text-text-primary border border-border-subtle transition-colors"
-                title={t('proofread.list.prevFailed')}
-                aria-label={t('proofread.list.prevFailed')}
-              >
-                <ChevronUp className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={goToNextFailedTranslation}
-                className="p-1 hover:bg-surface-overlay rounded text-text-secondary hover:text-text-primary border border-border-subtle transition-colors"
-                title={t('proofread.list.nextFailed')}
-                aria-label={t('proofread.list.nextFailed')}
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
         </div>
+      ) : (
+        <button type="button" onClick={openTime} className="cue-time" title={t('proofread.list.editTime')} aria-label={`${t('proofread.list.editTime')} ${shortTime(cue.startTimeInSeconds)} – ${shortTime(cue.endTimeInSeconds)}`}>
+          <span className="block text-text-secondary">{shortTime(cue.startTimeInSeconds)}</span>
+          <span className="block">{shortTime(cue.endTimeInSeconds)}</span>
+        </button>
       )}
 
-      <div className="flex-1 overflow-y-auto p-3 space-y-2.5" ref={scrollContainerRef}>
-        {visibleSubtitles.map((subtitle, index) => {
-          const isFailed = isTranslationFailed(subtitle);
-          const isCurrent = currentSubtitleIndex === index;
-          const isEditingTime = editingTimeIndex === index;
+      {field('sourceContent', t('proofread.list.sourcePlaceholder'), false)}
+      {bilingual && field('targetContent', t(failed ? 'proofread.list.failedPlaceholder' : 'proofread.list.targetPlaceholder'), failed)}
 
-          return (
-            <div
-              key={`${subtitle.id}-${index}`}
-              id={`subtitle-${index}`}
-              className={`p-3 rounded-lg border transition-all cursor-pointer group flex flex-col space-y-2 ${
-                isCurrent
-                  ? 'bg-surface-overlay border-brand/60 shadow-md'
-                  : isFailed
-                    ? 'bg-danger/10 hover:bg-danger/15 border-danger/40'
-                    : 'bg-surface-raised hover:bg-surface-overlay border-border-subtle'
-              }`}
-              onClick={() => onSubtitleClick(index)}
-            >
-              <div className="flex flex-wrap justify-between items-center gap-2 text-xs text-text-secondary">
-                <div className="flex flex-wrap items-center gap-1.5 font-medium">
-                  {isFailed && <AlertTriangle className="h-3.5 w-3.5 text-danger" />}
-                  {isEditingTime ? (
-                    <div
-                      className="flex flex-wrap items-center gap-1"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <span className="font-mono text-text-tertiary">#{subtitle.id}</span>
-                      <input
-                        type="text"
-                        value={editStartInput}
-                        onChange={(e) => setEditStartInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') commitTimestampEdit(index);
-                          if (e.key === 'Escape') setEditingTimeIndex(null);
-                        }}
-                        aria-label="Start time"
-                        className="w-28 rounded border border-border-default bg-app-bg px-1.5 py-0.5 font-mono text-xs text-text-primary focus:border-brand focus:outline-none"
-                      />
-                      <span className="font-mono text-text-tertiary">→</span>
-                      <input
-                        type="text"
-                        value={editEndInput}
-                        onChange={(e) => setEditEndInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') commitTimestampEdit(index);
-                          if (e.key === 'Escape') setEditingTimeIndex(null);
-                        }}
-                        aria-label="End time"
-                        className="w-28 rounded border border-border-default bg-app-bg px-1.5 py-0.5 font-mono text-xs text-text-primary focus:border-brand focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => commitTimestampEdit(index)}
-                        className="rounded p-1 text-success hover:bg-success/10"
-                        title={t('common.save')}
-                        aria-label={t('common.save')}
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEditingTimeIndex(null)}
-                        className="rounded p-1 text-text-tertiary hover:bg-surface-overlay"
-                        title={t('common.cancel')}
-                        aria-label={t('common.cancel')}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                      {timeError && <span className="text-xs text-danger">{timeError}</span>}
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        if (!onTimestampChange) return;
-                        e.stopPropagation();
-                        openTimestampEditor(index, subtitle);
-                      }}
-                      className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-mono transition hover:bg-surface-overlay hover:text-text-primary"
-                      title={onTimestampChange ? t('proofread.toolbar.timelineShift') : undefined}
-                    >
-                      <span>#{subtitle.id} · {subtitle.startEndTime}</span>
-                      {onTimestampChange && <Clock className="h-3 w-3 opacity-60" />}
-                    </button>
-                  )}
-                  {isCurrent && (
-                    <span className="ml-1 rounded border border-border-default bg-brand-subtle px-1.5 py-0.5 text-xs text-brand-text">
-                      {t(
-                        isPlaying &&
-                          playbackTime >= (subtitle.startTimeInSeconds ?? 0) &&
-                          playbackTime < (subtitle.endTimeInSeconds ?? 0)
-                          ? 'proofread.list.playing'
-                          : 'proofread.list.current',
-                      )}
-                    </span>
-                  )}
-                  {isFailed && (
-                    <span className="ml-1 rounded border border-danger/30 bg-danger/15 px-1.5 py-0.5 text-xs text-danger">
-                      {t('proofread.list.emptyTranslation')}
-                    </span>
-                  )}
-                </div>
-
-                {/* 单条字幕操作按钮：当前条/键盘聚焦/悬停时始终可操作 */}
-                <div
-                  className={`flex items-center gap-1 transition-opacity ${
-                    isCurrent
-                      ? 'opacity-100'
-                      : 'opacity-45 group-hover:opacity-100 group-focus-within:opacity-100'
-                  }`}
-                >
-                  {shouldShowTranslation && onAiOptimizeClick && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onAiOptimizeClick(index);
-                      }}
-                      className="p-1 hover:bg-surface-overlay rounded transition-colors text-text-secondary hover:text-text-primary"
-                      title={t('proofread.list.aiOptimize')}
-                      aria-label={t('proofread.list.aiOptimize')}
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  {onSplitClick && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSplitClick(index);
-                      }}
-                      className="p-1 hover:bg-surface-overlay rounded transition-colors text-text-secondary hover:text-text-primary"
-                      title={t('proofread.list.splitSubtitle')}
-                      aria-label={t('proofread.list.splitSubtitle')}
-                    >
-                      <Scissors className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <textarea
-                className="w-full bg-app-bg border border-border-default rounded-lg p-2 text-xs text-text-primary focus:outline-none focus:border-brand min-h-[32px] resize-none"
-                value={subtitle.sourceContent || ''}
-                onChange={(e) => handleSubtitleChange(index, 'sourceContent', e.target.value)}
-                onClick={handleSelectionChange}
-                onKeyUp={handleSelectionChange}
-                placeholder={t('proofread.list.sourcePlaceholder')}
-                rows={Math.max(1, (subtitle.sourceContent || '').split('\n').length)}
-              />
-
-              {shouldShowTranslation && (
-                <textarea
-                  className={`w-full bg-app-bg border rounded-lg p-2 text-xs text-text-primary focus:outline-none focus:border-brand min-h-[32px] resize-none ${
-                    isFailed ? 'border-danger/40 focus:border-danger' : 'border-border-default'
-                  }`}
-                  value={subtitle.targetContent || ''}
-                  onChange={(e) => handleSubtitleChange(index, 'targetContent', e.target.value)}
-                  placeholder={isFailed ? t('proofread.list.failedPlaceholder') : t('proofread.list.targetPlaceholder')}
-                  rows={Math.max(1, (subtitle.targetContent || '').split('\n').length)}
-                />
-              )}
-            </div>
-          );
-        })}
-
-        {visibleLimit < mergedSubtitles.length && (
-          <div className="flex flex-wrap items-center justify-center gap-2 py-3">
-            <button
-              type="button"
-              onClick={() => setVisibleLimit((prev) => Math.min(mergedSubtitles.length, prev + WINDOW_STEP))}
-              className="rounded-xl border border-border-default bg-surface-raised px-4 py-2 text-xs font-semibold text-text-primary transition hover:bg-surface-overlay"
-            >
-              +{Math.min(WINDOW_STEP, mergedSubtitles.length - visibleLimit)} ({visibleLimit} / {mergedSubtitles.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setVisibleLimit(mergedSubtitles.length)}
-              className="rounded-xl border border-border-subtle px-3 py-2 text-xs font-medium text-text-secondary transition hover:bg-surface-overlay hover:text-text-primary"
-            >
-              {mergedSubtitles.length}
-            </button>
-          </div>
-        )}
+      <div className="cue-menu">
+        <ActionMenu
+          label={t('proofread.list.more')}
+          variant="ghost"
+          className={`h-[30px] w-[30px] px-0! ${current ? '' : 'opacity-55'}`}
+          items={[
+            ...(bilingual ? [{ label: t('proofread.toolbar.aiOptimize'), icon: <Sparkles size={15} />, action: () => handlers.current.onPolish(index) }] : []),
+            { label: t('proofread.list.splitSubtitle'), icon: <Scissors size={15} />, action: () => handlers.current.onSplit(index) },
+            { label: t('quality.merge'), icon: <Combine size={15} />, disabled: isLast, action: () => handlers.current.onMergeNext(index) },
+          ]}
+        >
+          <Ellipsis size={16} />
+        </ActionMenu>
       </div>
     </div>
   );
-};
+});
 
-export default SubtitleList;
+/** 字幕表：一行一条，原文译文并排，直接点开就能改。 */
+export default function SubtitleList({ subtitles, currentIndex, bilingual, isFailed, flags, ...actions }: SubtitleListProps) {
+  const { t } = useI18n();
+  const container = useRef<HTMLDivElement>(null);
+  const skipScroll = useRef(false);
+  const [limit, setLimit] = useState(WINDOW_STEP);
+
+  const handlers = useRef<CueRowProps['handlers']['current']>(null!);
+  handlers.current = {
+    ...actions,
+    // 点到的行本来就在眼前，不要再滚动一次
+    onSelect: (index) => { skipScroll.current = true; actions.onSelect(index); },
+    move: (index, field) => {
+      if (index < 0 || index >= subtitles.length) return;
+      actions.onSelect(index);
+      requestAnimationFrame(() => {
+        container.current?.querySelector<HTMLTextAreaElement>(`#subtitle-${index} [data-cue-field="${field}"]`)?.focus({ preventScroll: true });
+      });
+    },
+  };
+
+  // 当前行必须在已渲染的范围内
+  useEffect(() => {
+    if (currentIndex >= limit - 20) {
+      setLimit((previous) => Math.min(subtitles.length, Math.max(previous, currentIndex + WINDOW_STEP)));
+    }
+  }, [currentIndex, limit, subtitles.length]);
+
+  useEffect(() => {
+    if (skipScroll.current) { skipScroll.current = false; return; }
+    if (currentIndex >= 0) {
+      container.current?.querySelector(`#subtitle-${currentIndex}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [currentIndex]);
+
+  const visible = useMemo(() => subtitles.slice(0, limit), [limit, subtitles]);
+  const remaining = subtitles.length - limit;
+
+  return (
+    <div ref={container} className="editor-cues" data-testid="cue-list">
+      {visible.map((cue, index) => (
+        <CueRow
+          key={`${cue.id}-${index}`}
+          cue={cue}
+          index={index}
+          isLast={index === subtitles.length - 1}
+          current={currentIndex === index}
+          bilingual={bilingual}
+          failed={isFailed(cue)}
+          flag={flags.get(index)}
+          handlers={handlers}
+        />
+      ))}
+      {remaining > 0 && (
+        <div className="flex flex-wrap items-center justify-center gap-2 py-4">
+          <Button size="sm" onClick={() => setLimit((previous) => previous + WINDOW_STEP)}>
+            {t('proofread.list.showMore', { count: Math.min(WINDOW_STEP, remaining), shown: limit, total: subtitles.length })}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setLimit(subtitles.length)}>{t('proofread.list.showAll')}</Button>
+        </div>
+      )}
+    </div>
+  );
+}

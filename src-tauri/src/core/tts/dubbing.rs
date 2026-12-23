@@ -115,6 +115,9 @@ pub struct DubbingSession {
     pub calibration: DubbingRateCalibration,
     #[serde(default)]
     pub calibration_scope: Option<String>,
+    /// 旧版本会把整体声音抄进每一句的 `voice_id`；为真表示只剩单独指定的声音。
+    #[serde(default)]
+    pub own_voices_only: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -529,6 +532,7 @@ pub fn create_dubbing_session(
         subtitle_dirty: false,
         calibration: DubbingRateCalibration::default(),
         calibration_scope: None,
+        own_voices_only: true,
     };
     let cues_dir = session_dir(app_config_dir, &session.id)?.join("cues");
     std::fs::create_dir_all(cues_dir)?;
@@ -552,6 +556,18 @@ fn load_session_raw_with_recovery(
     let mut session: DubbingSession = serde_json::from_str(&std::fs::read_to_string(path)?)?;
     if session.version != SESSION_VERSION || session.id != session_id {
         return Err(FinalSubError::Validation("配音会话版本或标识无效".into()));
+    }
+    if !session.own_voices_only {
+        let overall = session
+            .last_config
+            .as_ref()
+            .map(|config| config.voice.clone());
+        for cue in &mut session.cues {
+            if cue.voice_id == overall {
+                cue.voice_id = None;
+            }
+        }
+        session.own_voices_only = true;
     }
     if recover_incomplete {
         for cue in &mut session.cues {
@@ -1186,14 +1202,25 @@ pub fn prepare_dubbing_cue(
         .ok_or_else(|| FinalSubError::Validation("配音字幕行不存在".into()))?;
     cue.status = DubbingCueStatus::Synthesizing;
     cue.error = None;
-    cue.voice_id = (!config.voice.is_empty()).then(|| config.voice.clone());
     cue.estimated_ms = Some(estimated_at_global_speed);
     cue.planned_speed = Some(synthesis_speed);
     cue.alignment_action = None;
     cue.resynthesized = false;
     cue.slot_ms = slot_ms;
     cue.ratio = Some(estimated_at_global_speed as f32 / slot_ms.max(1) as f32);
-    session.last_config = Some(config.clone());
+    // 单独指定的声音只属于这一句，不能顶掉记下的整体声音。
+    let own_voice = cue.voice_id.as_deref() == Some(config.voice.as_str());
+    let overall_voice = session
+        .last_config
+        .as_ref()
+        .filter(|last| own_voice && last.engine == config.engine)
+        .map_or_else(|| config.voice.clone(), |last| last.voice.clone());
+    session.last_config = Some(DubbingRunConfig {
+        voice: overall_voice,
+        ..config.clone()
+    });
+    // 之前导出的音频里还是旧声音，要重新导出才算数。
+    session.output_path = None;
     session.updated_at = chrono::Utc::now().to_rfc3339();
     save_session(app_config_dir, &session)?;
     Ok(PreparedDubbingCue {
@@ -1438,6 +1465,7 @@ pub async fn accept_dubbing_overflow(
     cue.applied_speed = Some(cue.applied_speed.unwrap_or(1.0) * factor);
     cue.alignment_action = Some(DubbingAlignmentAction::ManualAccepted);
     cue.error = None;
+    session.output_path = None;
     session.updated_at = chrono::Utc::now().to_rfc3339();
     save_session(app_config_dir, &session)?;
     Ok(session)
@@ -1920,6 +1948,101 @@ mod tests {
         assert!(updated.cues[0].wav_path.is_none());
         assert!(updated.output_path.is_none());
         assert!(!wav.exists());
+    }
+
+    fn two_line_session(config: &TempDir) -> DubbingSession {
+        let subtitle = config.path().join("demo.srt");
+        std::fs::write(
+            &subtitle,
+            "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n2\n00:00:03,000 --> 00:00:04,000\nWorld\n",
+        )
+        .unwrap();
+        create_dubbing_session(config.path(), subtitle.to_str().unwrap(), None).unwrap()
+    }
+
+    fn cue_request(session_id: &str, cue_index: u32, voice: &str) -> DubbingSynthesizeCueRequest {
+        DubbingSynthesizeCueRequest {
+            session_id: session_id.into(),
+            cue_index,
+            engine: DubbingEngineSelection::Local {
+                model_id: "kokoro-multi-lang-v1_1".into(),
+            },
+            voice: voice.into(),
+            global_speed: 1.0,
+            local_concurrency: 1,
+            reference_audio_path: None,
+            reference_text: None,
+            num_steps: None,
+        }
+    }
+
+    #[test]
+    fn overall_voice_is_not_copied_into_lines_and_own_voice_does_not_replace_it() {
+        let config = TempDir::new().unwrap();
+        let id = two_line_session(&config).id;
+        update_dubbing_cue(
+            config.path(),
+            UpdateDubbingCueRequest {
+                session_id: id.clone(),
+                cue_index: 1,
+                text: None,
+                voice_id: Some("own".into()),
+            },
+        )
+        .unwrap();
+
+        prepare_dubbing_cue(config.path(), &cue_request(&id, 0, "first")).unwrap();
+        prepare_dubbing_cue(config.path(), &cue_request(&id, 1, "own")).unwrap();
+        let session = load_session_raw(config.path(), &id).unwrap();
+        assert_eq!(session.cues[0].voice_id, None);
+        assert_eq!(session.cues[1].voice_id.as_deref(), Some("own"));
+        assert_eq!(session.last_config.unwrap().voice, "first");
+
+        prepare_dubbing_cue(config.path(), &cue_request(&id, 0, "second")).unwrap();
+        let session = load_session_raw(config.path(), &id).unwrap();
+        assert_eq!(session.cues[0].voice_id, None);
+        assert_eq!(session.last_config.unwrap().voice, "second");
+    }
+
+    #[test]
+    fn redoing_a_line_invalidates_the_previous_export() {
+        let config = TempDir::new().unwrap();
+        let mut session = two_line_session(&config);
+        session.output_path = Some("/tmp/finalsub-old-export.wav".into());
+        save_session(config.path(), &session).unwrap();
+
+        prepare_dubbing_cue(config.path(), &cue_request(&session.id, 0, "first")).unwrap();
+        assert!(load_session_raw(config.path(), &session.id)
+            .unwrap()
+            .output_path
+            .is_none());
+    }
+
+    #[test]
+    fn sessions_from_older_versions_forget_the_copied_overall_voice() {
+        let config = TempDir::new().unwrap();
+        let session = two_line_session(&config);
+        let mut saved = serde_json::to_value(&session).unwrap();
+        saved.as_object_mut().unwrap().remove("own_voices_only");
+        saved["last_config"] = serde_json::json!({
+            "engine": { "kind": "local", "model_id": "kokoro-multi-lang-v1_1" },
+            "voice": "overall",
+            "global_speed": 1.0,
+            "reference_audio_path": null,
+            "reference_text": null,
+            "num_steps": null
+        });
+        saved["cues"][0]["voice_id"] = "overall".into();
+        saved["cues"][1]["voice_id"] = "own".into();
+        std::fs::write(
+            session_path(config.path(), &session.id).unwrap(),
+            saved.to_string(),
+        )
+        .unwrap();
+
+        let loaded = load_session_raw(config.path(), &session.id).unwrap();
+        assert_eq!(loaded.cues[0].voice_id, None);
+        assert_eq!(loaded.cues[1].voice_id.as_deref(), Some("own"));
     }
 
     #[test]

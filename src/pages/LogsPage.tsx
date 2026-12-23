@@ -1,345 +1,210 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  AlertTriangle,
-  CalendarDays,
-  Check,
-  CircleAlert,
-  Copy,
-  Info,
-  RefreshCw,
-  Trash2,
-  XCircle,
-} from "lucide-react";
-import { useI18n } from "../lib/i18n";
-import {
-  clearLogs,
-  getLogDates,
-  getLogs,
-  listen,
-  listTasks,
-  type LogEntry,
-  type Task,
-} from "../lib/tauri";
-import { Badge } from "../components/ui/Badge";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, CircleAlert, Copy, MoreHorizontal, RefreshCw, ScrollText, Trash2, TriangleAlert } from "lucide-react";
+import { PageToolbar } from "../components/PageToolbar";
+import { ActionMenu } from "../components/ui/ActionMenu";
 import { Button } from "../components/ui/Button";
-import { Card } from "../components/ui/Card";
+import { EmptyState } from "../components/ui/EmptyState";
+import { Select } from "../components/ui/Input";
 import { Modal } from "../components/ui/Modal";
+import { Segmented } from "../components/ui/Segmented";
+import { useToast } from "../components/ui/Toast";
+import { useI18n } from "../lib/i18n";
+import { dayKey } from "../lib/languages";
+import { clearLogs, getLogDates, getLogs, listTasks, type LogEntry, type Task } from "../lib/tauri";
+import { reasonText } from "../lib/useProblem";
+import { useTauriEvent } from "../lib/useTauriEvent";
 
 type LevelFilter = "all" | "error" | "warn";
 
-function localDateKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return year + "-" + month + "-" + day;
-}
+const LIMITS = [100, 200, 500];
 
-function formatTimestamp(timestamp: string, locale: string): string {
+function clock(timestamp: string): string {
   const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) return timestamp;
-  return new Intl.DateTimeFormat(locale, {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).format(date);
-}
-
-function levelIcon(level: LogEntry["level"]) {
-  if (level === "error") return <XCircle size={15} className="text-danger" aria-hidden="true" />;
-  if (level === "warn") return <AlertTriangle size={15} className="text-warning" aria-hidden="true" />;
-  return <Info size={15} className="text-brand" aria-hidden="true" />;
+  return Number.isNaN(date.getTime()) ? timestamp : date.toLocaleTimeString("en-GB");
 }
 
 export default function LogsPage() {
   const { t, locale } = useI18n();
-  const today = localDateKey(new Date());
+  const { showToast } = useToast();
+  const today = dayKey();
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [dates, setDates] = useState<string[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [date, setDate] = useState(today);
   const [level, setLevel] = useState<LevelFilter>("all");
-  const [limit, setLimit] = useState(100);
+  const [limit, setLimit] = useState(LIMITS[0]);
   const [taskId, setTaskId] = useState("");
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  /** 准备清空的范围：某个任务，或全部 */
+  const [clearing, setClearing] = useState<{ taskId: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [clearTarget, setClearTarget] = useState<{ taskId?: string } | null>(null);
-  const requestRevision = useRef(0);
-  const logScroller = useRef<HTMLDivElement>(null);
+  /** 往上翻着看时来了新日志，不抢滚动，只提示一声 */
+  const [behind, setBehind] = useState(false);
+  const request = useRef(0);
+  const list = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
 
-  const taskNames = useMemo(
-    () => new Map(tasks.map((task) => [task.id, task.media_name])),
-    [tasks],
-  );
-  const visibleDates = useMemo(
-    () => [...new Set([today, ...dates])].sort((left, right) => right.localeCompare(left)),
-    [dates, today],
-  );
-  const selectedLevels = useMemo(
-    () => level === "all" ? undefined : [level],
-    [level],
-  );
-  const levelLabels = useMemo<Record<LevelFilter, string>>(() => ({
-    all: t("logs.level.all"),
-    error: t("logs.level.error"),
-    warn: t("logs.level.warn"),
-  }), [t]);
-  const canClear = dates.length > 0 || entries.length > 0;
+  const taskNames = useMemo(() => new Map(tasks.map((task) => [task.id, task.media_name])), [tasks]);
+  const days = useMemo(() => [...new Set([today, ...dates])].sort().reverse(), [dates, today]);
+  const dayName = (day: string) => day === today
+    ? t("logs.today")
+    : new Date(`${day}T00:00`).toLocaleDateString(locale, { month: "short", day: "numeric", weekday: "short" });
 
-  const loadDates = useCallback(async () => {
-    try {
-      setDates(await getLogDates());
-    } catch (error) {
-      console.error("Failed to load log dates", error);
-    }
-  }, []);
-
-  const loadEntries = useCallback(async () => {
-    const revision = requestRevision.current + 1;
-    requestRevision.current = revision;
+  const loadDates = useCallback(() => { getLogDates().then(setDates).catch(console.error); }, []);
+  const load = useCallback(async () => {
+    const revision = ++request.current;
     setLoading(true);
+    setLoadError("");
+    following.current = true;
+    setBehind(false);
     try {
-      const nextEntries = await getLogs({
-        date,
-        limit,
-        levels: selectedLevels,
-        task_id: taskId || undefined,
-      });
-      if (requestRevision.current === revision) setEntries(nextEntries);
-    } catch (error) {
-      console.error("Failed to load logs", error);
-      if (requestRevision.current === revision) setNotice(t("logs.loadFailed"));
+      const found = await getLogs({ date, limit, levels: level === "all" ? undefined : [level], task_id: taskId || undefined });
+      if (request.current === revision) setEntries(found);
+    } catch (reason) {
+      if (request.current === revision) setLoadError(reasonText(reason));
     } finally {
-      if (requestRevision.current === revision) setLoading(false);
+      if (request.current === revision) setLoading(false);
     }
-  }, [date, limit, selectedLevels, t, taskId]);
+  }, [date, level, limit, taskId]);
 
   useEffect(() => {
-    void listTasks().then(setTasks).catch(() => undefined);
-    void loadDates();
+    listTasks().then(setTasks).catch(console.error);
+    loadDates();
   }, [loadDates]);
+  useEffect(() => { void load(); }, [load]);
 
-  useEffect(() => {
-    void loadEntries();
-  }, [loadEntries]);
+  useTauriEvent<LogEntry>("new-log", (entry) => {
+    if (date !== today || (level !== "all" && entry.level !== level) || (taskId && entry.task_id !== taskId)) return;
+    setEntries((current) => [...current, entry].slice(-limit));
+    if (!following.current) setBehind(true);
+  });
 
-  useEffect(() => {
-    let stop: (() => void) | undefined;
-    let cancelled = false;
-    void listen<LogEntry>("new-log", (event) => {
-      const entry = event.payload;
-      if (date !== today || (level !== "all" && entry.level !== level)) return;
-      if (taskId && entry.task_id !== taskId) return;
-      setEntries((current) => [...current, entry].slice(-limit));
-    }).then((cleanup) => {
-      if (cancelled) cleanup();
-      else stop = cleanup;
-    }).catch(console.error);
-    return () => {
-      cancelled = true;
-      stop?.();
-    };
-  }, [date, level, limit, taskId, today]);
+  const toLatest = () => {
+    following.current = true;
+    setBehind(false);
+    if (list.current) list.current.scrollTop = list.current.scrollHeight;
+  };
+  useLayoutEffect(() => {
+    if (following.current && list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [entries]);
 
-  useEffect(() => {
-    if (loading || !entries.length) return;
-    const frame = window.requestAnimationFrame(() => {
-      if (logScroller.current) logScroller.current.scrollTop = logScroller.current.scrollHeight;
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [entries.length, loading]);
-
-  useEffect(() => {
-    if (!clearTarget) return;
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) setClearTarget(null);
-    };
-    window.addEventListener("keydown", closeOnEscape);
-    return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [busy, clearTarget]);
-
-  const copyLogs = async () => {
-    if (!entries.length) return;
-    const text = entries
-      .map((entry) => "[" + entry.timestamp + "] [" + entry.level + "] " + entry.message)
-      .join("\n");
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1600);
-    } catch (error) {
-      console.error("Failed to copy logs", error);
-      setNotice(t("logs.copyFailed"));
-    }
+  const copy = () => {
+    const text = entries.map((entry) => `[${entry.timestamp}] [${entry.level}] ${entry.message}`).join("\n");
+    navigator.clipboard.writeText(text)
+      .then(() => showToast("success", t("logs.copied", { count: entries.length })))
+      .catch((reason) => showToast("error", t("logs.copyFailed", { reason: reasonText(reason) })));
   };
 
-  const handleClear = async () => {
-    if (!clearTarget) return;
-    const targetTaskId = clearTarget.taskId;
-    requestRevision.current += 1;
-    setLoading(false);
+  const clear = async (target: { taskId: string }) => {
     setBusy(true);
     try {
-      await clearLogs(targetTaskId);
-      setEntries([]);
-      await loadDates();
-      if (!targetTaskId) setDate(today);
-      setNotice(targetTaskId ? t("logs.taskCleared") : t("logs.allCleared"));
-      setClearTarget(null);
-    } catch (error) {
-      console.error("Failed to clear logs", error);
-      setNotice(t("logs.clearFailed"));
+      await clearLogs(target.taskId || undefined);
+      showToast("success", t("logs.cleared"));
+      setClearing(null);
+      loadDates();
+      if (!target.taskId && date !== today) setDate(today);
+      else await load();
+    } catch (reason) {
+      showToast("error", t("logs.clearFailed", { reason: reasonText(reason) }));
     } finally {
       setBusy(false);
     }
   };
 
+  const filtered = level !== "all" || taskId !== "";
+
   return (
-    <section className="page-shell logs-page space-y-4" data-testid="logs-page">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button type="button" variant="secondary" size="sm" onClick={() => { void loadDates(); void loadEntries(); }} disabled={loading}>
-          <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
-          {t("logs.refresh")}
-        </Button>
-        <Button type="button" variant="secondary" size="sm" onClick={() => void copyLogs()} disabled={!entries.length}>
-          {copied ? <Check size={14} className="text-success" /> : <Copy size={14} />}
-          {copied ? t("logs.copied") : t("logs.copy")}
-        </Button>
-        <Button type="button" variant="danger" size="sm" onClick={() => setClearTarget({ taskId: taskId || undefined })} disabled={busy || !canClear}>
-          <Trash2 size={14} />
-          {taskId ? t("logs.clearTask") : t("logs.clearAll")}
-        </Button>
+    <section className="sheet log-sheet" data-glass="sheet" data-testid="logs-page">
+      <PageToolbar route="/logs">
+        <Button size="sm" disabled={entries.length === 0} onClick={copy}><Copy size={14} /><span className="max-sm:sr-only">{t("logs.copy")}</span></Button>
+        <ActionMenu
+          label={t("tasks.moreActions")}
+          items={[
+            { label: t("logs.refresh"), icon: <RefreshCw size={14} />, action: () => { loadDates(); void load(); } },
+            ...(taskId ? [{ label: t("logs.clearTask"), icon: <Trash2 size={14} />, tone: "danger" as const, separated: true, action: () => setClearing({ taskId }) }] : []),
+            { label: t("logs.clearAll"), icon: <Trash2 size={14} />, tone: "danger", separated: !taskId, disabled: dates.length === 0 && entries.length === 0, action: () => setClearing({ taskId: "" }) },
+          ]}
+        >
+          <MoreHorizontal size={16} />
+        </ActionMenu>
+      </PageToolbar>
+
+      <div className="log-filters">
+        <Segmented
+          label={t("logs.level")}
+          value={level}
+          onChange={setLevel}
+          options={(["all", "warn", "error"] as const).map((value) => ({ value, label: t(`logs.level.${value}`), testId: `logs-level-${value}` }))}
+        />
+        <Select aria-label={t("logs.taskFilter")} className="log-filter-task !w-auto" value={taskId} onChange={(event) => setTaskId(event.target.value)} data-testid="logs-task">
+          <option value="">{t("logs.allTasks")}</option>
+          {tasks.map((task) => <option key={task.id} value={task.id}>{task.media_name}</option>)}
+        </Select>
+        <Select aria-label={t("logs.date")} className="!w-auto" value={date} onChange={(event) => setDate(event.target.value)} data-testid="logs-date">
+          {days.map((day) => <option key={day} value={day}>{dayName(day)}</option>)}
+        </Select>
+        <Select aria-label={t("logs.limit")} className="!w-auto" value={limit} onChange={(event) => setLimit(Number(event.target.value))} data-testid="logs-limit">
+          {LIMITS.map((count) => <option key={count} value={count}>{t("logs.recent", { count })}</option>)}
+        </Select>
       </div>
 
-      <Card className="p-4 sm:p-5">
-        <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto_auto] md:items-end">
-          <label className="block">
-            <span className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-text-secondary">
-              <CalendarDays size={13} className="text-brand" />{t("logs.date")}
-            </span>
-            <select
-              value={date}
-              onChange={(event) => setDate(event.target.value)}
-              className="surface-control h-10 w-full rounded-xl px-3 text-sm text-text-primary outline-none focus:border-brand/70"
-              data-testid="logs-date"
-            >
-              {visibleDates.map((item) => <option key={item} value={item}>{item === today ? item + " · " + t("logs.today") : item}</option>)}
-            </select>
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("logs.taskFilter")}</span>
-            <select
-              value={taskId}
-              onChange={(event) => setTaskId(event.target.value)}
-              className="surface-control h-10 w-full rounded-xl px-3 text-sm text-text-primary outline-none focus:border-brand/70"
-              data-testid="logs-task"
-            >
-              <option value="">{t("logs.allTasks")}</option>
-              {tasks.map((task) => <option key={task.id} value={task.id}>{task.media_name}</option>)}
-            </select>
-          </label>
-          <label className="block">
-            <span className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("logs.limit")}</span>
-            <select
-              value={limit}
-              onChange={(event) => setLimit(Number(event.target.value))}
-              className="surface-control h-10 rounded-xl px-3 text-sm text-text-primary outline-none focus:border-brand/70"
-              data-testid="logs-limit"
-            >
-              {[50, 100, 200].map((item) => <option key={item} value={item}>{item}</option>)}
-            </select>
-          </label>
-          <div>
-            <span className="mb-1.5 block text-xs font-semibold text-text-secondary">{t("logs.level")}</span>
-            <div className="apple-segmented h-10" role="group" aria-label={t("logs.level")}>
-              {(["all", "error", "warn"] as LevelFilter[]).map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() => setLevel(item)}
-                  aria-pressed={level === item}
-                  className="apple-segment-btn h-8 px-2.5 text-xs"
-                  data-testid={"logs-level-" + item}
-                >
-                  {levelLabels[item]}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </Card>
-
-      {notice && (
-        <div className="flex items-center justify-between gap-3 rounded-xl border border-border-default bg-surface-card px-3.5 py-2.5 text-sm text-text-secondary" role="status">
-          <span>{notice}</span>
-          <button type="button" onClick={() => setNotice(null)} className="text-text-tertiary hover:text-text-primary" aria-label={t("common.close")}>×</button>
-        </div>
-      )}
-
-      <Card className="overflow-hidden border border-border-default" data-testid="logs-list">
-        <div className="flex items-center justify-between border-b border-border-subtle px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-2">
-            <CircleAlert size={16} className="text-brand" />
-            <span className="text-sm font-semibold text-text-primary">{t("logs.entries")}</span>
-          </div>
-          <Badge variant="default">{entries.length}</Badge>
-        </div>
-        <div ref={logScroller} className="max-h-[min(60vh,42rem)] overflow-y-auto">
-          {loading ? (
-            <div className="px-5 py-14 text-center text-sm text-text-tertiary">{t("logs.loading")}</div>
-          ) : entries.length === 0 ? (
-            <div className="px-5 py-14 text-center text-sm text-text-tertiary">{t("logs.empty")}</div>
-          ) : (
-            <div className="divide-y divide-border-subtle" role="list">
-              {entries.map((entry, index) => (
-                <div key={entry.timestamp + "-" + index} role="listitem" className="grid gap-2 px-4 py-3 transition hover:bg-surface-overlay sm:grid-cols-[auto_7rem_minmax(0,1fr)_minmax(0,12rem)] sm:items-start sm:px-5">
-                  <span className="mt-0.5">{levelIcon(entry.level)}</span>
-                  <span className="font-mono text-xs text-text-tertiary">{formatTimestamp(entry.timestamp, locale)}</span>
-                  <p className="min-w-0 whitespace-pre-wrap break-words text-sm leading-6 text-text-primary">{entry.message}</p>
-                  <span className="truncate text-xs text-text-tertiary" title={entry.task_id ?? undefined}>
-                    {entry.task_id ? taskNames.get(entry.task_id) ?? entry.task_id : t("logs.system")}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </Card>
+      <div
+        ref={list}
+        className="log-scroll"
+        data-testid="logs-list"
+        onScroll={({ currentTarget: box }) => {
+          following.current = box.scrollHeight - box.scrollTop - box.clientHeight < 32;
+          if (following.current) setBehind(false);
+        }}
+      >
+        {loadError ? (
+          <EmptyState
+            icon={<CircleAlert size={28} className="text-danger" />}
+            title={t("logs.loadFailed")}
+            description={loadError}
+            action={<Button onClick={() => void load()}>{t("common.retry")}</Button>}
+          />
+        ) : entries.length > 0 ? (
+          <ol>
+            {entries.map((entry, index) => (
+              <li key={`${entry.timestamp}-${index}`} className="log-row" data-level={entry.level}>
+                <time dateTime={entry.timestamp}>{clock(entry.timestamp)}</time>
+                {entry.level === "error" ? <CircleAlert size={14} role="img" aria-label={t("logs.level.error")} />
+                  : entry.level === "warn" ? <TriangleAlert size={14} role="img" aria-label={t("logs.level.warn")} />
+                  : <span />}
+                <p>{entry.message}</p>
+                <span className="log-row-task" title={entry.task_id ?? undefined}>{entry.task_id ? taskNames.get(entry.task_id) ?? t("logs.goneTask") : t("logs.system")}</span>
+              </li>
+            ))}
+          </ol>
+        ) : !loading && (
+          <EmptyState
+            icon={<ScrollText size={28} />}
+            title={t(filtered ? "logs.noMatch" : "logs.empty")}
+            description={t("logs.emptyHint")}
+            action={filtered ? <Button onClick={() => { setLevel("all"); setTaskId(""); }}>{t("logs.showAll")}</Button> : undefined}
+          />
+        )}
+      </div>
+      {behind && <Button variant="primary" size="sm" className="log-latest" onClick={toLatest}><ArrowDown size={14} />{t("logs.newBelow")}</Button>}
 
       <Modal
-        open={Boolean(clearTarget)}
-        onClose={() => { if (!busy) setClearTarget(null); }}
+        open={clearing !== null}
+        onClose={() => setClearing(null)}
+        title={t(clearing?.taskId ? "logs.clearTaskTitle" : "logs.clearAllTitle", { name: taskNames.get(clearing?.taskId ?? "") ?? "" })}
         titleId="clear-logs-title"
-        maxWidthClass="max-w-md"
-        zIndexClass="z-[75]"
-        closeOnBackdrop={!busy}
-        closeOnEscape={!busy}
-      >
-        {clearTarget && (
-          <div className="p-5">
-            <span className="grid h-10 w-10 place-items-center rounded-full bg-danger/10 text-danger">
-              <Trash2 size={18} aria-hidden="true" />
-            </span>
-            <h2 id="clear-logs-title" className="mt-4 font-display text-h2 font-semibold text-text-primary">
-              {clearTarget.taskId ? t("logs.clearTask") : t("logs.clearAll")}
-            </h2>
-            <p className="mt-2 text-sm leading-6 text-text-secondary">
-              {clearTarget.taskId ? t("logs.clearTaskConfirm") : t("logs.clearAllConfirm")}
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button type="button" variant="secondary" onClick={() => setClearTarget(null)} disabled={busy} autoFocus>
-                {t("common.cancel")}
-              </Button>
-              <Button type="button" variant="danger" onClick={() => void handleClear()} disabled={busy} data-testid="logs-clear-confirm">
-                <Trash2 size={14} aria-hidden="true" />
-                {clearTarget.taskId ? t("logs.clearTask") : t("logs.clearAll")}
-              </Button>
-            </div>
-          </div>
+        hideCloseButton
+        disableClose={busy}
+        size="sm"
+        footer={(
+          <>
+            <Button disabled={busy} onClick={() => setClearing(null)}>{t("common.cancel")}</Button>
+            <Button variant="danger" disabled={busy} data-testid="logs-clear-confirm" onClick={() => { if (clearing) void clear(clearing); }}><Trash2 size={14} />{t("logs.clearConfirm")}</Button>
+          </>
         )}
+      >
+        <p className="text-sm text-text-secondary">{t("logs.clearHint")}</p>
       </Modal>
     </section>
   );

@@ -1,18 +1,31 @@
-import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from "react";
+import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { CheckCircle2, XCircle, AlertCircle, X } from "lucide-react";
+import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
+import { useI18n } from "../../lib/i18n";
 
 type ToastType = "success" | "error" | "info";
+
+interface ToastAction {
+  label: string;
+  run: () => void;
+}
 
 interface Toast {
   id: string;
   type: ToastType;
   message: string;
+  action?: ToastAction;
 }
 
 interface ToastContextType {
-  showToast: (type: ToastType, message: string) => void;
+  showToast: (type: ToastType, message: string, action?: ToastAction) => void;
 }
+
+const ICONS = {
+  success: <CircleCheck size={17} className="mt-px flex-none text-success" />,
+  error: <CircleAlert size={17} className="mt-px flex-none text-danger" />,
+  info: <Info size={17} className="mt-px flex-none text-info" />,
+};
 
 const ToastContext = createContext<ToastContextType | undefined>(undefined);
 
@@ -24,7 +37,8 @@ export function useToast() {
   return context;
 }
 
-export function ToastProvider({ children }: { children: React.ReactNode }) {
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const { t } = useI18n();
   const [toasts, setToasts] = useState<Toast[]>([]);
   const timersRef = useRef<Map<string, number>>(new Map());
 
@@ -67,10 +81,10 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const showToast = useCallback(
-    (type: ToastType, message: string) => {
+    (type: ToastType, message: string, action?: ToastAction) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-      setToasts((prev) => [...prev.slice(-4), { id, type, message }]);
-      scheduleRemove(id, type === "error" ? 5000 : 3200);
+      setToasts((prev) => [...prev.slice(-4), { id, type, message, action }]);
+      scheduleRemove(id, action ? 8000 : type === "error" ? 5000 : 3200);
     },
     [scheduleRemove],
   );
@@ -85,47 +99,39 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             role="status"
             aria-live="polite"
             aria-atomic="false"
-            className="pointer-events-none fixed right-4 top-4 z-[95] flex w-full max-w-md flex-col gap-2.5"
+            className="pointer-events-none fixed inset-x-0 bottom-6 z-[95] mx-auto flex w-fit max-w-[min(560px,calc(100vw-2rem))] flex-col items-center gap-2 max-sm:bottom-24"
           >
-            {toasts.map((toast) => {
-              const icon =
-                toast.type === "success" ? (
-                  <CheckCircle2 className="mt-0.5 shrink-0 text-success" size={18} />
-                ) : toast.type === "error" ? (
-                  <XCircle className="mt-0.5 shrink-0 text-danger" size={18} />
-                ) : (
-                  <AlertCircle className="mt-0.5 shrink-0 text-info" size={18} />
-                );
-
-              const ringStyle =
-                toast.type === "success"
-                  ? "border-success/25"
-                  : toast.type === "error"
-                    ? "border-danger/30"
-                    : "border-info/25";
-
-              return (
-                <div
-                  key={toast.id}
-                  onMouseEnter={() => pauseRemove(toast.id)}
-                  onMouseLeave={() => scheduleRemove(toast.id, 2000)}
-                  className={`activity-popover pointer-events-auto flex items-start gap-3 p-3.5 transition-all duration-200 ${ringStyle}`}
-                >
-                  {icon}
-                  <div className="flex-1 break-words font-sans text-sm font-medium leading-relaxed text-text-primary">
-                    {toast.message}
-                  </div>
+            {toasts.map((toast) => (
+              <div
+                key={toast.id}
+                onMouseEnter={() => pauseRemove(toast.id)}
+                onMouseLeave={() => scheduleRemove(toast.id, 2000)}
+                className="popover pointer-events-auto flex max-w-full items-start gap-2.5 py-2.5 pl-3.5 pr-2"
+              >
+                {ICONS[toast.type]}
+                <p className="min-w-0 flex-1 select-text break-words text-[13.5px] leading-5">{toast.message}</p>
+                {toast.action && (
                   <button
                     type="button"
-                    onClick={() => removeToast(toast.id)}
-                    aria-label="Close notification"
-                    className="shrink-0 rounded-lg p-1 text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary"
+                    onClick={() => {
+                      toast.action?.run();
+                      removeToast(toast.id);
+                    }}
+                    className="text-link flex-none px-1 text-[13.5px] leading-5"
                   >
-                    <X size={14} />
+                    {toast.action.label}
                   </button>
-                </div>
-              );
-            })}
+                )}
+                <button
+                  type="button"
+                  onClick={() => removeToast(toast.id)}
+                  aria-label={t("common.close")}
+                  className="toolbar-icon-btn -my-0.5 h-6 min-w-6"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            ))}
           </div>,
           document.body,
         )}

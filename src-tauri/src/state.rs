@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
 
@@ -32,7 +32,9 @@ pub struct AppState {
     pub voice_profiles: Arc<RwLock<std::collections::HashMap<String, VoiceProfile>>>,
     pub models: Vec<AsrModelInfo>,
     pub app_config_dir: PathBuf,
-    pub task_semaphore: Arc<std::sync::Mutex<Arc<tokio::sync::Semaphore>>>,
+    /// “同时处理几个任务”的名额。改上限时增减同一份，正在跑的任务始终计在内。
+    pub task_semaphore: Arc<tokio::sync::Semaphore>,
+    task_limit: AtomicUsize,
     pub power_save: crate::core::power_save::PowerSaveManager,
     pub update_in_progress: AtomicBool,
 }
@@ -79,9 +81,6 @@ impl AppState {
         let settings = crate::core::settings::load_settings(&app_config_dir)
             .unwrap_or_else(|_| crate::core::settings::system_default_settings());
         let initial_limit = settings.max_concurrent_tasks.max(1) as usize;
-        let task_semaphore = Arc::new(std::sync::Mutex::new(Arc::new(
-            tokio::sync::Semaphore::new(initial_limit),
-        )));
         let power_save =
             crate::core::power_save::PowerSaveManager::new(settings.prevent_sleep_during_tasks);
         crate::core::tts::cleanup_voice_profile_transients(&app_config_dir);
@@ -101,9 +100,72 @@ impl AppState {
             voice_profiles: Arc::new(RwLock::new(voice_profiles)),
             models: crate::core::models::builtin_model_catalog(),
             app_config_dir,
-            task_semaphore,
+            task_semaphore: Arc::new(tokio::sync::Semaphore::new(initial_limit)),
+            task_limit: AtomicUsize::new(initial_limit),
             power_save,
             update_in_progress: AtomicBool::new(false),
         }
+    }
+
+    /// 改“同时处理几个任务”。调大时排队的任务马上能开始；
+    /// 调小不打断正在跑的，等它们让出名额再收走。
+    pub fn set_task_limit(&self, limit: u32) {
+        let limit = limit.max(1) as usize;
+        let previous = self.task_limit.swap(limit, Ordering::SeqCst);
+        if limit > previous {
+            self.task_semaphore.add_permits(limit - previous);
+            return;
+        }
+        let surplus = previous - limit;
+        let still_busy = surplus - self.task_semaphore.forget_permits(surplus);
+        if still_busy > 0 {
+            let slots = self.task_semaphore.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Ok(permits) = slots.acquire_many_owned(still_busy as u32).await {
+                    permits.forget();
+                }
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn try_start(state: &AppState) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        state.task_semaphore.clone().try_acquire_owned().ok()
+    }
+
+    #[tokio::test]
+    async fn changing_the_task_limit_keeps_counting_running_tasks() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = AppState::new(dir.path().to_path_buf());
+        state.set_task_limit(1);
+        let first = try_start(&state).unwrap();
+
+        // 任务跑着时再保存一次同样的设置，不能多放一个进来
+        state.set_task_limit(1);
+        assert!(try_start(&state).is_none());
+
+        // 调大后马上多一个名额，而且只多一个
+        state.set_task_limit(2);
+        let second = try_start(&state).unwrap();
+        assert!(try_start(&state).is_none());
+
+        // 调小不打断正在跑的两个；它们都结束后只剩一个名额
+        state.set_task_limit(1);
+        drop(first);
+        drop(second);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while state.task_semaphore.available_permits() != 1 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let _only = try_start(&state).unwrap();
+        assert!(try_start(&state).is_none());
     }
 }

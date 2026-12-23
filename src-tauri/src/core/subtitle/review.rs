@@ -457,9 +457,10 @@ pub fn publish(
     Ok(publication)
 }
 
-pub fn prune_old_backup_dirs(backup_root: &Path, keep_newest: usize) {
+/// 从新到旧排，第 `keep_newest` 份之后的备份目录。
+pub fn old_backup_dirs(backup_root: &Path, keep_newest: usize) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(backup_root) else {
-        return;
+        return Vec::new();
     };
     let mut dirs: Vec<(std::time::SystemTime, PathBuf)> = entries
         .filter_map(|entry| entry.ok())
@@ -476,11 +477,15 @@ pub fn prune_old_backup_dirs(backup_root: &Path, keep_newest: usize) {
             Some((modified, path))
         })
         .collect();
-    if dirs.len() <= keep_newest {
-        return;
-    }
     dirs.sort_by_key(|(modified, _)| std::cmp::Reverse(*modified));
-    for (_, path) in dirs.into_iter().skip(keep_newest) {
+    dirs.into_iter()
+        .skip(keep_newest)
+        .map(|(_, path)| path)
+        .collect()
+}
+
+pub fn prune_old_backup_dirs(backup_root: &Path, keep_newest: usize) {
+    for path in old_backup_dirs(backup_root, keep_newest) {
         let _ = fs::remove_dir_all(path);
     }
 }

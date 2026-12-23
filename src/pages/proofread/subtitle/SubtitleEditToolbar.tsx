@@ -1,16 +1,17 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useMemo, type ReactNode } from 'react';
 import {
-  Search,
   Clock,
-  Undo2,
-  Redo2,
   Combine,
-  Split,
+  Languages,
+  LoaderCircle,
+  Redo2,
+  Search,
   Sparkles,
-  Loader2,
-  Wand2,
+  Split,
+  Undo2,
+  WandSparkles,
 } from 'lucide-react';
-import { Subtitle } from '../useStandaloneSubtitles';
+import type { Subtitle } from '../useStandaloneSubtitles';
 import BatchAiOptimizeDialog from './BatchAiOptimizeDialog';
 import { getSettings, listTranslationProviders, optimizeSubtitlePrompt } from '../../../lib/tauri';
 import {
@@ -19,10 +20,19 @@ import {
   shiftSubtitleRange,
   timeToMs,
 } from '../../../lib/subtitleTime';
-import { useToast } from '../Toast';
+import { useToast } from '../../../components/ui/Toast';
 import { useI18n } from '../../../lib/i18n';
+import { ActionMenu } from '../../../components/ui/ActionMenu';
 import { Button } from '../../../components/ui/Button';
+import { Field } from '../../../components/ui/Field';
 import { Input, Select, Textarea } from '../../../components/ui/Input';
+import { Notice } from '../../../components/ui/Notice';
+import { Segmented } from '../../../components/ui/Segmented';
+
+type ToolId = 'search' | 'shift' | 'merge' | 'split' | 'polish';
+
+/** 时间默认按文字比例分，念起来最接近真实节奏 */
+const percentAt = (position: number, length: number) => Math.min(90, Math.max(10, Math.round((position / Math.max(length, 1)) * 100)));
 
 interface SubtitleEditToolbarProps {
   subtitles: Subtitle[];
@@ -43,6 +53,44 @@ interface SubtitleEditToolbarProps {
   triggerAiOptimize?: boolean;
   triggerSplit?: boolean;
   onTriggerHandled?: () => void;
+  /** 不涉及中文时不传，菜单也就不出现 */
+  onConvert?: (config: string) => void;
+  onLocate: (index: number) => void;
+}
+
+interface ToolProps {
+  icon: ReactNode;
+  label: string;
+  open: boolean;
+  disabled?: boolean;
+  onToggle: () => void;
+  width?: string;
+  children: ReactNode;
+}
+
+function Tool({ icon, label, open, disabled, onToggle, width = 'w-72', children }: ToolProps) {
+  return (
+    <div className="relative" data-tool>
+      <button
+        type="button"
+        onClick={onToggle}
+        disabled={disabled}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label={label}
+        title={label}
+        className={`toolbar-icon-btn px-2 disabled:opacity-40 ${open ? 'toolbar-icon-btn-active' : ''}`}
+      >
+        {icon}
+        <span className="tool-label">{label}</span>
+      </button>
+      {open && (
+        <div role="dialog" aria-label={label} className={`tool-popover popover absolute left-0 top-full z-40 mt-1.5 flex max-w-[calc(100vw-2rem)] flex-col gap-3.5 p-4 ${width}`}>
+          {children}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function SubtitleEditToolbar({
@@ -60,33 +108,31 @@ export default function SubtitleEditToolbar({
   triggerAiOptimize,
   triggerSplit,
   onTriggerHandled,
+  onConvert,
+  onLocate,
 }: SubtitleEditToolbarProps) {
   const { t } = useI18n();
   const { showToast } = useToast();
+  const [tool, setTool] = useState<ToolId | null>(null);
+
   // 搜索替换状态
-  const [showSearchReplace, setShowSearchReplace] = useState(false);
   const [searchText, setSearchText] = useState('');
   const [replaceText, setReplaceText] = useState('');
   const [searchTarget, setSearchTarget] = useState<'source' | 'target' | 'both'>('both');
-  const [matchCount, setMatchCount] = useState(0);
 
   // 拆分对话框状态
-  const [showSplit, setShowSplit] = useState(false);
   const [splitPosition, setSplitPosition] = useState(0);
   const [splitTimePercent, setSplitTimePercent] = useState(50);
 
   // 时间轴偏移状态
-  const [showTimeOffset, setShowTimeOffset] = useState(false);
-  const [timeOffset, setTimeOffset] = useState('0');
+  const [timeOffset, setTimeOffset] = useState('0.5');
   const [offsetDirection, setOffsetDirection] = useState<'forward' | 'backward'>('forward');
 
   // 合并状态（1-based 闭区间字符串，避免清空变 NaN 及差一偏差）
-  const [showMerge, setShowMerge] = useState(false);
   const [mergeStartInput, setMergeStartInput] = useState('1');
   const [mergeEndInput, setMergeEndInput] = useState('2');
 
   // AI 优化状态
-  const [showAiOptimize, setShowAiOptimize] = useState(false);
   const [aiOptimizing, setAiOptimizing] = useState(false);
   const [optimizedText, setOptimizedText] = useState('');
   const [aiProviders, setAiProviders] = useState<any[]>([]);
@@ -116,27 +162,17 @@ Only respond with the translated/improved text, nothing else.`;
 
   const PROMPT_CACHE_KEY = 'ai_optimize_custom_prompt';
 
-  // 搜索匹配数量统计
-  const handleSearch = useCallback(() => {
-    if (!searchText) {
-      setMatchCount(0);
-      return;
-    }
-
-    let count = 0;
-    subtitles.forEach((sub) => {
-      if (searchTarget === 'source' || searchTarget === 'both') {
-        if (sub.sourceContent?.includes(searchText)) count++;
-      }
-      if (
-        (searchTarget === 'target' || searchTarget === 'both') &&
-        shouldShowTranslation
-      ) {
-        if (sub.targetContent?.includes(searchText)) count++;
-      }
-    });
-    setMatchCount(count);
+  const matches = useMemo(() => {
+    if (!searchText) return [];
+    return subtitles.flatMap((sub, index) => [
+      ...(searchTarget !== 'target' && sub.sourceContent?.includes(searchText) ? [index] : []),
+      ...(searchTarget !== 'source' && shouldShowTranslation && sub.targetContent?.includes(searchText) ? [index] : []),
+    ]);
   }, [searchText, searchTarget, subtitles, shouldShowTranslation]);
+  const matchCount = matches.length;
+  const goToNextMatch = () => {
+    if (matches.length > 0) onLocate(matches.find((index) => index > currentSubtitleIndex) ?? matches[0]);
+  };
 
   // 执行替换
   const handleReplace = useCallback(() => {
@@ -163,10 +199,9 @@ Only respond with the translated/improved text, nothing else.`;
 
     onSubtitlesChange(newSubtitles);
     showToast('success', t('proofread.toolbar.replaceDone', { count: matchCount }));
-    setShowSearchReplace(false);
+    setTool(null);
     setSearchText('');
     setReplaceText('');
-    setMatchCount(0);
   }, [searchText, replaceText, searchTarget, subtitles, matchCount, onSubtitlesChange, shouldShowTranslation, showToast]);
 
   // 执行时间偏移（整型毫秒计算，杜绝 00:00:60,000 进位与零时长拒存）
@@ -195,7 +230,7 @@ Only respond with the translated/improved text, nothing else.`;
 
     onSubtitlesChange(newSubtitles);
     showToast('success', t('proofread.toolbar.timeOffsetDone'));
-    setShowTimeOffset(false);
+    setTool(null);
   }, [timeOffset, offsetDirection, subtitles, onSubtitlesChange, showToast, t]);
 
   // 执行合并（UI 为 1-based 闭区间 [start, end]，转换为 0-based [start, end)）
@@ -208,7 +243,7 @@ Only respond with the translated/improved text, nothing else.`;
       return;
     }
     onMergeSubtitles(range.start, range.end);
-    setShowMerge(false);
+    setTool(null);
   }, [mergeStartInput, mergeEndInput, subtitles.length, onMergeSubtitles, showToast, t]);
 
   // 加载 AI 服务商列表（默认选中用户在翻译设置中配置的 AI 服务商）
@@ -265,7 +300,7 @@ Only respond with the translated/improved text, nothing else.`;
       setOptimizedText('');
       loadAiProviders();
       loadCachedPrompt();
-      setShowAiOptimize(true);
+      setTool('polish');
     }
   }, [currentSubtitleIndex, loadAiProviders, loadCachedPrompt]);
 
@@ -276,9 +311,10 @@ Only respond with the translated/improved text, nothing else.`;
       const cursorPos = getCursorPosition
         ? getCursorPosition()
         : Math.floor(content.length / 2);
-      setSplitPosition(Math.max(1, Math.min(cursorPos, content.length - 1)));
-      setSplitTimePercent(50);
-      setShowSplit(true);
+      const position = Math.max(1, Math.min(cursorPos || Math.floor(content.length / 2), content.length - 1));
+      setSplitPosition(position);
+      setSplitTimePercent(percentAt(position, content.length));
+      setTool('split');
     }
   }, [currentSubtitleIndex, subtitles, getCursorPosition]);
 
@@ -345,7 +381,7 @@ Only respond with the translated/improved text, nothing else.`;
       targetContent: optimizedText,
     };
     onSubtitlesChange(newSubtitles);
-    setShowAiOptimize(false);
+    setTool(null);
     setOptimizedText('');
   }, [optimizedText, currentSubtitleIndex, subtitles, onSubtitlesChange]);
 
@@ -370,7 +406,7 @@ Only respond with the translated/improved text, nothing else.`;
     const end1 = Math.min(subtitles.length, start1 + 1);
     setMergeStartInput(String(start1));
     setMergeEndInput(String(Math.max(start1 + 1, end1)));
-    setShowMerge(true);
+    setTool('merge');
   };
 
   const executeSplit = () => {
@@ -381,428 +417,201 @@ Only respond with the translated/improved text, nothing else.`;
     const splitTime = startTime + (endTime - startTime) * (splitTimePercent / 100);
 
     onSplitSubtitle(currentSubtitleIndex, splitPosition, splitTime);
-    setShowSplit(false);
+    setTool(null);
   };
 
-  const closeAllPopovers = () => {
-    setShowSearchReplace(false);
-    setShowTimeOffset(false);
-    setShowMerge(false);
-    setShowSplit(false);
-    setShowAiOptimize(false);
-  };
+  useEffect(() => {
+    if (!tool) return;
+    const outside = (event: PointerEvent) => {
+      if (!(event.target as HTMLElement).closest?.('[data-tool]')) setTool(null);
+    };
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setTool(null); };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [tool]);
+
+  const toggle = (id: ToolId, open: () => void = () => setTool(id)) => () => (tool === id ? setTool(null) : open());
+  const current = subtitles[currentSubtitleIndex];
+  const currentText = current?.sourceContent ?? '';
+  const divider = <span className="toolbar-divider mx-1" aria-hidden="true" />;
 
   return (
-    <div className="editor-tool-row relative flex flex-shrink-0 flex-wrap items-center gap-1.5 border-b border-border-subtle px-3 py-2 sm:px-5">
-      {/* 撤销/重做 */}
-      <button
-        onClick={onUndo}
-        disabled={!canUndo}
-        className="p-1.5 hover:bg-surface-raised rounded-lg text-text-secondary hover:text-text-primary transition-colors disabled:opacity-40 cursor-pointer"
-        title={t('proofread.toolbar.undo')}
-      >
-        <Undo2 className="h-4 w-4" />
+    <div className="editor-tool-row">
+      <button type="button" onClick={onUndo} disabled={!canUndo} className="toolbar-icon-btn disabled:opacity-40" title={t('proofread.toolbar.undo')} aria-label={t('proofread.toolbar.undo')}>
+        <Undo2 size={16} />
       </button>
-      <button
-        onClick={onRedo}
-        disabled={!canRedo}
-        className="p-1.5 hover:bg-surface-raised rounded-lg text-text-secondary hover:text-text-primary transition-colors disabled:opacity-40 cursor-pointer"
-        title={t('proofread.toolbar.redo')}
-      >
-        <Redo2 className="h-4 w-4" />
+      <button type="button" onClick={onRedo} disabled={!canRedo} className="toolbar-icon-btn disabled:opacity-40" title={t('proofread.toolbar.redo')} aria-label={t('proofread.toolbar.redo')}>
+        <Redo2 size={16} />
       </button>
+      {divider}
 
-      <div className="w-px h-5 bg-border-subtle mx-1.5" />
-
-      {/* 搜索替换 */}
-      <div className="relative">
-        <button
-          onClick={() => {
-            const state = !showSearchReplace;
-            closeAllPopovers();
-            setShowSearchReplace(state);
-          }}
-          className={`flex items-center text-xs px-3 py-1.5 rounded-lg transition-colors font-medium border border-transparent cursor-pointer ${
-            showSearchReplace
-              ? 'bg-brand text-white shadow-brand-glow'
-              : 'text-text-secondary hover:text-text-primary hover:bg-surface-overlay'
-          }`}
-        >
-          <Search className="h-3.5 w-3.5 mr-1.5" />
-          {t('proofread.toolbar.searchReplace')}
-        </button>
-        {showSearchReplace && (
-          <div className="absolute top-10 left-0 z-40 bg-surface/95 border border-border-default p-4 rounded-xl shadow-lg w-80 text-xs space-y-3 backdrop-blur-md">
-            <div className="space-y-1.5">
-              <label className="text-text-secondary font-medium">{t('proofread.toolbar.findContent')}</label>
-              <Input
-                type="text"
-                value={searchText}
-                onChange={(e) => setSearchText(e.target.value)}
-                onKeyUp={handleSearch}
-                placeholder={t('proofread.toolbar.findPlaceholder')}
-                className="py-1 px-2.5 text-xs"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-text-secondary font-medium">{t('proofread.toolbar.replaceWith')}</label>
-              <Input
-                type="text"
-                value={replaceText}
-                onChange={(e) => setReplaceText(e.target.value)}
-                placeholder={t('proofread.toolbar.replacePlaceholder')}
-                className="py-1 px-2.5 text-xs"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-text-secondary font-medium">{t('proofread.toolbar.replaceScope')}</label>
-              <Select
-                value={searchTarget}
-                onChange={(e) => setSearchTarget(e.target.value as any)}
-                className="py-1 px-2.5 text-xs"
-              >
-                <option value="both">{t('proofread.toolbar.scopeBoth')}</option>
-                <option value="source">{t('proofread.toolbar.scopeSource')}</option>
-                {shouldShowTranslation && <option value="target">{t('proofread.toolbar.scopeTarget')}</option>}
-              </Select>
-            </div>
-            {matchCount > 0 && <p className="text-xs text-warning font-medium">{t('proofread.toolbar.matchCount').replace('{count}', String(matchCount))}</p>}
-            <div className="flex justify-end gap-2 pt-1">
-              <Button
-                variant="secondary"
-                onClick={handleSearch}
-                size="sm"
-              >
-                {t('proofread.toolbar.find')}
-              </Button>
-              <Button
-                variant="primary"
-                onClick={handleReplace}
-                disabled={matchCount === 0}
-                size="sm"
-              >
-                {t('proofread.toolbar.replaceAll')}
-              </Button>
-            </div>
+      <Tool icon={<Search size={15} />} label={t('proofread.toolbar.searchReplace')} open={tool === 'search'} onToggle={toggle('search')} width="w-80">
+        <Field label={t('proofread.toolbar.findContent')} htmlFor="proofread-find" hint={searchText ? t('proofread.toolbar.matchCount', { count: matchCount }) : undefined}>
+          <div className="flex gap-2">
+            <Input
+              id="proofread-find"
+              autoFocus
+              value={searchText}
+              onChange={(event) => setSearchText(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Enter') goToNextMatch(); }}
+              placeholder={t('proofread.toolbar.findPlaceholder')}
+            />
+            <Button onClick={goToNextMatch} disabled={matchCount === 0}>{t('proofread.toolbar.next')}</Button>
           </div>
+        </Field>
+        <Field label={t('proofread.toolbar.replaceWith')} htmlFor="proofread-replace">
+          <Input
+            id="proofread-replace"
+            value={replaceText}
+            onChange={(event) => setReplaceText(event.target.value)}
+            placeholder={t('proofread.toolbar.replacePlaceholder')}
+          />
+        </Field>
+        {shouldShowTranslation && (
+          <Segmented
+            label={t('proofread.toolbar.replaceScope')}
+            value={searchTarget}
+            onChange={setSearchTarget}
+            options={[
+              { value: 'both', label: t('proofread.toolbar.scopeBoth') },
+              { value: 'source', label: t('proofread.toolbar.scopeSource') },
+              { value: 'target', label: t('proofread.toolbar.scopeTarget') },
+            ]}
+          />
         )}
-      </div>
+        <Button variant="primary" onClick={handleReplace} disabled={matchCount === 0}>{t('proofread.toolbar.replaceAll')}</Button>
+      </Tool>
 
-      {/* 时间轴偏移 */}
-      <div className="relative">
-        <button
-          onClick={() => {
-            const state = !showTimeOffset;
-            closeAllPopovers();
-            setShowTimeOffset(state);
-          }}
-          className={`flex items-center text-xs px-3 py-1.5 rounded-lg transition-colors font-medium border border-transparent cursor-pointer ${
-            showTimeOffset
-              ? 'bg-brand text-white shadow-brand-glow'
-              : 'text-text-secondary hover:text-text-primary hover:bg-surface-overlay'
-          }`}
-        >
-          <Clock className="h-3.5 w-3.5 mr-1.5" />
-          {t('proofread.toolbar.timelineShift')}
-        </button>
-        {showTimeOffset && (
-          <div className="absolute top-10 left-0 z-40 bg-surface/95 border border-border-default p-4 rounded-xl shadow-lg w-72 text-xs space-y-3.5 backdrop-blur-md">
-            <div className="space-y-1.5">
-              <label className="text-text-secondary font-medium">{t('proofread.toolbar.direction')}</label>
-              <div className="flex bg-surface-raised p-0.5 rounded-lg border border-border-subtle">
-                <button
-                  onClick={() => setOffsetDirection('forward')}
-                  className={`flex-1 py-1 rounded-md text-xs font-medium transition-all cursor-pointer ${
-                    offsetDirection === 'forward' ? 'bg-surface text-text-primary shadow-sm border border-border-subtle/50' : 'text-text-tertiary'
-                  }`}
-                >
-                  {t('proofread.toolbar.delay')}
-                </button>
-                <button
-                  onClick={() => setOffsetDirection('backward')}
-                  className={`flex-1 py-1 rounded-md text-xs font-medium transition-all cursor-pointer ${
-                    offsetDirection === 'backward' ? 'bg-surface text-text-primary shadow-sm border border-border-subtle/50' : 'text-text-tertiary'
-                  }`}
-                >
-                  {t('proofread.toolbar.advance')}
-                </button>
-              </div>
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-text-secondary font-medium">{t('proofread.toolbar.offsetSeconds')}</label>
-              <Input
-                type="number"
-                step="0.1"
-                value={timeOffset}
-                onChange={(e) => setTimeOffset(e.target.value)}
-                className="py-1 px-2.5 text-xs text-center font-mono"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-1">
-              <Button
-                variant="primary"
-                onClick={handleTimeOffset}
-                className="w-full"
-                size="sm"
-              >
-                {t('proofread.toolbar.applyAll')}
-              </Button>
-            </div>
+      <Tool icon={<Clock size={15} />} label={t('proofread.toolbar.timelineShift')} open={tool === 'shift'} onToggle={toggle('shift')}>
+        <Segmented
+          label={t('proofread.toolbar.direction')}
+          value={offsetDirection}
+          onChange={setOffsetDirection}
+          options={[
+            { value: 'forward', label: t('proofread.toolbar.delay') },
+            { value: 'backward', label: t('proofread.toolbar.advance') },
+          ]}
+        />
+        <Field label={t('proofread.toolbar.offsetSeconds')} htmlFor="proofread-shift">
+          <Input id="proofread-shift" type="number" min={0} step="0.1" value={timeOffset} onChange={(event) => setTimeOffset(event.target.value)} className="tabular-nums" />
+        </Field>
+        <Button variant="primary" onClick={handleTimeOffset} disabled={!(Number.parseFloat(timeOffset) > 0)}>{t('proofread.toolbar.applyAll')}</Button>
+      </Tool>
+      {divider}
+
+      <Tool icon={<Split size={15} />} label={t('proofread.toolbar.split')} disabled={currentText.length < 2} open={tool === 'split'} onToggle={toggle('split', handleOpenSplit)} width="w-80">
+        <Field label={t('proofread.toolbar.splitPos')} htmlFor="proofread-split">
+          <div className="rounded-[var(--radius-md)] bg-lane px-3 py-2 text-sm leading-6">
+            {currentText.slice(0, splitPosition)}
+            <span className="mx-1 inline-block h-4 w-0.5 translate-y-0.5 rounded bg-brand" aria-hidden="true" />
+            {currentText.slice(splitPosition)}
           </div>
-        )}
-      </div>
+          <input
+            id="proofread-split"
+            type="range"
+            min={1}
+            max={Math.max(1, currentText.length - 1)}
+            value={splitPosition}
+            onChange={(event) => {
+              const position = Number(event.target.value);
+              setSplitPosition(position);
+              setSplitTimePercent(percentAt(position, currentText.length));
+            }}
+            className="w-full accent-[var(--color-brand-strong)]"
+          />
+        </Field>
+        <Field label={t('proofread.toolbar.timeRatio')} htmlFor="proofread-split-time" action={<span className="text-xs tabular-nums text-text-secondary">{splitTimePercent}% / {100 - splitTimePercent}%</span>}>
+          <input
+            id="proofread-split-time"
+            type="range"
+            min={10}
+            max={90}
+            value={splitTimePercent}
+            onChange={(event) => setSplitTimePercent(Number(event.target.value))}
+            className="w-full accent-[var(--color-brand-strong)]"
+          />
+        </Field>
+        <Button variant="primary" onClick={executeSplit}>{t('proofread.toolbar.split')}</Button>
+      </Tool>
 
-      <div className="w-px h-5 bg-border-subtle mx-1.5" />
+      <Tool icon={<Combine size={15} />} label={t('proofread.toolbar.merge')} disabled={subtitles.length < 2} open={tool === 'merge'} onToggle={toggle('merge', handleOpenMergeDialog)}>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={t('proofread.toolbar.startIndex')} htmlFor="proofread-merge-from">
+            <Input id="proofread-merge-from" type="number" min={1} max={Math.max(1, subtitles.length - 1)} value={mergeStartInput} onChange={(event) => setMergeStartInput(event.target.value)} className="tabular-nums" />
+          </Field>
+          <Field label={t('proofread.toolbar.endIndex')} htmlFor="proofread-merge-to">
+            <Input id="proofread-merge-to" type="number" min={2} max={Math.max(2, subtitles.length)} value={mergeEndInput} onChange={(event) => setMergeEndInput(event.target.value)} className="tabular-nums" />
+          </Field>
+        </div>
+        <p className="field-hint">{t('proofread.toolbar.mergeDesc')}</p>
+        <Button variant="primary" onClick={handleMerge}>{t('proofread.toolbar.merge')}</Button>
+      </Tool>
+      {divider}
 
-      {/* 合并 */}
-      <div className="relative">
-        <button
-          onClick={() => {
-            const state = !showMerge;
-            closeAllPopovers();
-            if (!state) {
-              setShowMerge(false);
-            } else {
-              handleOpenMergeDialog();
-            }
-          }}
-          className={`flex items-center text-xs px-3 py-1.5 rounded-lg transition-colors font-medium border border-transparent cursor-pointer ${
-            showMerge
-              ? 'bg-brand text-white shadow-brand-glow'
-              : 'text-text-secondary hover:text-text-primary hover:bg-surface-overlay'
-          }`}
-        >
-          <Combine className="h-3.5 w-3.5 mr-1.5" />
-          {t('proofread.toolbar.merge')}
-        </button>
-        {showMerge && (
-          <div className="absolute top-10 left-0 z-40 bg-surface/95 border border-border-default p-4 rounded-xl shadow-lg w-80 text-xs space-y-3.5 backdrop-blur-md">
-            <div className="p-3 bg-surface-overlay rounded-lg border border-border-subtle text-xs text-text-secondary leading-relaxed">
-              {t('proofread.toolbar.mergeDesc')}
-            </div>
-            <div className="grid grid-cols-2 gap-3.5">
-              <div className="space-y-1.5">
-                <label className="text-text-secondary font-medium">{t('proofread.toolbar.startIndex')}</label>
-                <Input
-                  type="number"
-                  min={1}
-                  max={Math.max(1, subtitles.length - 1)}
-                  value={mergeStartInput}
-                  onChange={(e) => setMergeStartInput(e.target.value)}
-                  className="py-1 px-2.5 text-xs text-center font-mono"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-text-secondary font-medium">{t('proofread.toolbar.endIndex')}</label>
-                <Input
-                  type="number"
-                  min={2}
-                  max={Math.max(2, subtitles.length)}
-                  value={mergeEndInput}
-                  onChange={(e) => setMergeEndInput(e.target.value)}
-                  className="py-1 px-2.5 text-xs text-center font-mono"
-                />
-              </div>
-            </div>
-            <Button
-              variant="primary"
-              onClick={handleMerge}
-              className="w-full"
-              size="sm"
-            >
-              {t('proofread.toolbar.merge')}
-            </Button>
-          </div>
-        )}
-      </div>
-
-      {/* 拆分 */}
-      <div className="relative">
-        <button
-          onClick={() => {
-            const state = !showSplit;
-            closeAllPopovers();
-            if (!state) {
-              setShowSplit(false);
-            } else {
-              handleOpenSplit();
-            }
-          }}
-          disabled={currentSubtitleIndex < 0}
-          className={`flex items-center text-xs px-3 py-1.5 rounded-lg transition-colors font-medium border border-transparent disabled:opacity-40 cursor-pointer ${
-            showSplit
-              ? 'bg-brand text-white shadow-brand-glow'
-              : 'text-text-secondary hover:text-text-primary hover:bg-surface-overlay'
-          }`}
-        >
-          <Split className="h-3.5 w-3.5 mr-1.5" />
-          {t('proofread.toolbar.split')}
-        </button>
-        {showSplit && (
-          <div className="absolute top-10 left-0 z-40 bg-surface/95 border border-border-default p-4 rounded-xl shadow-lg w-80 text-xs space-y-3.5 backdrop-blur-md">
-            <div className="space-y-1.5">
-              <label className="text-text-secondary font-medium">{t('proofread.toolbar.splitPos')}</label>
-              <Input
-                type="number"
-                min={1}
-                max={(subtitles[currentSubtitleIndex]?.sourceContent || '').length - 1}
-                value={splitPosition}
-                onChange={(e) => setSplitPosition(parseInt(e.target.value) || 1)}
-                className="py-1 px-2.5 text-xs font-mono"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-text-secondary font-medium flex justify-between">
-                <span>{t('proofread.toolbar.timeRatio')}</span>
-                <span className="text-brand font-mono font-bold">{splitTimePercent}% : {100 - splitTimePercent}%</span>
-              </label>
-              <input
-                type="range"
-                min={10}
-                max={90}
-                value={splitTimePercent}
-                onChange={(e) => setSplitTimePercent(parseInt(e.target.value))}
-                className="w-full h-1.5 bg-surface-raised border border-border-subtle rounded-lg appearance-none cursor-pointer accent-brand"
-              />
-            </div>
-            <Button
-              variant="primary"
-              onClick={executeSplit}
-              className="w-full"
-              size="sm"
-            >
-              {t('proofread.toolbar.split')}
-            </Button>
-          </div>
-        )}
-      </div>
-
-      <div className="w-px h-5 bg-border-subtle mx-1.5" />
-
-      {/* AI 优化 (单条) */}
-      <div className="relative">
-        <button
-          onClick={() => {
-            const state = !showAiOptimize;
-            closeAllPopovers();
-            if (!state) {
-              setShowAiOptimize(false);
-            } else {
-              handleOpenAiOptimize();
-            }
-          }}
-          disabled={currentSubtitleIndex < 0}
-          className={`flex items-center text-xs px-3 py-1.5 rounded-lg transition-colors font-medium border border-transparent disabled:opacity-40 cursor-pointer ${
-            showAiOptimize
-              ? 'bg-brand text-white shadow-brand-glow'
-              : 'text-text-secondary hover:text-text-primary hover:bg-surface-overlay'
-          }`}
-        >
-          <Wand2 className="h-3.5 w-3.5 mr-1.5" />
-          {t('proofread.toolbar.aiOptimize')}
-        </button>
-        {showAiOptimize && (
-          <div className="absolute top-10 left-0 z-40 bg-surface/95 border border-border-default p-4 rounded-xl shadow-lg w-[360px] text-xs space-y-3.5 backdrop-blur-md">
-            <div className="space-y-1.5">
-              <label className="text-text-secondary font-medium">{t('proofread.toolbar.selectAiService')}</label>
-              {aiProviders.length === 0 ? (
-                <div className="p-2 border border-border-subtle text-xs text-text-tertiary italic rounded bg-surface-overlay">
-                  {t('proofread.toolbar.toastNoServiceInSettings')}
-                </div>
-              ) : (
-                <Select
-                  value={selectedProviderId}
-                  onChange={(e) => setSelectedProviderId(e.target.value)}
-                  className="py-1 px-2.5 text-xs"
-                >
-                  {aiProviders.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
+      {shouldShowTranslation && (
+          <Tool icon={<WandSparkles size={15} />} label={t('proofread.toolbar.polish')} disabled={!current} open={tool === 'polish'} onToggle={toggle('polish', handleOpenAiOptimize)} width="w-[340px]">
+            {aiProviders.length === 0 ? (
+              <Notice tone="warning">{t('proofread.toolbar.toastNoServiceInSettings')}</Notice>
+            ) : (
+              <Field label={t('proofread.toolbar.selectAiService')} htmlFor="proofread-polish-provider">
+                <Select id="proofread-polish-provider" value={selectedProviderId} onChange={(event) => setSelectedProviderId(event.target.value)}>
+                  {aiProviders.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}
                 </Select>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex justify-between items-center">
-                <label className="text-text-secondary font-medium">{t('proofread.toolbar.customPrompt')}</label>
-                <button
-                  onClick={() => setShowCustomPrompt(!showCustomPrompt)}
-                  className="text-xs text-brand hover:underline cursor-pointer"
-                >
-                  {showCustomPrompt ? t('proofread.toolbar.hideCustom') : t('proofread.toolbar.showCustom')}
-                </button>
-              </div>
-              {showCustomPrompt && (
-                <Textarea
-                  value={customPrompt}
-                  onChange={(e) => handlePromptChange(e.target.value)}
-                  className="font-mono text-xs min-h-[120px] py-1.5 px-2.5"
-                />
-              )}
-            </div>
-
-            <div className="flex gap-2">
-              <Button
-                variant="primary"
-                onClick={handleAiOptimize}
-                disabled={aiOptimizing || aiProviders.length === 0}
-                className="w-full"
-                size="sm"
-              >
-                {aiOptimizing ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    {t('proofread.toolbar.optimizing')}
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-3.5 w-3.5" />
-                    {t('proofread.toolbar.startOptimize')}
-                  </>
-                )}
-              </Button>
-            </div>
-
-            {optimizedText && (
-              <div className="space-y-1.5 border-t border-border-subtle pt-3">
-                <label className="text-success font-semibold flex items-center gap-1">
-                  <span>{t('proofread.toolbar.aiSuggestion')}</span>
-                </label>
-                <div className="p-2.5 bg-brand-subtle border border-brand/10 rounded-lg text-brand-text break-words leading-relaxed">
-                  {optimizedText}
-                </div>
-                <Button
-                  variant="primary"
-                  onClick={handleAcceptOptimization}
-                  className="w-full"
-                  size="sm"
-                >
-                  {t('proofread.toolbar.applySuggestion')}
-                </Button>
-              </div>
+              </Field>
             )}
-          </div>
-        )}
-      </div>
+            <Field
+              label={t('proofread.toolbar.customPrompt')}
+              action={
+                <button type="button" onClick={() => setShowCustomPrompt(!showCustomPrompt)} aria-expanded={showCustomPrompt} className="text-link text-xs">
+                  {t(showCustomPrompt ? 'proofread.toolbar.hideCustom' : 'proofread.toolbar.showCustom')}
+                </button>
+              }
+            >
+              {showCustomPrompt && <Textarea value={customPrompt} onChange={(event) => handlePromptChange(event.target.value)} rows={7} aria-label={t('proofread.toolbar.customPrompt')} className="text-xs" />}
+            </Field>
+            {optimizedText && (
+              <Field label={t('proofread.toolbar.aiSuggestion')}>
+                <p className="rounded-[var(--radius-md)] bg-lane px-3 py-2 text-sm leading-6">{optimizedText}</p>
+              </Field>
+            )}
+            <div className="flex gap-2">
+              <Button variant={optimizedText ? 'secondary' : 'primary'} onClick={() => void handleAiOptimize()} disabled={aiOptimizing || aiProviders.length === 0} className="flex-1">
+                {aiOptimizing ? <LoaderCircle size={14} className="animate-spin" /> : <Sparkles size={14} />}
+                {t(aiOptimizing ? 'proofread.toolbar.optimizing' : optimizedText ? 'proofread.toolbar.retryOptimize' : 'proofread.toolbar.startOptimize')}
+              </Button>
+              {optimizedText && <Button variant="primary" onClick={handleAcceptOptimization} className="flex-1">{t('proofread.toolbar.applySuggestion')}</Button>}
+            </div>
+            <button type="button" onClick={() => { setTool(null); setShowBatchOptimize(true); }} className="text-link self-start text-[13px]">
+              {t('proofread.toolbar.fullAiOptimize')}
+            </button>
+          </Tool>
+      )}
 
-      {/* 批量 AI 优化 */}
-      <button
-        onClick={() => setShowBatchOptimize(true)}
-        className="flex items-center text-xs px-3 py-1.5 rounded-lg transition-colors font-medium border border-transparent text-text-secondary hover:text-text-primary hover:bg-surface-overlay cursor-pointer"
-      >
-        <Sparkles className="h-3.5 w-3.5 mr-1.5 text-brand" />
-        {t('proofread.toolbar.fullAiOptimize')}
-      </button>
+      {onConvert && (
+        <ActionMenu
+          label={t('proofread.editor.openccConvert')}
+          variant="ghost"
+          align="left"
+          className="px-2!"
+          items={([['s2t', 'openccS2t'], ['t2s', 'openccT2s'], ['s2twp', 'openccS2twp'], ['s2hk', 'openccS2hk']] as const).map(([config, label]) => ({
+            label: t(`proofread.editor.${label}`),
+            action: () => onConvert(config),
+          }))}
+        >
+          <Languages size={15} />
+          <span className="tool-label">{t('proofread.editor.openccConvert')}</span>
+        </ActionMenu>
+      )}
 
-      {/* 批量 AI 优化对话框 */}
       <BatchAiOptimizeDialog
         open={showBatchOptimize}
         onOpenChange={setShowBatchOptimize}
         subtitles={subtitles}
         onApplyOptimizations={handleApplyBatchOptimizations}
-        shouldShowTranslation={shouldShowTranslation}
       />
     </div>
   );

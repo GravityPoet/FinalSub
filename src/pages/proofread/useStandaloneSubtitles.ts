@@ -9,12 +9,9 @@ import { readTextFilePath, writeTextFilePath, saveProofreadFiles } from '../../l
 import {
   detectSubtitleFormat,
   parseSubtitleEntries,
-  convertSubtitleContentForPlayer,
   serializeSubtitleEntries,
 } from './subtitleFormats';
-import { pathShim } from './subtitleDetector';
-
-import { useToast } from './Toast';
+import { useToast } from '../../components/ui/Toast';
 import { useI18n } from '../../lib/i18n';
 
 export interface Subtitle {
@@ -46,20 +43,6 @@ export function isSubtitleDraft(value: unknown): value is SubtitleDraft {
 }
 const copyCues = (cues: Subtitle[]) => cues.map((cue) => ({ ...cue, content: [...cue.content] }));
 
-export interface SubtitleStats {
-  total: number;
-  withTranslation: number;
-  percent: number;
-}
-
-export interface PlayerSubtitleTrack {
-  kind: string;
-  src: string;
-  srcLang: string;
-  label: string;
-  default?: boolean;
-}
-
 interface StandaloneSubtitlesConfig {
   draft?: SubtitleDraft;
   reviewSourceContent?: string;
@@ -67,10 +50,6 @@ interface StandaloneSubtitlesConfig {
   videoPath?: string;
   sourceSubtitlePath?: string;
   targetSubtitlePath?: string;
-  sourceLanguage?: string;
-  targetLanguage?: string;
-  finalTargetSubtitlePath?: string;
-  translateContent?: string;
 }
 
 const TRANSLATION_FAILURE_MARKER = '[翻译失败：';
@@ -106,11 +85,6 @@ export const useStandaloneSubtitles = (
   const [mergedSubtitles, setMergedSubtitles] = useState<Subtitle[]>([]);
   const [videoPath, setVideoPath] = useState<string>('');
   const [currentSubtitleIndex, setCurrentSubtitleIndex] = useState(-1);
-  const [videoInfo, setVideoInfo] = useState({ fileName: '', extension: '' });
-  const [hasTranslationFile, setHasTranslationFile] = useState(false);
-  const [subtitleTracksForPlayer, setSubtitleTracksForPlayer] = useState<
-    PlayerSubtitleTrack[]
-  >([]);
   const [isLoading, setIsLoading] = useState(Boolean(isOpen && config.sourceSubtitlePath));
   const [saveBackups, setSaveBackups] = useState<string[]>(config.draft?.backups ?? []);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -151,7 +125,7 @@ export const useStandaloneSubtitles = (
     const format = detectSubtitleFormat(filePath);
     const entries = parseSubtitleEntries(content, format);
     if (content.trim() !== '' && entries.length === 0) {
-      throw new Error(`No valid subtitle entries found in ${filePath}`);
+      throw new Error(t('proofread.standalone.noEntries', { path: filePath }));
     }
     return entries.map((e) => {
       const { start, end } = parseTimeRange(e.startEndTime);
@@ -166,38 +140,6 @@ export const useStandaloneSubtitles = (
         endTimeInSeconds: end,
       };
     });
-  };
-
-  // 创建播放器字幕轨道（VTT blob URL）
-  const createPlayerTrack = async (
-    srtPath: string | undefined,
-    language: string | undefined,
-    isDefault?: boolean,
-    layout: 'auto' | 'source' | 'target' | 'bilingual' = 'auto',
-  ): Promise<PlayerSubtitleTrack | null> => {
-    if (!srtPath) return null;
-    try {
-      const content = await readContent(srtPath);
-      const fromFormat = detectSubtitleFormat(srtPath);
-      const vttContent = convertSubtitleContentForPlayer(
-        content,
-        fromFormat,
-        srtPath,
-        layout,
-      );
-      const vttBlob = new Blob([vttContent], { type: 'text/vtt' });
-      const vttUrl = URL.createObjectURL(vttBlob);
-      return {
-        kind: 'subtitles',
-        src: vttUrl,
-        srcLang: language || 'und',
-        label: language ? `(${language})` : '字幕',
-        default: isDefault,
-      };
-    } catch (error) {
-      console.error(`Failed to convert subtitle to VTT:`, error);
-      return null;
-    }
   };
 
   // 加载文件
@@ -218,34 +160,14 @@ export const useStandaloneSubtitles = (
         setVideoPath(config.videoPath);
       }
 
-      const playerTracks: PlayerSubtitleTrack[] = [];
-
       // 读取源字幕
       const sourceSubtitles = await readSubtitleFile(config.sourceSubtitlePath);
-      const sourceTrack = await createPlayerTrack(
-        config.sourceSubtitlePath,
-        config.sourceLanguage,
-        !shouldShowTranslation,
-        'auto',
-      );
-      if (sourceTrack) playerTracks.push(sourceTrack);
 
       // 读取翻译字幕
       let translatedSubtitles: Subtitle[] = [];
       if (config.targetSubtitlePath) {
         translatedSubtitles = await readSubtitleFile(config.targetSubtitlePath);
-        setHasTranslationFile(translatedSubtitles.length > 0);
-
-        const track = await createPlayerTrack(
-          config.targetSubtitlePath,
-          config.targetLanguage,
-          true,
-          'target',
-        );
-        if (track) playerTracks.push(track);
       }
-
-      setSubtitleTracksForPlayer(playerTracks);
 
       // 合并字幕
       const translatedMap = new Map();
@@ -297,30 +219,7 @@ export const useStandaloneSubtitles = (
     if (isOpen && config.sourceSubtitlePath) {
       loadFiles();
     }
-
-    return () => {
-      subtitleTracksForPlayer.forEach((track) => {
-        if (track.src && track.src.startsWith('blob:')) {
-          URL.revokeObjectURL(track.src);
-        }
-      });
-    };
   }, [isOpen, config.sourceSubtitlePath, config.targetSubtitlePath]);
-
-  // 更新视频信息
-  useEffect(() => {
-    if (videoPath) {
-      const fileName = pathShim.basename(videoPath, pathShim.extname(videoPath));
-      const extension = pathShim.extname(videoPath).replace('.', '');
-      setVideoInfo({ fileName, extension });
-    } else if (config.sourceSubtitlePath) {
-      const fileName = pathShim.basename(
-        config.sourceSubtitlePath,
-        pathShim.extname(config.sourceSubtitlePath),
-      );
-      setVideoInfo({ fileName, extension: '' });
-    }
-  }, [videoPath, config.sourceSubtitlePath]);
 
   // 更新字幕内容（带失焦记录支持）
   const handleSubtitleChange = (
@@ -363,7 +262,7 @@ export const useStandaloneSubtitles = (
         ...(shouldShowTranslation ? [{ path: config.targetSubtitlePath, kind: 'onlyTranslate' }] : []),
       ].filter((entry): entry is { path: string; kind: string } => Boolean(entry.path)).map(({ path, kind }) => {
         const template = originalContents.current.get(path);
-        if (template === undefined) throw new Error('Original subtitle snapshot is missing. Export a new file instead.');
+        if (template === undefined) throw new Error(t('proofread.standalone.snapshotMissing'));
         const document = (cues: Subtitle[]) => editSubtitleDocument(template, detectSubtitleFormat(path), cues.map((sub) => ({
           id: sub.id, originalId: kind === 'source' ? sub.originalId : sub.targetOriginalId,
           startEndTime: sub.startEndTime, text: buildText(sub, kind),
@@ -375,8 +274,7 @@ export const useStandaloneSubtitles = (
       const backups = await saveProofreadFiles(edits);
       if (backups.length) setSaveBackups(backups);
       const currentSaved = markSaved();
-      if (backups.length) showToast('info', t('proofread.standalone.saveBackups', { paths: backups.join(' · ') }));
-      showToast('success', t('proofread.standalone.saveSuccess'));
+      showToast('success', t(backups.length ? 'proofread.standalone.saveBackups' : 'proofread.standalone.saveSuccess'));
       return currentSaved;
     } catch (error) {
       console.error('Error saving subtitles:', error);
@@ -426,24 +324,6 @@ export const useStandaloneSubtitles = (
     }
   };
 
-  // 字幕统计
-  const getSubtitleStats = (): SubtitleStats => {
-    const total = mergedSubtitles.length;
-    const withTranslation = shouldShowTranslation
-      ? mergedSubtitles.filter(
-          (sub) =>
-            sub.targetContent &&
-            sub.targetContent.trim() !== '' &&
-            !sub.targetContent.trim().startsWith(TRANSLATION_FAILURE_MARKER),
-        ).length
-      : 0;
-    const percent =
-      total > 0 && shouldShowTranslation
-        ? Math.round((withTranslation / total) * 100)
-        : 0;
-    return { total, withTranslation, percent };
-  };
-
   // 检查翻译是否失败
   const isTranslationFailed = (subtitle: Subtitle): boolean => {
     if (!shouldShowTranslation) return false;
@@ -454,43 +334,6 @@ export const useStandaloneSubtitles = (
         subtitle.targetContent.trim() === '' ||
         subtitle.targetContent.trim().startsWith(TRANSLATION_FAILURE_MARKER))
     );
-  };
-
-  // 获取翻译失败的索引
-  const getFailedTranslationIndices = (): number[] => {
-    if (!shouldShowTranslation) return [];
-    return mergedSubtitles
-      .map((subtitle, index) => (isTranslationFailed(subtitle) ? index : -1))
-      .filter((index) => index !== -1);
-  };
-
-  // 导航到下一条失败的翻译
-  const goToNextFailedTranslation = (): void => {
-    const failedIndices = getFailedTranslationIndices();
-    if (failedIndices.length === 0) return;
-    const nextIndex = failedIndices.find(
-      (index) => index > currentSubtitleIndex,
-    );
-    if (nextIndex !== undefined) {
-      setCurrentSubtitleIndex(nextIndex);
-    } else {
-      setCurrentSubtitleIndex(failedIndices[0]);
-    }
-  };
-
-  // 导航到上一条失败的翻译
-  const goToPreviousFailedTranslation = (): void => {
-    const failedIndices = getFailedTranslationIndices();
-    if (failedIndices.length === 0) return;
-    const previousIndex = failedIndices
-      .slice()
-      .reverse()
-      .find((index) => index < currentSubtitleIndex);
-    if (previousIndex !== undefined) {
-      setCurrentSubtitleIndex(previousIndex);
-    } else {
-      setCurrentSubtitleIndex(failedIndices[failedIndices.length - 1]);
-    }
   };
 
   // 保存到历史记录（用于撤销/重做）
@@ -691,26 +534,18 @@ export const useStandaloneSubtitles = (
 
   return {
     mergedSubtitles,
-    setMergedSubtitles,
     updateSubtitles,
     videoPath,
     currentSubtitleIndex,
     setCurrentSubtitleIndex,
-    videoInfo,
-    hasTranslationFile,
     shouldShowTranslation,
-    subtitleTracksForPlayer,
     isLoading,
     loadError,
     retryLoad: loadFiles,
     handleSubtitleChange,
     handleSave,
     handleExport,
-    getSubtitleStats,
     isTranslationFailed,
-    getFailedTranslationIndices,
-    goToNextFailedTranslation,
-    goToPreviousFailedTranslation,
     handleUndo,
     handleRedo,
     canUndo,

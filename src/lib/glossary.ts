@@ -6,12 +6,6 @@ export interface GlossaryImportEntry {
   note: string;
 }
 
-export interface GlossaryConflict {
-  source: string;
-  keptGlossary: string;
-  ignoredGlossary: string;
-}
-
 export function createGlossaryId(prefix: "glossary" | "entry"): string {
   const uuid = typeof crypto !== "undefined" && "randomUUID" in crypto
     ? crypto.randomUUID()
@@ -50,27 +44,22 @@ export function glossarySourceKey(source: string): string {
   }).join("").toLowerCase();
 }
 
-export function findGlossaryConflicts(glossaries: TranslationGlossary[]): GlossaryConflict[] {
-  const first = new Map<string, { source: string; glossary: string }>();
-  const conflicts: GlossaryConflict[] = [];
+/** 这张表里哪些词不会生效：键是词条 id，值是已经抢先给出译法的那张表的名字。 */
+export function overriddenEntries(glossaries: TranslationGlossary[], glossaryId: string): Map<string, string> {
+  const kept = new Map<string, string>();
+  const overridden = new Map<string, string>();
   for (const glossary of normalizeGlossaryOrder(glossaries)) {
     if (!glossary.enabled) continue;
     for (const entry of glossary.entries) {
       const key = glossarySourceKey(entry.source);
       if (!key) continue;
-      const kept = first.get(key);
-      if (kept) {
-        conflicts.push({
-          source: entry.source,
-          keptGlossary: kept.glossary,
-          ignoredGlossary: glossary.name,
-        });
-      } else {
-        first.set(key, { source: entry.source, glossary: glossary.name });
-      }
+      const winner = kept.get(key);
+      if (winner === undefined) kept.set(key, glossary.name);
+      else if (glossary.id === glossaryId) overridden.set(entry.id, winner);
     }
+    if (glossary.id === glossaryId) break;
   }
-  return conflicts;
+  return overridden;
 }
 
 function parseCsv(content: string): string[][] {

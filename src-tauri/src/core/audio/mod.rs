@@ -109,6 +109,12 @@ pub struct BurnInStyleOptions {
 // Netflix timed-text guidance is expressed relative to the video canvas
 // (roughly 42 characters per line and two lines maximum), so the generated
 // ASS uses a 1280x720 reference canvas instead of libass's 384x288 fallback.
+/// libass 的整块底框：用 BackColour 画底，Shadow 当四周留白，文字描边照常。
+/// 样式 3 的底框取自描边，描边为 0 时什么都画不出来。
+const BOX_BORDER_STYLE: u8 = 4;
+/// 单语按 libass 默认的 384x288 画布，双语按自写的 1280x720 画布。
+const BOX_PADDING: f32 = 4.0;
+const BILINGUAL_BOX_PADDING: f32 = 5.0;
 const BILINGUAL_PLAY_RES_X: u32 = 1280;
 const BILINGUAL_PLAY_RES_Y: u32 = 720;
 const BILINGUAL_LATIN_MAX_LINE_CHARS: usize = 42;
@@ -652,16 +658,14 @@ pub fn serialize_bilingual_ass(track: &SubtitleTrack, style: &BurnInStyleOptions
     let outline = ass_safe_color(style.outline_color.as_deref(), "&H00000000");
     let background = ass_safe_color(style.background_color.as_deref(), "&H80000000");
     let outline_width = style.outline_width.unwrap_or(2.0).clamp(0.0, 10.0);
-    let shadow = style.shadow.unwrap_or(0.0).clamp(0.0, 20.0);
-    let border_style = if style.opaque_background.unwrap_or(false) {
-        3
+    let (border_style, back_colour, shadow) = if style.opaque_background.unwrap_or(false) {
+        (BOX_BORDER_STYLE, background, BILINGUAL_BOX_PADDING)
     } else {
-        1
-    };
-    let back_colour = if border_style == 3 {
-        background
-    } else {
-        "&H00000000".into()
+        (
+            1,
+            "&H00000000".into(),
+            style.shadow.unwrap_or(0.0).clamp(0.0, 20.0),
+        )
     };
     let margin = style.margin_v.unwrap_or(30).min(BILINGUAL_PLAY_RES_Y / 2);
     let line_height = ((font_size as f32 * 1.25).round() as u32).max(font_size.saturating_add(4));
@@ -727,6 +731,87 @@ fn subtitle_format_for_path(path: &Path) -> &'static str {
     }
 }
 
+/// 读入要渲染的字幕，并判断是否按双语排版；认不出时间轴时返回 `None`。
+async fn read_render_track(subtitle_path: &Path) -> Result<Option<(SubtitleTrack, bool)>, String> {
+    let metadata = tokio::fs::metadata(subtitle_path)
+        .await
+        .map_err(|error| format!("无法读取字幕文件信息：{error}"))?;
+    if metadata.len() > MAX_SUBTITLE_FILE_BYTES {
+        return Err(format!(
+            "字幕文件超过 {} MB，无法准备渲染",
+            MAX_SUBTITLE_FILE_BYTES / (1024 * 1024)
+        ));
+    }
+    let content = tokio::fs::read_to_string(subtitle_path)
+        .await
+        .map_err(|error| format!("无法读取字幕文件：{error}"))?;
+    let Ok(track) = SubtitleTrack::from_format(&content, subtitle_format_for_path(subtitle_path))
+    else {
+        return Ok(None);
+    };
+    let filename_marked = subtitle_path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(|stem| {
+            let lower = stem.to_ascii_lowercase();
+            lower.contains("bilingual") || stem.contains("双语")
+        })
+        .unwrap_or(false);
+    let bilingual = looks_like_bilingual_track(&track, filename_marked);
+    Ok(Some((track, bilingual)))
+}
+
+/// 成片会画出来的一句字幕：`lines` 的每一项是一种语言，双语时有两项。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RenderedCue {
+    pub start_ms: u64,
+    pub end_ms: u64,
+    pub lines: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RenderedSubtitle {
+    pub bilingual: bool,
+    pub cues: Vec<RenderedCue>,
+}
+
+/// 给合成页的画面预览用：断行、分段和双语判断都走成片渲染的同一套规则。
+pub async fn rendered_subtitle(subtitle_path: &Path) -> Result<RenderedSubtitle, String> {
+    let (track, bilingual) = read_render_track(subtitle_path)
+        .await?
+        .ok_or("字幕文件里没有能识别的时间轴")?;
+    // ASS 自带排版，成片直接交给 FFmpeg，不走双语重排。
+    let bilingual = bilingual && subtitle_format_for_path(subtitle_path) != "ass";
+    let cues = if bilingual {
+        let track_is_bilingual = looks_like_bilingual_track(&track, false);
+        coalesce_split_word_cues(&track)
+            .cues
+            .iter()
+            .flat_map(|cue| bilingual_render_segments(cue, track_is_bilingual))
+            .map(|segment| RenderedCue {
+                start_ms: segment.start_ms,
+                end_ms: segment.end_ms,
+                lines: [segment.first_lines, segment.second_lines]
+                    .into_iter()
+                    .filter(|lines| !lines.is_empty())
+                    .map(|lines| lines.join("\n"))
+                    .collect(),
+            })
+            .collect()
+    } else {
+        track
+            .cues
+            .into_iter()
+            .map(|cue| RenderedCue {
+                start_ms: cue.start_ms,
+                end_ms: cue.end_ms,
+                lines: vec![cue.text],
+            })
+            .collect()
+    };
+    Ok(RenderedSubtitle { bilingual, cues })
+}
+
 /// Prepare a subtitle path for deterministic rendering. Plain/non-bilingual
 /// files are returned untouched; bilingual SRT/VTT/LRC files receive a unique
 /// temporary ASS sidecar that is deleted when the returned guard is dropped.
@@ -747,44 +832,14 @@ pub async fn prepare_subtitle_for_render(
         });
     }
 
-    let metadata = tokio::fs::metadata(subtitle_path)
-        .await
-        .map_err(|error| format!("无法读取字幕文件信息：{error}"))?;
-    if metadata.len() > MAX_SUBTITLE_FILE_BYTES {
-        return Err(format!(
-            "字幕文件超过 {} MB，无法准备渲染",
-            MAX_SUBTITLE_FILE_BYTES / (1024 * 1024)
-        ));
-    }
-    let content = tokio::fs::read_to_string(subtitle_path)
-        .await
-        .map_err(|error| format!("无法读取字幕文件：{error}"))?;
-    let track = match SubtitleTrack::from_format(&content, subtitle_format_for_path(subtitle_path))
-    {
-        Ok(track) => track,
-        Err(_) => {
-            // Keep the existing FFmpeg error/reporting path for malformed
-            // external subtitle files instead of changing import semantics.
-            return Ok(PreparedSubtitle {
-                path: subtitle_path.to_path_buf(),
-                cleanup_path: None,
-            });
-        }
-    };
-    let filename_marked = subtitle_path
-        .file_stem()
-        .and_then(|stem| stem.to_str())
-        .map(|stem| {
-            let lower = stem.to_ascii_lowercase();
-            lower.contains("bilingual") || stem.contains("双语")
-        })
-        .unwrap_or(false);
-    if !looks_like_bilingual_track(&track, filename_marked) {
+    // Keep the existing FFmpeg error/reporting path for malformed external
+    // subtitle files instead of changing import semantics.
+    let Some((track, true)) = read_render_track(subtitle_path).await? else {
         return Ok(PreparedSubtitle {
             path: subtitle_path.to_path_buf(),
             cleanup_path: None,
         });
-    }
+    };
 
     tokio::fs::create_dir_all(temp_dir)
         .await
@@ -1528,6 +1583,12 @@ fn push_audio_metadata(
 }
 
 fn subtitles_filter(subtitle_path: &str, style: &BurnInStyleOptions) -> String {
+    let boxed = style.opaque_background.unwrap_or(false);
+    let shadow = if boxed {
+        BOX_PADDING
+    } else {
+        style.shadow.unwrap_or(0.0)
+    };
     let mut fields = vec![
         format!("FontSize={}", style.font_size.unwrap_or(24)),
         format!(
@@ -1539,7 +1600,7 @@ fn subtitles_filter(subtitle_path: &str, style: &BurnInStyleOptions) -> String {
             style.outline_color.as_deref().unwrap_or("&H00000000")
         ),
         format!("Outline={}", style.outline_width.unwrap_or(2.0)),
-        format!("Shadow={}", style.shadow.unwrap_or(0.0)),
+        format!("Shadow={shadow}"),
         format!(
             "Alignment={}",
             ffmpeg_force_style_alignment(style.alignment.unwrap_or(2))
@@ -1553,8 +1614,8 @@ fn subtitles_filter(subtitle_path: &str, style: &BurnInStyleOptions) -> String {
     {
         fields.push(format!("FontName={}", font_name.trim()));
     }
-    if style.opaque_background.unwrap_or(false) {
-        fields.push("BorderStyle=3".into());
+    if boxed {
+        fields.push(format!("BorderStyle={BOX_BORDER_STYLE}"));
         fields.push(format!(
             "BackColour={}",
             style.background_color.as_deref().unwrap_or("&H80000000")
@@ -1693,6 +1754,32 @@ mod tests {
     }
 
     #[test]
+    fn boxed_subtitles_draw_a_real_background_even_without_outline() {
+        let boxed = subtitles_filter(
+            "/tmp/demo.srt",
+            &BurnInStyleOptions {
+                opaque_background: Some(true),
+                background_color: Some("&H66000000".into()),
+                outline_width: Some(0.0),
+                shadow: Some(1.5),
+                ..Default::default()
+            },
+        );
+        assert!(boxed.contains("BorderStyle=4"));
+        assert!(boxed.contains("BackColour=&H66000000"));
+        assert!(boxed.contains("Shadow=4,"));
+        let plain = subtitles_filter(
+            "/tmp/demo.srt",
+            &BurnInStyleOptions {
+                shadow: Some(1.5),
+                ..Default::default()
+            },
+        );
+        assert!(plain.contains("Shadow=1.5,"));
+        assert!(!plain.contains("BorderStyle"));
+    }
+
+    #[test]
     fn bilingual_ass_uses_netflix_reference_layout_without_legacy_scale() {
         let track = SubtitleTrack::from_srt(
             "1\n00:00:00,000 --> 00:00:03,000\nAI is useful.\nAI 很实用。\n\n",
@@ -1731,7 +1818,7 @@ mod tests {
             },
         );
         assert!(ass.contains("Style: Bilingual,PingFang SC,32,"));
-        assert!(ass.contains(",0,0,0,0,100,100,0,0,3,2.00,0.00,8,"));
+        assert!(ass.contains(",0,0,0,0,100,100,0,0,4,2.00,5.00,8,"));
         assert!(ass.contains("\\fs32"));
         assert!(!ass.contains("\\fs120"));
     }
@@ -1913,6 +2000,38 @@ mod tests {
         let ass = serialize_bilingual_ass(&track, &BurnInStyleOptions::default());
         assert!(!ass.contains("{\\fs200}"));
         assert!(ass.contains("｛／fs200｝"));
+    }
+
+    #[tokio::test]
+    async fn preview_lines_follow_the_same_rules_as_the_rendered_video() {
+        let fixture = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = fixture.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let long = "This sentence is deliberately long enough that the renderer has to split it into two events";
+        let bilingual = write(
+            "talk.srt",
+            &format!("1\n00:00:01,000 --> 00:00:03,000\nHello\n你好\n\n2\n00:00:04,000 --> 00:00:10,000\n{long}\n这一句长到必须拆开\n\n"),
+        );
+        let preview = rendered_subtitle(&bilingual).await.unwrap();
+        assert!(preview.bilingual);
+        assert_eq!(preview.cues[0].lines, ["Hello", "你好"]);
+        assert!(preview.cues.len() > 2, "长句应当和成片一样拆成多段");
+        let track = SubtitleTrack::from_srt(&std::fs::read_to_string(&bilingual).unwrap()).unwrap();
+        let ass = serialize_bilingual_ass(&track, &BurnInStyleOptions::default());
+        for line in preview.cues.iter().flat_map(|cue| &cue.lines) {
+            assert!(ass.contains(line.as_str()), "成片里没有这一行：{line}");
+        }
+
+        let single = write(
+            "single.srt",
+            "1\n00:00:01,000 --> 00:00:03,000\n第一行\n第二行\n\n",
+        );
+        let preview = rendered_subtitle(&single).await.unwrap();
+        assert!(!preview.bilingual);
+        assert_eq!(preview.cues[0].lines, ["第一行\n第二行"]);
     }
 
     #[tokio::test]

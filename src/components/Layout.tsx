@@ -1,28 +1,19 @@
-import { useWorkspaceCloseFlush } from "../lib/workspaceDraft";
-import { lazy, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Outlet, Link, useLocation } from "react-router-dom";
-import {
-  AudioLines,
-  Bot,
-  Edit3,
-  FileVideo2,
-  Film,
-  Languages,
-  ListTodo,
-  Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
-  ScrollText,
-  Settings,
-  Sun,
-  UserRound,
-  Wrench,
-  X,
-} from "lucide-react";
-import { useI18n } from "../lib/i18n";
+import { Link, Outlet, useLocation } from "react-router-dom";
+import { Ellipsis, Moon, PanelLeft, Search, Sun, X } from "lucide-react";
+import { useI18n, type TranslationKey } from "../lib/i18n";
+import { awaitsDubbingReview, awaitsSubtitleReview } from "../lib/stages";
+import { TaskFeedProvider, useTaskFeed } from "../lib/taskFeed";
+import { revealWindow } from "../lib/tauri";
 import { useTheme } from "../lib/theme";
-import { ActivityCenter, CommandPalette, WorkspaceOverlays } from "./WorkspaceOverlays";
+import { useGlassLens } from "../lib/useGlassLens";
+import { useOverlayTitlebar } from "../lib/useOverlayTitlebar";
+import { useWorkspaceCloseFlush } from "../lib/workspaceDraft";
+import { LightField } from "./LightField";
+import { ToolbarSlotsContext, type ToolbarSlots } from "./PageToolbar";
+import { ToastProvider } from "./ui/Toast";
+import { ActivityCenter, CommandPalette, MOD_KEY, destinations, type Destination } from "./WorkspaceOverlays";
 import brandIcon from "../../src-tauri/icons/icon.png";
 
 const HomePage = lazy(() => import("../pages/HomePage"));
@@ -30,6 +21,7 @@ const DubbingPage = lazy(() => import("../pages/DubbingPage"));
 const ProofreadPage = lazy(() => import("../pages/proofread/ProofreadPage"));
 const SubtitleMergePage = lazy(() => import("../pages/SubtitleMergePage"));
 
+/** 首页、校对、配音、合成切走后仍挂在后台，编辑到一半的内容不会丢。 */
 function RetainedWorkspace({ active, children }: { active: boolean; children: ReactNode }) {
   const [visited, setVisited] = useState(active);
   useEffect(() => {
@@ -42,300 +34,327 @@ function RetainedWorkspace({ active, children }: { active: boolean; children: Re
   ) : null;
 }
 
-const navItems = [
-  { to: "/", key: "nav.tasks", icon: FileVideo2 },
-  { to: "/tasks", key: "nav.queue", icon: ListTodo },
-  { to: "/models", key: "nav.models", icon: Bot },
-  { to: "/translation", key: "nav.translation", icon: Languages },
-  { to: "/voices", key: "nav.voices", icon: UserRound },
-  { to: "/logs", key: "nav.logs", icon: ScrollText },
-  { to: "/dubbing", key: "nav.dubbing", icon: AudioLines },
-  { to: "/proofread", key: "nav.proofread", icon: Edit3 },
-  { to: "/subtitle-merge", key: "nav.merge", icon: Film },
-  { to: "/settings", key: "nav.settings", icon: Settings },
-] as const;
-
-const workflowNavItems = [navItems[0], navItems[1], navItems[7], navItems[6], navItems[8]] as const;
-const resourceNavItems = [navItems[3], navItems[2], navItems[4], navItems[5]] as const;
-const settingsNavItem = navItems[9];
-
-const mobilePrimaryNavItems = [navItems[0], navItems[1], navItems[7], navItems[3]] as const;
-const mobileMoreNavItems = [navItems[6], navItems[8], navItems[2], navItems[4], navItems[5], navItems[9]] as const;
-
-const Logo = () => <img className="brand-logo" src={brandIcon} alt="" aria-hidden="true" />;
+const byPath = (path: string) => destinations.find((item) => item.path === path) as Destination;
+const WORKFLOW = ["/", "/tasks", "/proofread", "/dubbing", "/subtitle-merge"].map(byPath);
+const RESOURCES = ["/translation", "/models", "/voices", "/logs"].map(byPath);
+const SETTINGS = byPath("/settings");
+const DOCK = ["/", "/tasks", "/proofread", "/dubbing"].map(byPath);
+const DOCK_MORE = destinations.filter((item) => !DOCK.includes(item));
 
 function ThemeQuickToggle() {
   const { theme, setTheme } = useTheme();
   const { t } = useI18n();
   const isDark =
     theme === "dark" ||
-    (theme === "system" &&
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches);
-
-  const toggle = () => setTheme(isDark ? "light" : "dark");
+    (theme === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
   const label = isDark ? t("settings.themeLight") : t("settings.themeDark");
 
   return (
     <button
       type="button"
-      onClick={toggle}
+      onClick={() => setTheme(isDark ? "light" : "dark")}
       title={label}
       aria-label={label}
       className="toolbar-icon-btn"
     >
-      {isDark ? <Sun size={15} /> : <Moon size={15} />}
+      {isDark ? <Sun size={16} strokeWidth={1.75} /> : <Moon size={16} strokeWidth={1.75} />}
     </button>
   );
 }
 
-export default function Layout() {
-  const location = useLocation();
-  useWorkspaceCloseFlush();
+interface NavCount {
+  value: number;
+  attention: boolean;
+  label: TranslationKey;
+}
+
+/** 队列只报“正在跑几个”；等人处理的数字直接挂在该去的工作台上。 */
+function useNavCounts(): Record<string, NavCount> {
+  const { tasks } = useTaskFeed();
+  return useMemo(() => ({
+    "/tasks": { value: tasks.filter((task) => ["running", "pending"].includes(task.status)).length, attention: false, label: "nav.countActive" },
+    "/proofread": { value: tasks.filter(awaitsSubtitleReview).length, attention: true, label: "nav.countWaiting" },
+    "/dubbing": { value: tasks.filter(awaitsDubbingReview).length, attention: true, label: "nav.countWaiting" },
+  }), [tasks]);
+}
+
+function NavLink({ item, collapsed, count }: { item: Destination; collapsed: boolean; count?: NavCount }) {
   const { t } = useI18n();
-  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("finalsub:nav-collapsed") === "true");
-  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
-  const mobileNavRef = useRef<HTMLElement>(null);
-  const currentNavItem = navItems.find(({ to }) => to === location.pathname) ?? navItems[0];
+  const active = useLocation().pathname === item.path;
+  const Icon = item.icon;
+  const countLabel = count?.value ? t(count.label, { count: count.value }) : undefined;
+  return (
+    <Link
+      to={item.path}
+      title={collapsed ? t(item.label) : undefined}
+      aria-current={active ? "page" : undefined}
+      data-nav-key={item.label}
+      data-stage={item.stage}
+      className={`nav-item ${active ? "nav-item-active" : ""} ${collapsed ? "justify-center px-0" : ""}`}
+    >
+      <span className="nav-icon">
+        <Icon size={17} strokeWidth={active ? 2.1 : 1.75} />
+      </span>
+      <span className={collapsed ? "sr-only" : "truncate"}>{t(item.label)}</span>
+      {count && count.value > 0 && (collapsed ? (
+        <span
+          className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full"
+          style={{ background: count.attention ? "var(--color-attention)" : "var(--color-brand)" }}
+          title={countLabel}
+        />
+      ) : (
+        <span className="nav-count" data-tone={count.attention ? "attention" : undefined} title={countLabel}>
+          {count.value}
+        </span>
+      ))}
+    </Link>
+  );
+}
+
+function Sidebar({ collapsed, overlay, onToggle, onSearch }: {
+  collapsed: boolean;
+  overlay: boolean;
+  onToggle: () => void;
+  onSearch: () => void;
+}) {
+  const { t } = useI18n();
+  const counts = useNavCounts();
+  const lens = useGlassLens<HTMLElement>('[aria-current="page"]');
+  const links = (items: Destination[]) =>
+    items.map((item) => <NavLink key={item.path} item={item} collapsed={collapsed} count={counts[item.path]} />);
+
+  return (
+    <aside className="app-sidebar hidden shrink-0 sm:flex" data-glass="pane" data-sidebar-collapsed={collapsed}>
+      <div className="sidebar-head" data-tauri-drag-region="deep">
+        {!overlay && (
+          <span className={`flex min-w-0 flex-1 items-center gap-2 ${collapsed ? "justify-center" : "pl-1"}`}>
+            <img src={brandIcon} alt="" width={24} height={24} aria-hidden="true" />
+            {!collapsed && <span className="truncate text-sm font-semibold">FinalSub</span>}
+          </span>
+        )}
+        {!collapsed && (
+          <button
+            type="button"
+            onClick={onToggle}
+            className="sidebar-collapse-toggle toolbar-icon-btn"
+            aria-label={t("nav.collapse")}
+            title={t("nav.collapse")}
+          >
+            <PanelLeft size={17} strokeWidth={1.75} />
+          </button>
+        )}
+      </div>
+
+      <div className={collapsed ? "px-2 pb-1" : "px-2.5 pb-1"}>
+        <button
+          type="button"
+          onClick={onSearch}
+          title={`${t("command.open")} (${MOD_KEY}K)`}
+          aria-label={t("command.open")}
+          className={`sidebar-search ${collapsed ? "justify-center px-0" : ""}`}
+        >
+          <Search size={15} aria-hidden="true" />
+          {!collapsed && (
+            <>
+              <span className="truncate">{t("command.trigger")}</span>
+              <kbd className="ml-auto font-sans text-xs">{MOD_KEY}K</kbd>
+            </>
+          )}
+        </button>
+      </div>
+
+      <nav
+        ref={lens}
+        data-lens="off"
+        aria-label={t("nav.workflow")}
+        className={`flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto overflow-x-hidden pb-3 ${collapsed ? "px-2 pt-2" : "px-2.5"}`}
+      >
+        {!collapsed && <p className="sidebar-section-label">{t("nav.groupMake")}</p>}
+        {links(WORKFLOW)}
+        {collapsed
+          ? <div className="mx-2 my-2 h-px flex-none bg-border-default" role="separator" />
+          : <p className="sidebar-section-label">{t("nav.groupResources")}</p>}
+        {links(RESOURCES)}
+      </nav>
+
+      <div className={`flex flex-none items-center gap-1 pb-2.5 pt-1 ${collapsed ? "flex-col px-2" : "px-2.5"}`}>
+        <div className={collapsed ? "w-full" : "min-w-0 flex-1"}>{links([SETTINGS])}</div>
+        <ThemeQuickToggle />
+      </div>
+    </aside>
+  );
+}
+
+function MobileDock() {
+  const { t } = useI18n();
+  const { pathname } = useLocation();
+  const counts = useNavCounts();
+  const [moreOpen, setMoreOpen] = useState(false);
+
+  useEffect(() => setMoreOpen(false), [pathname]);
 
   useEffect(() => {
-    const activeItem = mobileNavRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
-    activeItem?.scrollIntoView({ block: "nearest", inline: "center" });
-    setMobileMoreOpen(false);
-  }, [location.pathname]);
-
-  useEffect(() => {
-    if (!mobileMoreOpen) return;
+    if (!moreOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMobileMoreOpen(false);
+      if (event.key === "Escape") setMoreOpen(false);
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [mobileMoreOpen]);
-
-  const toggleCollapsed = () => {
-    setCollapsed((value) => {
-      const next = !value;
-      localStorage.setItem("finalsub:nav-collapsed", String(next));
-      return next;
-    });
-  };
-
-  const renderNavLink = ({ to, key, icon: Icon }: (typeof navItems)[number]) => {
-    const isActive = location.pathname === to;
-    return (
-      <Link
-        key={to}
-        to={to}
-        title={collapsed ? t(key) : undefined}
-        aria-current={isActive ? "page" : undefined}
-        data-nav-key={key}
-        className={`nav-item group flex shrink-0 items-center text-[13px] font-medium ${
-          collapsed
-            ? "mx-auto h-9 w-9 justify-center p-0"
-            : "min-h-[2.15rem] gap-2.5 px-2.5 py-1"
-        } ${isActive ? "nav-item-active" : "nav-item-idle"}`}
-      >
-        <span className={`nav-icon ${isActive ? "nav-icon-active" : ""}`}>
-          <Icon size={15} strokeWidth={isActive ? 2 : 1.75} />
-        </span>
-        <span className={collapsed ? "sr-only" : "truncate"}>{t(key)}</span>
-      </Link>
-    );
-  };
+  }, [moreOpen]);
 
   return (
-    <div className="app-frame flex-col overflow-hidden text-text-primary sm:flex-row">
-      {/* Slim Floating Crystal Liquid Glass Sidebar */}
-      <aside
-        className={`app-sidebar relative z-20 hidden shrink-0 sm:flex sm:flex-col ${
-          collapsed ? "sm:w-[4.25rem]" : "sm:w-[13.25rem]"
-        }`}
-        data-sidebar-collapsed={collapsed}
-      >
-        <div
-          className={`relative z-10 flex items-center gap-2.5 px-4 py-4 ${
-            collapsed ? "justify-center px-0" : ""
-          }`}
-        >
-          <Logo />
-          {!collapsed && (
-            <h1 className="font-display text-[0.95rem] font-semibold tracking-[-0.025em] text-text-primary">
-              FinalSub
-            </h1>
-          )}
-        </div>
-
-        <nav
-          aria-label="Primary"
-          className={`relative z-10 min-h-0 flex-1 overflow-x-hidden overflow-y-auto ${
-            collapsed ? "sidebar-nav-collapsed space-y-1.5 px-2 py-2" : "space-y-0.5 px-2.5 pb-3"
-          }`}
-        >
-          {collapsed ? (
-            <>
-              {workflowNavItems.map(renderNavLink)}
-              <div className="mx-2 my-2 h-px bg-border-subtle" role="separator" />
-              {resourceNavItems.map(renderNavLink)}
-            </>
-          ) : (
-            <>
-              <div className="space-y-0.5">{workflowNavItems.map(renderNavLink)}</div>
-              <div className="mx-2.5 my-3 h-px bg-border-subtle" role="separator" />
-              <div className="space-y-0.5">{resourceNavItems.map(renderNavLink)}</div>
-            </>
-          )}
-        </nav>
-
-        <div
-          className={`relative z-10 mt-auto border-t border-border-subtle ${
-            collapsed ? "px-2 py-2.5" : "p-2.5"
-          }`}
-        >
-          {renderNavLink(settingsNavItem)}
-        </div>
-      </aside>
-
-      {/* Main Open Studio Canvas */}
-      <main className="app-main relative z-10 min-h-0 min-w-0 flex-1 overflow-hidden">
-        {/* Borderless Floating Header + Single Liquid Glass Control Capsule */}
-        <header className="app-topbar">
-          <div className="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={toggleCollapsed}
-              className="sidebar-collapse-toggle toolbar-icon-btn hidden sm:inline-flex"
-              aria-label={collapsed ? t("nav.expand") : t("nav.collapse")}
-              title={collapsed ? t("nav.expand") : t("nav.collapse")}
-            >
-              {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
-            </button>
-            <span className="sm:hidden">
-              <Logo />
-            </span>
-            <h2 className="truncate">{t(currentNavItem.key)}</h2>
-          </div>
-
-          <div className="toolbar-capsule shrink-0">
-            <CommandPalette compact />
-            <ThemeQuickToggle />
-            <ActivityCenter />
-          </div>
-        </header>
-
-        <div className="content-scroll min-h-0 overflow-y-auto overflow-x-hidden px-4 pb-6 pt-2 sm:pt-3">
-          <div className="content-stage">
-            <RetainedWorkspace active={location.pathname === "/"}>
-              <WorkspaceOverlays />
-              <HomePage />
-            </RetainedWorkspace>
-            <RetainedWorkspace active={location.pathname === "/dubbing"}>
-              <DubbingPage />
-            </RetainedWorkspace>
-            <RetainedWorkspace active={location.pathname === "/proofread"}>
-              <ProofreadPage />
-            </RetainedWorkspace>
-            <RetainedWorkspace active={location.pathname === "/subtitle-merge"}>
-              <SubtitleMergePage />
-            </RetainedWorkspace>
-            <Outlet />
-          </div>
-        </div>
-      </main>
-
-      {/* Mobile More Sheet */}
-      {mobileMoreOpen &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-[70] sm:hidden"
-            role="presentation"
-            onMouseDown={() => setMobileMoreOpen(false)}
-          >
-            <div className="absolute inset-0 bg-black/50 backdrop-blur-md" />
-            <div
-              role="dialog"
-              aria-modal="true"
-              aria-label={t("nav.mobileMore")}
-              className="activity-popover absolute inset-x-3 bottom-[5.5rem] max-h-[70vh] overflow-y-auto p-3.5"
-              onMouseDown={(event) => event.stopPropagation()}
-            >
-              <div className="flex items-center justify-between gap-3 px-1 pb-2.5">
-                <p className="font-display text-sm font-semibold text-text-primary">
-                  {t("nav.mobileMore")}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setMobileMoreOpen(false)}
-                  className="flex h-7 w-7 items-center justify-center rounded-full text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary"
-                  aria-label={t("common.close")}
-                >
-                  <X size={15} />
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 border-t border-border-subtle pt-2.5">
-                {mobileMoreNavItems.map(({ to, key, icon: Icon }) => {
-                  const isActive = location.pathname === to;
-                  return (
-                    <Link
-                      key={to}
-                      to={to}
-                      aria-current={isActive ? "page" : undefined}
-                      onClick={() => setMobileMoreOpen(false)}
-                      className={`flex min-h-11 items-center gap-2 rounded-[11px] px-3 py-2 text-xs font-medium transition ${
-                        isActive
-                          ? "nav-item-active text-text-primary"
-                          : "text-text-secondary hover:bg-surface-overlay hover:text-text-primary"
-                      }`}
-                    >
-                      <Icon size={15} />
-                      <span className="truncate">{t(key)}</span>
-                    </Link>
-                  );
-                })}
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
-
-      {/* Mobile Floating Liquid Glass Dock */}
-      <nav
-        ref={mobileNavRef}
-        className="liquid-dock mx-3 mb-3 grid shrink-0 grid-cols-5 gap-1 p-1.5 sm:hidden"
-      >
-        {mobilePrimaryNavItems.map(({ to, key, icon: Icon }) => {
-          const isActive = location.pathname === to;
+    <>
+      <nav className="mobile-dock sm:hidden" data-glass="pane" aria-label={t("nav.workflow")}>
+        {DOCK.map((item) => {
+          const Icon = item.icon;
+          const count = counts[item.path];
           return (
             <Link
-              key={to}
-              to={to}
-              aria-current={isActive ? "page" : undefined}
-              className={`flex min-h-[3.1rem] min-w-0 flex-col items-center justify-center gap-1 rounded-[14px] px-0.5 text-[12px] font-medium transition ${
-                isActive
-                  ? "nav-item-active text-text-primary"
-                  : "text-text-tertiary hover:text-text-primary"
-              }`}
+              key={item.path}
+              to={item.path}
+              aria-current={pathname === item.path ? "page" : undefined}
+              data-active={pathname === item.path}
+              data-stage={item.stage}
+              className="mobile-dock-item"
             >
-              <Icon size={16} />
-              <span className="max-w-full truncate">{t(key)}</span>
+              <span className="relative">
+                <Icon size={19} strokeWidth={1.75} className={pathname === item.path ? "stage-ink" : ""} />
+                {count?.attention && count.value > 0 && <span className="absolute -right-1.5 -top-1 h-2 w-2 rounded-full bg-[var(--color-attention)]" />}
+              </span>
+              <span className="max-w-full truncate px-0.5">{t(item.label)}</span>
             </Link>
           );
         })}
         <button
           type="button"
-          onClick={() => setMobileMoreOpen(true)}
-          aria-expanded={mobileMoreOpen}
+          onClick={() => setMoreOpen(true)}
+          aria-expanded={moreOpen}
           aria-haspopup="dialog"
-          className={`flex min-h-[3.1rem] min-w-0 flex-col items-center justify-center gap-1 rounded-[14px] px-0.5 text-[10px] font-medium transition ${
-            mobileMoreOpen || mobileMoreNavItems.some(({ to }) => location.pathname === to)
-              ? "nav-item-active text-text-primary"
-              : "text-text-tertiary hover:text-text-primary"
-          }`}
+          data-active={moreOpen || DOCK_MORE.some((item) => item.path === pathname)}
+          className="mobile-dock-item"
         >
-          <Wrench size={16} />
+          <Ellipsis size={19} strokeWidth={1.75} />
           <span className="max-w-full truncate">{t("nav.mobileMore")}</span>
         </button>
       </nav>
+
+      {moreOpen && createPortal(
+        <div className="fixed inset-0 z-[70] bg-black/45 sm:hidden" role="presentation" onMouseDown={() => setMoreOpen(false)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("nav.mobileMore")}
+            className="modal-panel absolute inset-x-3 bottom-20 max-h-[70vh] overflow-y-auto p-2"
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 px-2 pb-1.5 pt-1">
+              <p className="section-title">{t("nav.mobileMore")}</p>
+              <button type="button" onClick={() => setMoreOpen(false)} className="toolbar-icon-btn" aria-label={t("common.close")}>
+                <X size={16} />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1">
+              {DOCK_MORE.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <Link
+                    key={item.path}
+                    to={item.path}
+                    aria-current={pathname === item.path ? "page" : undefined}
+                    data-stage={item.stage}
+                    className={`nav-item h-11 ${pathname === item.path ? "nav-item-active" : ""}`}
+                  >
+                    <span className="nav-icon"><Icon size={17} strokeWidth={1.75} /></span>
+                    <span className="truncate">{t(item.label)}</span>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+function Frame() {
+  const { pathname } = useLocation();
+  const { t } = useI18n();
+  const overlay = useOverlayTitlebar();
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("finalsub:nav-collapsed") === "true");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [titleSlot, setTitleSlot] = useState<HTMLElement | null>(null);
+  const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
+  const slots = useMemo<ToolbarSlots>(() => ({ title: titleSlot, actions: actionsSlot }), [actionsSlot, titleSlot]);
+  const current = destinations.find((item) => item.path === pathname) ?? destinations[0];
+
+  const toggleCollapsed = useCallback(() => {
+    setCollapsed((value) => {
+      localStorage.setItem("finalsub:nav-collapsed", String(!value));
+      return !value;
+    });
+  }, []);
+  const openPalette = useCallback(() => setPaletteOpen(true), []);
+
+  return (
+    <div className="app-frame flex-col overflow-hidden sm:flex-row" data-overlay-titlebar={overlay}>
+      <LightField />
+      <Sidebar collapsed={collapsed} overlay={overlay} onToggle={toggleCollapsed} onSearch={openPalette} />
+
+      <main className="app-main">
+        <header className={`app-toolbar ${overlay ? "max-sm:pl-[88px]" : ""}`} data-tauri-drag-region="deep">
+          {collapsed && (
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              className="sidebar-collapse-toggle toolbar-icon-btn -ml-1.5 hidden sm:inline-flex"
+              aria-label={t("nav.expand")}
+              title={t("nav.expand")}
+            >
+              <PanelLeft size={17} strokeWidth={1.75} />
+            </button>
+          )}
+          <div className="toolbar-title">
+            <div ref={setTitleSlot} className="toolbar-title-slot" />
+            <h1 className="toolbar-title-default">{t(current.label)}</h1>
+          </div>
+          <div className="toolbar-cluster" data-glass="capsule">
+            <button type="button" onClick={openPalette} className="toolbar-search toolbar-icon-btn sm:hidden" aria-label={t("command.open")}>
+              <Search size={17} strokeWidth={1.75} />
+            </button>
+            <ActivityCenter />
+            <span className="toolbar-divider" aria-hidden="true" />
+            <div ref={setActionsSlot} className="toolbar-actions" />
+          </div>
+        </header>
+
+        <div className="app-content">
+          <ToolbarSlotsContext.Provider value={slots}>
+            <RetainedWorkspace active={pathname === "/"}><HomePage /></RetainedWorkspace>
+            <RetainedWorkspace active={pathname === "/dubbing"}><DubbingPage /></RetainedWorkspace>
+            <RetainedWorkspace active={pathname === "/proofread"}><ProofreadPage /></RetainedWorkspace>
+            <RetainedWorkspace active={pathname === "/subtitle-merge"}><SubtitleMergePage /></RetainedWorkspace>
+            <Outlet />
+          </ToolbarSlotsContext.Provider>
+        </div>
+      </main>
+
+      <MobileDock />
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
     </div>
+  );
+}
+
+export default function Layout() {
+  useWorkspaceCloseFlush();
+  // 走到这里时外壳、当前页面和光场都画好了，窗口一出来就是完整的界面
+  useEffect(revealWindow, []);
+  return (
+    <TaskFeedProvider>
+      <ToastProvider>
+        <Frame />
+      </ToastProvider>
+    </TaskFeedProvider>
   );
 }

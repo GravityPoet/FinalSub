@@ -342,10 +342,7 @@ async fn run_task_impl(
     .await;
 
     let state = app.state::<crate::state::AppState>();
-    let sem = {
-        let lock = state.task_semaphore.lock().unwrap();
-        lock.clone()
-    };
+    let sem = state.task_semaphore.clone();
 
     let _permit = tokio::select! {
         res = sem.acquire_owned() => {
@@ -2384,10 +2381,12 @@ async fn run_dubbing_stage(
                 .to_string()
         }
     };
-    if !std::fs::metadata(&output_path)
-        .map(|metadata| metadata.is_file() && metadata.len() > 0)
-        .unwrap_or(false)
-    {
+    // 重做过句子的会话会清空导出记录，旧文件还在也要重新导出。
+    let exported = session.output_path.as_deref() == Some(output_path.as_str())
+        && std::fs::metadata(&output_path)
+            .map(|metadata| metadata.is_file() && metadata.len() > 0)
+            .unwrap_or(false);
+    if !exported {
         let cancelled = Arc::new(AtomicBool::new(check_cancelled(cancel_rx)));
         if check_cancelled(cancel_rx) {
             return Ok(handle_pipeline_stop(
@@ -2412,7 +2411,10 @@ async fn run_dubbing_stage(
         .await;
         bridge.abort();
         if let Err(error) = export_result {
-            let _ = std::fs::remove_file(&output_path);
+            // 只清掉占位的空文件，上一次导出的成品留着。
+            if std::fs::metadata(&output_path).is_ok_and(|metadata| metadata.len() == 0) {
+                let _ = std::fs::remove_file(&output_path);
+            }
             if cancelled.load(Ordering::Relaxed) || check_cancelled(cancel_rx) {
                 return Ok(handle_pipeline_stop(
                     app,

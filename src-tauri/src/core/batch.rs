@@ -23,7 +23,7 @@ pub struct MixedBatchInputs {
 }
 
 impl BatchInputKind {
-    fn supports(self, path: &Path) -> bool {
+    pub fn supports(self, path: &Path) -> bool {
         let extension = path
             .extension()
             .and_then(|value| value.to_str())

@@ -1,16 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  AlertCircle,
-  ArrowDown,
-  ArrowUp,
-  CheckCircle2,
-  Loader2,
-  RefreshCcw,
-  Save,
-  Trash2,
-} from "lucide-react";
-
+import { ArrowDown, ArrowUp, Check, Ellipsis, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "../lib/i18n";
+import { assColorToCss, BUILT_IN_SUBTITLE_STYLE_PRESETS, subtitleStylesEqual } from "../lib/subtitleStyles";
 import {
   deleteSubtitleStylePreset,
   listSubtitleStylePresets,
@@ -19,14 +10,15 @@ import {
   type SubtitleStyle,
   type SubtitleStylePreset,
 } from "../lib/tauri";
-import {
-  assColorToCss,
-  BUILT_IN_SUBTITLE_STYLE_PRESETS,
-  subtitleStylesEqual,
-} from "../lib/subtitleStyles";
+import { ActionMenu } from "./ui/ActionMenu";
 import { Button } from "./ui/Button";
+import { Field } from "./ui/Field";
 import { Input } from "./ui/Input";
 import { Modal } from "./ui/Modal";
+import { Notice } from "./ui/Notice";
+import { useToast } from "./ui/Toast";
+
+const MAX_PRESETS = 64;
 
 interface SubtitleStylePresetManagerProps {
   currentStyle: SubtitleStyle;
@@ -36,322 +28,213 @@ interface SubtitleStylePresetManagerProps {
   onActivePresetRemoved: () => void;
 }
 
-type PresetDialog =
-  | { mode: "save" }
-  | { mode: "delete"; preset: SubtitleStylePreset };
+type PresetDialog = { mode: "save" } | { mode: "delete"; preset: SubtitleStylePreset };
 
-function StyleSwatch({ style, sample }: { style: SubtitleStyle; sample: string }) {
+function Swatch({ style, name, selected, disabled, onClick, testId }: {
+  style: SubtitleStyle;
+  name: string;
+  selected: boolean;
+  disabled: boolean;
+  onClick: () => void;
+  testId?: string;
+}) {
+  const { t } = useI18n();
+  const size = Math.min(19, Math.max(12, style.font_size * 0.55));
+  const scale = size / style.font_size;
   return (
-    <span className="relative flex h-12 w-[5.5rem] shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/10 bg-[#111827] px-2">
-      <span className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(59,130,246,.3),transparent_58%)]" />
-      <span
-        className="relative z-10 max-w-full truncate text-center font-bold leading-none"
-        style={{
-          fontFamily: style.font_name,
-          fontSize: `${Math.min(18, Math.max(11, style.font_size * 0.48))}px`,
-          color: assColorToCss(style.font_color),
-          WebkitTextStroke: `${Math.min(2, style.outline_width * 0.55)}px ${assColorToCss(style.outline_color)}`,
-          paintOrder: "stroke fill",
-          textShadow: style.shadow > 0 ? "1px 1px 2px rgba(0,0,0,.9)" : "none",
-          background: style.opaque_background ? assColorToCss(style.background_color) : "transparent",
-          borderRadius: style.opaque_background ? "0.3rem" : undefined,
-          padding: style.opaque_background ? "0.2rem 0.35rem" : undefined,
-        }}
-      >
-        {sample}
+    <button type="button" className="style-swatch" aria-pressed={selected} disabled={disabled} onClick={onClick} title={name} data-testid={testId}>
+      <span className="style-swatch-screen">
+        <span
+          style={{
+            fontFamily: `"${style.font_name}", "PingFang SC", sans-serif`,
+            fontSize: size,
+            color: assColorToCss(style.font_color),
+            WebkitTextStroke: style.outline_width ? `${style.outline_width * scale * 2}px ${assColorToCss(style.outline_color)}` : undefined,
+            paintOrder: "stroke fill",
+            textShadow: style.shadow && !style.opaque_background ? `${style.shadow}px ${style.shadow}px 0 #000` : undefined,
+            background: style.opaque_background ? assColorToCss(style.background_color) : undefined,
+          }}
+        >
+          {t("merge.styleSample")}
+        </span>
       </span>
-    </span>
+      <span className="truncate">{name}</span>
+    </button>
   );
 }
 
-export function SubtitleStylePresetManager({
-  currentStyle,
-  activePresetId,
-  disabled = false,
-  onApply,
-  onActivePresetRemoved,
-}: SubtitleStylePresetManagerProps) {
+export function SubtitleStylePresetManager({ currentStyle, activePresetId, disabled = false, onApply, onActivePresetRemoved }: SubtitleStylePresetManagerProps) {
   const { t } = useI18n();
+  const { showToast } = useToast();
   const [presets, setPresets] = useState<SubtitleStylePreset[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<PresetDialog | null>(null);
+  const [dialogError, setDialogError] = useState("");
   const [presetName, setPresetName] = useState("");
-  const [notice, setNotice] = useState<{ tone: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
     let active = true;
     listSubtitleStylePresets()
-      .then((loaded) => {
-        if (active) setPresets(loaded);
-      })
-      .catch((error) => {
-        if (active) setNotice({ tone: "error", text: error instanceof Error ? error.message : String(error) });
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+      .then((loaded) => { if (active) setPresets(loaded); })
+      .catch((reason) => { if (active) setLoadError(String(reason)); });
+    return () => { active = false; };
   }, []);
 
-  const activeUserPreset = useMemo(
-    () => presets.find((preset) => preset.id === activePresetId),
-    [activePresetId, presets],
-  );
+  const activePreset = useMemo(() => presets.find((preset) => preset.id === activePresetId), [activePresetId, presets]);
+  const isSaved = [...BUILT_IN_SUBTITLE_STYLE_PRESETS, ...presets].some((preset) => subtitleStylesEqual(preset.style, currentStyle));
+  const isSelected = (preset: { id: string; style: SubtitleStyle }) => activePresetId === preset.id && subtitleStylesEqual(currentStyle, preset.style);
 
-  const openSaveDialog = () => {
-    setPresetName("");
-    setNotice(null);
-    setDialog({ mode: "save" });
+  const run = async (action: () => Promise<void>, onError: (message: string) => void = (message) => showToast("error", message)) => {
+    setBusy(true);
+    try {
+      await action();
+    } catch (reason) {
+      onError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleSave = async () => {
+  const openDialog = (next: PresetDialog) => {
+    setPresetName("");
+    setDialogError("");
+    setDialog(next);
+  };
+
+  const save = () => {
     const name = presetName.trim();
     if (!name) return;
     if (presets.some((preset) => preset.name.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) {
-      setNotice({ tone: "error", text: t("merge.stylePresetDuplicate") });
+      setDialogError(t("merge.stylePresetDuplicate"));
       return;
     }
-    setBusyId("save");
-    setNotice(null);
-    try {
+    void run(async () => {
       const saved = await saveSubtitleStylePreset({ name, style: currentStyle });
       setPresets((current) => [...current, saved]);
       onApply(saved.style, saved.id);
       setDialog(null);
-      setNotice({ tone: "success", text: t("merge.stylePresetSaved", { name: saved.name }) });
-    } catch (error) {
-      setNotice({ tone: "error", text: error instanceof Error ? error.message : String(error) });
-    } finally {
-      setBusyId(null);
-    }
+      showToast("success", t("merge.stylePresetSaved", { name: saved.name }));
+    }, setDialogError);
   };
 
-  const handleUpdate = async () => {
-    if (!activeUserPreset) return;
-    setBusyId(activeUserPreset.id);
-    setNotice(null);
-    try {
-      const updated = await saveSubtitleStylePreset({
-        id: activeUserPreset.id,
-        name: activeUserPreset.name,
-        style: currentStyle,
-      });
-      setPresets((current) => current.map((preset) => preset.id === updated.id ? updated : preset));
-      onApply(updated.style, updated.id);
-      setNotice({ tone: "success", text: t("merge.stylePresetUpdated", { name: updated.name }) });
-    } catch (error) {
-      setNotice({ tone: "error", text: error instanceof Error ? error.message : String(error) });
-    } finally {
-      setBusyId(null);
-    }
-  };
+  const update = (preset: SubtitleStylePreset) => void run(async () => {
+    const updated = await saveSubtitleStylePreset({ id: preset.id, name: preset.name, style: currentStyle });
+    setPresets((current) => current.map((item) => item.id === updated.id ? updated : item));
+    onApply(updated.style, updated.id);
+    showToast("success", t("merge.stylePresetUpdated", { name: updated.name }));
+  });
 
-  const handleMove = async (index: number, offset: -1 | 1) => {
-    const target = index + offset;
-    if (target < 0 || target >= presets.length) return;
-    const previous = presets;
+  const move = (index: number, offset: -1 | 1) => {
     const next = [...presets];
-    [next[index], next[target]] = [next[target], next[index]];
+    [next[index], next[index + offset]] = [next[index + offset], next[index]];
     setPresets(next);
-    setBusyId(next[target].id);
-    setNotice(null);
-    try {
-      const persisted = await reorderSubtitleStylePresets(next.map((preset) => preset.id));
-      setPresets(persisted);
-      setNotice({ tone: "success", text: t("merge.stylePresetReordered") });
-    } catch (error) {
-      setPresets(previous);
-      setNotice({ tone: "error", text: error instanceof Error ? error.message : String(error) });
-    } finally {
-      setBusyId(null);
-    }
+    void run(async () => setPresets(await reorderSubtitleStylePresets(next.map((preset) => preset.id))), (message) => {
+      setPresets(presets);
+      showToast("error", message);
+    });
   };
 
-  const handleDelete = async (preset: SubtitleStylePreset) => {
-    setBusyId(preset.id);
-    setNotice(null);
-    try {
-      await deleteSubtitleStylePreset(preset.id);
-      setPresets((current) => current.filter((item) => item.id !== preset.id));
-      if (activePresetId === preset.id) onActivePresetRemoved();
-      setDialog(null);
-      setNotice({ tone: "success", text: t("merge.stylePresetDeleted", { name: preset.name }) });
-    } catch (error) {
-      setNotice({ tone: "error", text: error instanceof Error ? error.message : String(error) });
-    } finally {
-      setBusyId(null);
-    }
-  };
+  const remove = (preset: SubtitleStylePreset) => void run(async () => {
+    await deleteSubtitleStylePreset(preset.id);
+    setPresets((current) => current.filter((item) => item.id !== preset.id));
+    if (activePresetId === preset.id) onActivePresetRemoved();
+    setDialog(null);
+    showToast("success", t("merge.stylePresetDeleted", { name: preset.name }));
+  }, setDialogError);
 
   return (
-    <div data-testid="subtitle-style-presets" className="space-y-5">
-      <section>
-        <div className="mb-2.5 flex items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-semibold text-text-primary">{t("merge.builtInStyles")}</p>
-            <p className="mt-0.5 text-xs leading-5 text-text-tertiary">{t("merge.builtInStylesDesc")}</p>
-          </div>
-        </div>
-        <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3">
-          {BUILT_IN_SUBTITLE_STYLE_PRESETS.map((preset) => {
-            const selected = activePresetId === preset.id && subtitleStylesEqual(currentStyle, preset.style);
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                aria-pressed={selected}
-                disabled={disabled}
-                data-testid={`style-preset-${preset.id.replace(":", "-")}`}
-                onClick={() => onApply(preset.style, preset.id)}
-                className={`flex min-w-0 items-center gap-3 rounded-xl border p-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${selected ? "liquid-selected" : "border-border-default bg-surface-overlay/35 hover:border-border-strong hover:bg-surface-overlay"}`}
+    <div data-testid="subtitle-style-presets" className="flex flex-col gap-3">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(80px,1fr))] gap-2">
+        {BUILT_IN_SUBTITLE_STYLE_PRESETS.map((preset) => (
+          <Swatch
+            key={preset.id}
+            style={preset.style}
+            name={t(preset.nameKey)}
+            selected={isSelected(preset)}
+            disabled={disabled}
+            onClick={() => onApply(preset.style, preset.id)}
+            testId={`style-preset-${preset.id.replace(":", "-")}`}
+          />
+        ))}
+        {presets.map((preset, index) => (
+          <div key={preset.id} className="style-swatch-own" data-testid="style-preset-user-row" data-preset-name={preset.name}>
+            <Swatch style={preset.style} name={preset.name} selected={isSelected(preset)} disabled={disabled} onClick={() => onApply(preset.style, preset.id)} />
+            <div className="style-swatch-menu">
+              <ActionMenu
+                variant="ghost"
+                label={t("merge.manageStyle", { name: preset.name })}
+                align={index % 3 === 0 ? "left" : "right"}
+                className="btn-on-scene !h-6 !min-h-6 !w-6 !p-0"
+                items={[
+                  { label: t("merge.moveStyleUp"), icon: <ArrowUp size={14} />, action: () => move(index, -1), disabled: busy || index === 0 },
+                  { label: t("merge.moveStyleDown"), icon: <ArrowDown size={14} />, action: () => move(index, 1), disabled: busy || index === presets.length - 1 },
+                  { label: t("merge.deleteStylePreset"), icon: <Trash2 size={14} />, tone: "danger", separated: true, action: () => openDialog({ mode: "delete", preset }), disabled: busy },
+                ]}
               >
-                <StyleSwatch style={preset.style} sample={t("merge.styleSample")} />
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-semibold text-text-primary">{t(preset.nameKey)}</span>
-                  <span className="mt-1 block text-xs text-text-tertiary">{preset.style.font_size}px · {preset.style.outline_width}px</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      <section className="rounded-xl border border-border-subtle bg-surface-overlay/35 p-3.5 sm:p-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-sm font-semibold text-text-primary">{t("merge.myStyles")}</p>
-            <p className="mt-0.5 text-xs leading-5 text-text-tertiary">{t("merge.myStylesDesc")}</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {activeUserPreset && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={disabled || busyId !== null}
-                onClick={() => void handleUpdate()}
-                data-testid="style-preset-update"
-              >
-                {busyId === activeUserPreset.id ? <Loader2 size={13} className="animate-spin" /> : <RefreshCcw size={13} />}
-                {t("merge.updateCurrentStyle")}
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              disabled={disabled || loading || busyId !== null || presets.length >= 64}
-              onClick={openSaveDialog}
-              data-testid="style-preset-save"
-            >
-              <Save size={13} />
-              {t("merge.saveCurrentStyle")}
-            </Button>
-          </div>
-        </div>
-
-        {loading ? (
-          <div className="flex min-h-20 items-center justify-center text-sm text-text-tertiary"><Loader2 size={15} className="mr-2 animate-spin" />{t("merge.stylePresetLoading")}</div>
-        ) : presets.length === 0 ? (
-          <div className="mt-3 rounded-lg border border-dashed border-border-default px-4 py-5 text-center text-xs leading-5 text-text-tertiary">{t("merge.noSavedStyles")}</div>
-        ) : (
-          <div className="mt-3 space-y-2" data-testid="style-preset-user-list">
-            {presets.map((preset, index) => {
-              const selected = activePresetId === preset.id && subtitleStylesEqual(currentStyle, preset.style);
-              return (
-                <div
-                  key={preset.id}
-                  data-testid="style-preset-user-row"
-                  data-preset-name={preset.name}
-                  className={`flex min-w-0 flex-col gap-2.5 rounded-xl border p-2.5 sm:flex-row sm:items-center ${selected ? "border-brand/35 bg-brand/[0.06]" : "border-border-subtle bg-surface-elevated/60"}`}
-                >
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => onApply(preset.style, preset.id)}
-                    className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-brand/45 disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    <StyleSwatch style={preset.style} sample={t("merge.styleSample")} />
-                    <span className="min-w-0">
-                      <span className="block truncate text-sm font-semibold text-text-primary" title={preset.name}>{preset.name}</span>
-                      <span className="mt-1 block text-xs text-text-tertiary">{preset.style.font_size}px · {t("merge.stylePosition", { value: preset.style.alignment })}</span>
-                    </span>
-                  </button>
-                  <div className="flex shrink-0 items-center justify-end gap-1">
-                    <button type="button" disabled={disabled || busyId !== null || index === 0} onClick={() => void handleMove(index, -1)} title={t("merge.moveStyleUp")} aria-label={t("merge.moveStyleUp")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/45 disabled:cursor-not-allowed disabled:opacity-35"><ArrowUp size={14} /></button>
-                    <button type="button" disabled={disabled || busyId !== null || index === presets.length - 1} onClick={() => void handleMove(index, 1)} title={t("merge.moveStyleDown")} aria-label={t("merge.moveStyleDown")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-text-tertiary transition hover:bg-surface-overlay hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/45 disabled:cursor-not-allowed disabled:opacity-35"><ArrowDown size={14} /></button>
-                    <button type="button" disabled={disabled || busyId !== null} onClick={() => { setNotice(null); setDialog({ mode: "delete", preset }); }} title={t("merge.deleteStylePreset")} aria-label={t("merge.deleteStylePreset")} className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-danger transition hover:bg-danger/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger/40 disabled:cursor-not-allowed disabled:opacity-35"><Trash2 size={14} /></button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {notice && !dialog && (
-          <div data-testid="style-preset-notice" className={`mt-3 flex items-start gap-2 rounded-lg border px-3 py-2 text-xs leading-5 ${notice.tone === "success" ? "border-success/20 bg-success/8 text-success" : "border-danger/20 bg-danger/8 text-danger"}`}>
-            {notice.tone === "success" ? <CheckCircle2 size={13} className="mt-0.5 shrink-0" /> : <AlertCircle size={13} className="mt-0.5 shrink-0" />}
-            <span>{notice.text}</span>
-          </div>
-        )}
-      </section>
-
-      <Modal
-        open={Boolean(dialog)}
-        onClose={() => { if (busyId === null) setDialog(null); }}
-        titleId="style-preset-dialog-title"
-        maxWidthClass="max-w-md"
-        closeOnBackdrop={busyId === null}
-        closeOnEscape={busyId === null}
-      >
-        {dialog && (
-          <div className="p-5 sm:p-6" data-testid="style-preset-dialog">
-            <h3 id="style-preset-dialog-title" className="font-display text-h2 font-bold text-text-primary">
-              {dialog.mode === "save" ? t("merge.saveStyleTitle") : t("merge.deleteStyleTitle")}
-            </h3>
-            {dialog.mode === "save" ? (
-              <div className="mt-4">
-                <label htmlFor="style-preset-name" className="mb-1.5 block text-sm font-medium text-text-secondary">{t("merge.stylePresetName")}</label>
-                <Input
-                  id="style-preset-name"
-                  autoFocus
-                  maxLength={64}
-                  value={presetName}
-                  onChange={(event) => setPresetName(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && presetName.trim() && busyId === null) void handleSave();
-                  }}
-                  placeholder={t("merge.stylePresetNamePlaceholder")}
-                  data-testid="style-preset-name"
-                />
-              </div>
-            ) : (
-              <p className="mt-3 text-sm leading-6 text-text-secondary">{t("merge.deleteStyleDesc", { name: dialog.preset.name })}</p>
-            )}
-            {notice?.tone === "error" && (
-              <div className="mt-3 flex items-start gap-2 rounded-lg border border-danger/20 bg-danger/8 px-3 py-2 text-xs leading-5 text-danger">
-                <AlertCircle size={13} className="mt-0.5 shrink-0" />
-                <span>{notice.text}</span>
-              </div>
-            )}
-            <div className="mt-5 flex justify-end gap-2">
-              <Button type="button" variant="secondary" disabled={busyId !== null} onClick={() => setDialog(null)}>{t("common.cancel")}</Button>
-              <Button
-                type="button"
-                variant={dialog.mode === "delete" ? "danger" : "primary"}
-                disabled={busyId !== null || (dialog.mode === "save" && !presetName.trim())}
-                onClick={() => dialog.mode === "save" ? void handleSave() : void handleDelete(dialog.preset)}
-                data-testid="style-preset-dialog-confirm"
-              >
-                {busyId !== null && <Loader2 size={14} className="animate-spin" />}
-                {dialog.mode === "save" ? t("merge.saveStyleConfirm") : t("merge.deleteStyleConfirm")}
-              </Button>
+                <Ellipsis size={14} />
+              </ActionMenu>
             </div>
           </div>
+        ))}
+      </div>
+
+      {loadError && <Notice tone="danger">{loadError}</Notice>}
+
+      {!isSaved && (
+        <div className="flex flex-wrap gap-2">
+          {activePreset && (
+            <Button size="sm" disabled={disabled || busy} onClick={() => update(activePreset)} data-testid="style-preset-update">
+              <Check size={14} />
+              <span className="max-w-40 truncate">{t("merge.updateStyle", { name: activePreset.name })}</span>
+            </Button>
+          )}
+          <Button size="sm" disabled={disabled || busy || presets.length >= MAX_PRESETS} onClick={() => openDialog({ mode: "save" })} data-testid="style-preset-save">
+            <Plus size={14} />
+            {t("merge.saveStyle")}
+          </Button>
+        </div>
+      )}
+
+      <Modal
+        open={dialog !== null}
+        onClose={() => setDialog(null)}
+        disableClose={busy}
+        titleId="style-preset-dialog-title"
+        title={t(dialog?.mode === "delete" ? "merge.deleteStyleTitle" : "merge.saveStyleTitle")}
+        closeLabel={t("common.close")}
+        footer={(
+          <>
+            <Button variant="ghost" disabled={busy} onClick={() => setDialog(null)}>{t("common.cancel")}</Button>
+            <Button
+              variant={dialog?.mode === "delete" ? "danger" : "primary"}
+              disabled={busy || (dialog?.mode === "save" && !presetName.trim())}
+              onClick={() => dialog?.mode === "delete" ? remove(dialog.preset) : save()}
+              data-testid="style-preset-dialog-confirm"
+            >
+              {busy && <LoaderCircle size={14} className="animate-spin" />}
+              {t(dialog?.mode === "delete" ? "common.delete" : "common.save")}
+            </Button>
+          </>
         )}
+      >
+        {dialog?.mode === "delete" ? (
+          <p className="text-sm leading-6 text-text-secondary">{t("merge.deleteStyleDesc", { name: dialog.preset.name })}</p>
+        ) : (
+          <Field label={t("merge.stylePresetName")} htmlFor="style-preset-name">
+            <Input
+              id="style-preset-name"
+              data-testid="style-preset-name"
+              autoFocus
+              maxLength={64}
+              value={presetName}
+              onChange={(event) => { setPresetName(event.target.value); setDialogError(""); }}
+              onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing && !busy) save(); }}
+              placeholder={t("merge.stylePresetNamePlaceholder")}
+            />
+          </Field>
+        )}
+        {dialogError && <Notice tone="danger" className="mt-3">{dialogError}</Notice>}
       </Modal>
     </div>
   );

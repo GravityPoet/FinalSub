@@ -26,7 +26,7 @@ pub use voice_profiles::{
     discard_voice_recording, export_voice_profile, import_voice_profile, inspect_voice_source,
     link_cloud_voice_profile, list_voice_subtitle_cues, load_profiles as load_voice_profiles,
     prepare_voice_sample, refresh_cloud_voice_status, remove_voice_profile, rename_voice_profile,
-    retrain_cloud_voice_profile, save_voice_recording, CloudVoiceStatus,
+    retrain_cloud_voice_profile, save_voice_recording, voice_waveform, CloudVoiceStatus,
     CreateCloudVoiceProfileRequest, CreateVoiceProfileRequest, LinkCloudVoiceProfileRequest,
     PrepareVoiceSampleRequest, PreparedVoiceSample, RetrainCloudVoiceProfileRequest,
     VoiceCloneEngine, VoiceProfile, VoiceProfileLanguage, VoiceQualityIssue, VoiceQualityIssueCode,

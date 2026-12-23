@@ -10,7 +10,7 @@ export const formatTime = (seconds: number): string => {
 };
 
 export const useVideoPlayer = (
-  mergedSubtitles: Subtitle[],
+  mergedSubtitles: Pick<Subtitle, 'startTimeInSeconds' | 'endTimeInSeconds'>[],
   currentSubtitleIndex: number,
   setCurrentSubtitleIndex: (index: number) => void,
 ) => {
@@ -83,25 +83,6 @@ export const useVideoPlayer = (
     }
   };
 
-  // 快进快退
-  const seekVideo = (seconds: number) => {
-    if (playerRef.current) {
-      playerRef.current.currentTime = Math.max(
-        0,
-        Math.min(duration, playerRef.current.currentTime + seconds)
-      );
-    }
-  };
-
-  // 播放速度控制
-  const changePlaybackRate = (delta: number) => {
-    const newRate = Math.max(0.25, Math.min(2, playbackRate + delta));
-    setPlaybackRate(newRate);
-    if (playerRef.current) {
-      playerRef.current.playbackRate = newRate;
-    }
-  };
-
   const handleRateChange = (e: React.SyntheticEvent<HTMLVideoElement>) => {
     setPlaybackRate(e.currentTarget.playbackRate);
   };
@@ -109,9 +90,7 @@ export const useVideoPlayer = (
   return {
     currentTime,
     duration,
-    setDuration,
     isPlaying,
-    setIsPlaying,
     playbackRate,
     playerRef,
     handleTimeUpdate,
@@ -122,8 +101,6 @@ export const useVideoPlayer = (
     handleSubtitleClick,
     goToNextSubtitle,
     goToPreviousSubtitle,
-    seekVideo,
-    changePlaybackRate,
     setPlaybackRate: (rate: number) => {
       setPlaybackRate(rate);
       if (playerRef.current) {

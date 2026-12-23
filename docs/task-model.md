@@ -116,7 +116,7 @@ pub struct PipelineConfig {
 - 载荷：完整 `Task` 结构体
 - 触发时机：预览任务创建、状态变化、阶段变化、产物落盘、审核、完成、取消
 
-注意：真实任务流水线已全部接入（通过 `create_task` 进入后台 `task_runner`），支持 ASR、翻译、审核、TTS 和 FFmpeg compose；`create_preview_task` 依然保留用于快速的事件与 UI 模拟。
+注意：真实任务流水线已全部接入（通过 `create_task` 进入后台 `task_runner`），支持 ASR、翻译、审核、TTS 和 FFmpeg compose；`create_preview_task` 依然保留用于快速的事件与 UI 模拟，界面上已没有入口。
 
 ### `task-log`（已实现）
 

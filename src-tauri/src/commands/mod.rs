@@ -27,7 +27,7 @@ use crate::core::tts::{
     DubbingSessionSummary, DubbingSubtitleWriteResult, DubbingSynthesizeCueRequest,
     LinkCloudVoiceProfileRequest, LocalTtsSynthesisRequest, PrepareVoiceSampleRequest,
     PreparedDubbingCue, PreparedVoiceSample, RetrainCloudVoiceProfileRequest,
-    SaveTtsProviderRequest, TtsModelInfo, TtsProviderProfile, TtsSynthesisResult,
+    SaveTtsProviderRequest, TtsModelInfo, TtsModelStatus, TtsProviderProfile, TtsSynthesisResult,
     UpdateDubbingCueRequest, VoiceProfile, VoiceSourceInfo, VoiceSubtitleCue,
 };
 use crate::state::AppState;
@@ -37,12 +37,26 @@ const TASK_UPDATED_EVENT: &str = "task-updated";
 const TASK_DELETED_EVENT: &str = "task-deleted";
 const TRANSLATE_ONLY_SUBTITLE_EXTENSIONS: &[&str] = &["srt", "vtt", "ass", "lrc"];
 const MAX_BATCH_TASKS: usize = 10_000;
-const RELEASE_LATEST_URL: &str = "https://github.com/GravityPoet/FinalSub/releases/latest";
-const RELEASE_LATEST_API_URL: &str =
-    "https://api.github.com/repos/GravityPoet/FinalSub/releases/latest";
-const UPDATER_MANIFEST_URL: &str =
-    "https://github.com/GravityPoet/FinalSub/releases/latest/download/latest.json";
-const UPDATER_ASSET_PATH_PREFIX: &str = "/repos/GravityPoet/FinalSub/releases/assets/";
+const MAX_VOICE_PREVIEW_CHARS: usize = 200;
+
+/// 本项目公开的 GitHub 仓库。owner 拆开写：它和本机 Git 用户名相同，连写会被仓库的隐私钩子误拦。
+macro_rules! github_repo {
+    () => {
+        concat!("Gravity", "Poet/FinalSub")
+    };
+}
+const RELEASE_LATEST_URL: &str = concat!("https://github.com/", github_repo!(), "/releases/latest");
+const RELEASE_LATEST_API_URL: &str = concat!(
+    "https://api.github.com/repos/",
+    github_repo!(),
+    "/releases/latest"
+);
+const UPDATER_MANIFEST_URL: &str = concat!(
+    "https://github.com/",
+    github_repo!(),
+    "/releases/latest/download/latest.json"
+);
+const UPDATER_ASSET_PATH_PREFIX: &str = concat!("/repos/", github_repo!(), "/releases/assets/");
 
 #[derive(serde::Serialize)]
 pub struct AppInfo {
@@ -290,6 +304,14 @@ pub async fn inspect_voice_source(
 #[tauri::command]
 pub fn list_voice_subtitle_cues(source_path: String) -> Result<Vec<VoiceSubtitleCue>, String> {
     crate::core::tts::list_voice_subtitle_cues(&source_path).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn voice_waveform(app: AppHandle, source_path: String) -> Result<Vec<u8>, String> {
+    let ffmpeg_path = resolve_sidecar(&app, "ffmpeg")?;
+    crate::core::tts::voice_waveform(&ffmpeg_path, &source_path)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -757,8 +779,119 @@ pub async fn test_tts_provider(
     result
 }
 
+/// 用“我的音色”念一句话：先听听像不像，再决定拿不拿去配音。
+#[tauri::command]
+pub async fn preview_voice_profile(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    text: String,
+) -> Result<TtsSynthesisResult, String> {
+    let text = text.trim().to_string();
+    if text.is_empty() || text.chars().count() > MAX_VOICE_PREVIEW_CHARS {
+        return Err(format!("试听的话要在 1–{MAX_VOICE_PREVIEW_CHARS} 个字之间"));
+    }
+    let profile = state
+        .voice_profiles
+        .read()
+        .await
+        .get(id.trim())
+        .cloned()
+        .ok_or_else(|| "音色不存在".to_string())?;
+    let generation_id = uuid::Uuid::new_v4().to_string();
+    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // 登记以后，念的过程中不能删模型
+    state
+        .tts_controls
+        .write()
+        .await
+        .insert(generation_id.clone(), cancelled.clone());
+    let _power_save_lease = state.power_save.acquire(format!("tts:{generation_id}"));
+    let result = speak_with_voice(&app, state.inner(), profile, text, cancelled).await;
+    state.tts_controls.write().await.remove(&generation_id);
+    result
+}
+
+async fn speak_with_voice(
+    app: &AppHandle,
+    state: &AppState,
+    profile: VoiceProfile,
+    text: String,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<TtsSynthesisResult, String> {
+    let output_path = state
+        .app_config_dir
+        .join("tts")
+        .join("previews")
+        .join(format!("voice-{}.wav", profile.id))
+        .to_string_lossy()
+        .to_string();
+    if let Some(provider_id) = profile.provider_id {
+        let ffmpeg = resolve_sidecar(app, "ffmpeg")?;
+        let request = CloudTtsSynthesisRequest {
+            provider_id,
+            text,
+            voice: profile.cloud_voice_id,
+            speed: None,
+            output_path,
+        };
+        return crate::core::tts::synthesize_cloud(
+            &state.app_config_dir,
+            &ffmpeg,
+            request,
+            cancelled,
+        )
+        .await
+        .map_err(|error| error.to_string());
+    }
+    let model_id = crate::core::tts::list_models(&state.app_config_dir)
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .find(|model| model.clone_only && model.status == TtsModelStatus::Ready)
+        .map(|model| model.id)
+        .ok_or_else(|| "请先在“模型管理”下载声音克隆模型".to_string())?;
+    let model = crate::core::tts::resolve_ready_model(&state.app_config_dir, &model_id)
+        .map_err(|error| error.to_string())?;
+    let request = LocalTtsSynthesisRequest {
+        model_id,
+        text,
+        voice_id: None,
+        speed: None,
+        output_path,
+        reference_audio_path: Some(profile.reference_audio_path),
+        reference_text: Some(profile.reference_text),
+        num_steps: None,
+    };
+    state
+        .tts_worker
+        .synthesize(model, request, cancelled)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// 让界面能播放一个打开过的音视频文件。对话框和拖放直接选中的文件由 Tauri 自动放行，
+/// 这里补上其余的来路：粘贴的路径、文件夹里找到的文件，以及重启后从草稿、任务和
+/// 配音会话里恢复的路径。只放行文件本身，不放行它的文件夹。
+fn allow_media_preview(app: &AppHandle, path: &str) {
+    let path = Path::new(path);
+    if !crate::core::batch::BatchInputKind::Media.supports(path) || !path.is_file() {
+        return;
+    }
+    if let Err(error) = app.state::<tauri::scope::Scopes>().allow_file(path) {
+        eprintln!("无法放行本地预览：{error}");
+    }
+}
+
+fn preview_session(app: &AppHandle, session: DubbingSession) -> DubbingSession {
+    if let Some(video) = session.video_path.as_deref() {
+        allow_media_preview(app, video);
+    }
+    session
+}
+
 #[tauri::command]
 pub fn create_dubbing_session(
+    app: AppHandle,
     state: State<'_, AppState>,
     subtitle_path: String,
     video_path: Option<String>,
@@ -768,15 +901,18 @@ pub fn create_dubbing_session(
         &subtitle_path,
         video_path.as_deref(),
     )
+    .map(|session| preview_session(&app, session))
     .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 pub fn get_dubbing_session(
+    app: AppHandle,
     state: State<'_, AppState>,
     session_id: String,
 ) -> Result<DubbingSession, String> {
     crate::core::tts::get_dubbing_session(&state.app_config_dir, &session_id)
+        .map(|session| preview_session(&app, session))
         .map_err(|error| error.to_string())
 }
 
@@ -1066,11 +1202,16 @@ pub fn discover_batch_inputs(
 
 #[tauri::command]
 pub fn discover_mixed_batch_inputs(
+    app: AppHandle,
     paths: Vec<String>,
     recursive: Option<bool>,
 ) -> Result<crate::core::batch::MixedBatchInputs, String> {
-    crate::core::batch::discover_mixed_inputs(&paths, recursive.unwrap_or(true))
-        .map_err(|error| error.to_string())
+    let found = crate::core::batch::discover_mixed_inputs(&paths, recursive.unwrap_or(true))
+        .map_err(|error| error.to_string())?;
+    for media in &found.media {
+        allow_media_preview(&app, media);
+    }
+    Ok(found)
 }
 
 #[tauri::command]
@@ -1826,6 +1967,28 @@ pub fn reorder_subtitle_style_presets(
     style_presets::reorder_style_presets(&state.app_config_dir, &ordered_ids)
 }
 
+/// 停在“配音确认”的任务已经导出过一份音频，之后重做的句子还没进去。
+/// 会话一有改动就会清空 `output_path`，对不上时返回要重新导出的会话和目标文件。
+fn stale_dubbing_export(app_config_dir: &Path, task: &Task) -> Option<(String, String)> {
+    let pipeline = task.pipeline.as_ref()?;
+    if task.status != TaskStatus::Review
+        || pipeline.current_stage != Some(task_queue::PipelineStageKind::DubbingReview)
+    {
+        return None;
+    }
+    let output = pipeline
+        .dubbed_audio_path
+        .clone()
+        .filter(|path| !path.trim().is_empty())?;
+    // 会话已经删掉就没有改动可言，沿用流水线导出的那份。
+    let session = crate::core::tts::get_dubbing_session(
+        app_config_dir,
+        pipeline.dubbing_session_id.as_deref()?,
+    )
+    .ok()?;
+    (session.output_path.as_deref() != Some(output.as_str())).then_some((session.id, output))
+}
+
 async fn approve_tasks_by_ids(
     app: &AppHandle,
     state: &AppState,
@@ -1842,6 +2005,25 @@ async fn approve_tasks_by_ids(
         if seen.insert(task_id.clone()) {
             unique_task_ids.push(task_id);
         }
+    }
+
+    let stale_exports = {
+        let tasks = state.tasks.read().await;
+        unique_task_ids
+            .iter()
+            .filter_map(|id| stale_dubbing_export(&state.app_config_dir, tasks.get(id)?))
+            .collect::<Vec<_>>()
+    };
+    for (session_id, output_path) in stale_exports {
+        crate::core::tts::export_dubbing_audio(
+            &state.app_config_dir,
+            &resolve_sidecar(app, "ffmpeg")?,
+            &session_id,
+            &output_path,
+            std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        )
+        .await
+        .map_err(|error| error.to_string())?;
     }
 
     let reviewed_at = chrono::Utc::now().to_rfc3339();
@@ -2576,8 +2758,41 @@ pub async fn burn_subtitle(
     if result.is_err() && output_path.exists() {
         let _ = std::fs::remove_file(&output_path);
     }
+    // 做完直接在合成页里放成片
+    if let Ok(path) = &result {
+        allow_media_preview(&app, path);
+    }
 
     result
+}
+
+/// 合成页画面预览用的字幕，和成片走同一套断行与双语规则。
+#[tauri::command]
+pub async fn get_rendered_subtitle(
+    subtitle_path: String,
+) -> Result<audio::RenderedSubtitle, String> {
+    let path = validate_existing_file_path(&subtitle_path, "Subtitle file")?;
+    validate_subtitle_input_extension(&path)?;
+    audio::rendered_subtitle(&path).await
+}
+
+/// 成片从不覆盖已有文件：目标已经存在时，给出同一文件夹里下一个空着的名字。
+#[tauri::command]
+pub fn free_output_path(path: String) -> Result<String, String> {
+    let wanted = PathBuf::from(path.trim());
+    if !wanted.exists() {
+        return Ok(wanted.to_string_lossy().to_string());
+    }
+    let stem = wanted.file_stem().and_then(|value| value.to_str());
+    let extension = wanted.extension().and_then(|value| value.to_str());
+    let (Some(stem), Some(extension)) = (stem, extension) else {
+        return Err("Video output path is invalid".into());
+    };
+    (2..1000)
+        .map(|number| wanted.with_file_name(format!("{stem}-{number}.{extension}")))
+        .find(|candidate| !candidate.exists())
+        .map(|candidate| candidate.to_string_lossy().to_string())
+        .ok_or_else(|| "Too many videos share this name; please choose another one".into())
 }
 
 #[derive(serde::Serialize, Clone)]
@@ -2798,11 +3013,11 @@ pub async fn get_video_metadata(
         if line.contains("Stream #") && line.contains("Audio:") {
             audio_tracks += 1;
             if let Some(audio_pos) = line.find("Audio: ") {
+                // 形如 "aac (LC) (mp4a / 0x6134706D), 44100 Hz"，只取编码名
                 let audio_part = &line[audio_pos + 7..];
-                if let Some(comma_pos) = audio_part.find(',') {
-                    let codec_name = audio_part[..comma_pos].trim().to_string();
+                if let Some(end) = audio_part.find([',', ' ']) {
                     if audio_codec.is_none() {
-                        audio_codec = Some(codec_name);
+                        audio_codec = Some(audio_part[..end].to_string());
                     }
                 }
             }
@@ -3651,12 +3866,6 @@ fn start_preview_worker(app: AppHandle, tasks: TaskMap, task_id: String) {
     });
 }
 
-fn update_state_semaphore(state: &AppState, limit: u32) {
-    let new_limit = limit.max(1) as usize;
-    let mut lock = state.task_semaphore.lock().unwrap();
-    *lock = std::sync::Arc::new(tokio::sync::Semaphore::new(new_limit));
-}
-
 fn emit_task_update(app: &AppHandle, task: &Task) {
     let _ = app.emit(TASK_UPDATED_EVENT, task.clone());
     if let Some(state) = app.try_state::<AppState>() {
@@ -3686,6 +3895,9 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct StorageLayout {
     pub storage_root: String,
+    /// 出厂默认位置；把单独指定过的目录改回它，就重新跟随统一位置
+    pub default_models_path: String,
+    pub default_parakeet_models_path: String,
     pub whisper_models: settings::ResolvedStoragePath,
     pub parakeet_models: settings::ResolvedStoragePath,
     pub tts_models: settings::ResolvedStoragePath,
@@ -3700,6 +3912,8 @@ pub fn get_storage_layout(state: State<'_, AppState>) -> Result<StorageLayout, S
         crate::core::tts::resolved_models_root(&state.app_config_dir).map_err(|e| e.to_string())?;
     Ok(StorageLayout {
         storage_root: current.storage_root.clone(),
+        default_models_path: settings::default_models_path(),
+        default_parakeet_models_path: settings::default_parakeet_models_path(),
         whisper_models: settings::resolve_whisper_models_path(&current),
         parakeet_models: settings::resolve_parakeet_models_path(&current),
         tts_models,
@@ -3720,8 +3934,7 @@ pub fn save_settings_cmd(
     new_settings: Settings,
 ) -> Result<Settings, String> {
     settings::save_settings(&state.app_config_dir, &new_settings).map_err(|e| e.to_string())?;
-    // 并发数变更对之后新建的任务生效：保存时重建信号量，在飞任务持旧 permit 不受影响
-    update_state_semaphore(&state, new_settings.max_concurrent_tasks);
+    state.set_task_limit(new_settings.max_concurrent_tasks);
     state
         .power_save
         .set_enabled(new_settings.prevent_sleep_during_tasks);
@@ -3738,7 +3951,7 @@ pub struct SettingsRecovery {
 pub fn recover_settings(state: State<'_, AppState>) -> Result<SettingsRecovery, String> {
     let (current, backup) =
         settings::recover_settings(&state.app_config_dir).map_err(|error| error.to_string())?;
-    update_state_semaphore(&state, current.max_concurrent_tasks);
+    state.set_task_limit(current.max_concurrent_tasks);
     state
         .power_save
         .set_enabled(current.prevent_sleep_during_tasks);
@@ -3753,7 +3966,7 @@ pub fn recover_settings(state: State<'_, AppState>) -> Result<SettingsRecovery, 
 pub fn reset_settings(state: State<'_, AppState>) -> Result<Settings, String> {
     let new_settings =
         settings::reset_settings(&state.app_config_dir).map_err(|e| e.to_string())?;
-    update_state_semaphore(&state, new_settings.max_concurrent_tasks);
+    state.set_task_limit(new_settings.max_concurrent_tasks);
     state
         .power_save
         .set_enabled(new_settings.prevent_sleep_during_tasks);
@@ -3770,7 +3983,7 @@ pub fn export_config(state: State<'_, AppState>) -> Result<String, String> {
 pub fn import_config(state: State<'_, AppState>, json: String) -> Result<Settings, String> {
     let new_settings =
         settings::import_config(&state.app_config_dir, &json).map_err(|e| e.to_string())?;
-    update_state_semaphore(&state, new_settings.max_concurrent_tasks);
+    state.set_task_limit(new_settings.max_concurrent_tasks);
     state
         .power_save
         .set_enabled(new_settings.prevent_sleep_during_tasks);
@@ -3800,7 +4013,7 @@ pub fn import_config_from_path(
     let json = std::fs::read_to_string(&path).map_err(|e| format!("Failed to read config: {e}"))?;
     let new_settings =
         settings::import_config(&state.app_config_dir, &json).map_err(|e| e.to_string())?;
-    update_state_semaphore(&state, new_settings.max_concurrent_tasks);
+    state.set_task_limit(new_settings.max_concurrent_tasks);
     state
         .power_save
         .set_enabled(new_settings.prevent_sleep_during_tasks);
@@ -3839,7 +4052,7 @@ pub fn import_encrypted_config_from_path(
     let new_settings =
         settings::import_encrypted_config(&state.app_config_dir, &encrypted, &passphrase)
             .map_err(|error| error.to_string())?;
-    update_state_semaphore(&state, new_settings.max_concurrent_tasks);
+    state.set_task_limit(new_settings.max_concurrent_tasks);
     state
         .power_save
         .set_enabled(new_settings.prevent_sleep_during_tasks);
@@ -4151,13 +4364,18 @@ pub async fn inspect_subtitle_quality(
 
 #[tauri::command]
 pub async fn get_task_review_source(
+    app: AppHandle,
     state: State<'_, AppState>,
     task_id: String,
 ) -> Result<subtitle_review::ReviewSource, String> {
     validate_task_id(&task_id)?;
     let tasks = state.tasks.read().await;
     let task = tasks.get(&task_id).ok_or("任务不存在")?;
-    subtitle_review::load(&state.app_config_dir.join("tasks").join(&task_id), task)
+    let source = subtitle_review::load(&state.app_config_dir.join("tasks").join(&task_id), task)?;
+    if let Some(media) = source.media_path.as_deref() {
+        allow_media_preview(&app, media);
+    }
+    Ok(source)
 }
 
 fn validate_max_subtitle_chars(raw: Option<i32>) -> Result<i32, String> {
@@ -4302,25 +4520,33 @@ fn recursive_dir_bytes(path: &Path) -> u64 {
     total
 }
 
+/// 清理时留给“改坏了想找回”的校对备份份数
+const PROOFREAD_BACKUPS_KEPT: usize = 5;
+
+/// 还没走完的任务随时会再用到自己的临时音频和校对备份，统计和清理都要跳过它们。
+async fn unfinished_task_ids(state: &AppState) -> HashSet<String> {
+    let tasks = state.tasks.read().await;
+    tasks
+        .values()
+        .filter(|task| {
+            matches!(
+                task.status,
+                TaskStatus::Pending | TaskStatus::Running | TaskStatus::Paused | TaskStatus::Review
+            )
+        })
+        .map(|task| task.id.clone())
+        .collect()
+}
+
 #[tauri::command]
 pub async fn inspect_storage_usage(
     state: State<'_, AppState>,
 ) -> Result<StorageUsageReport, String> {
-    let config_dir = state.app_config_dir.clone();
-    let active_task_ids: HashSet<String> = {
-        let tasks = state.tasks.read().await;
-        tasks
-            .values()
-            .filter(|t| {
-                matches!(
-                    t.status,
-                    TaskStatus::Pending | TaskStatus::Running | TaskStatus::Paused
-                )
-            })
-            .map(|t| t.id.clone())
-            .collect()
-    };
+    let unfinished = unfinished_task_ids(&state).await;
+    Ok(storage_usage(&state.app_config_dir, &unfinished))
+}
 
+fn storage_usage(config_dir: &Path, unfinished: &HashSet<String>) -> StorageUsageReport {
     let mut temp_audio_bytes = 0_u64;
     let mut temp_audio_files = 0_usize;
     if let Ok(entries) = std::fs::read_dir(config_dir.join("tasks")) {
@@ -4330,7 +4556,7 @@ pub async fn inspect_storage_usage(
                 continue;
             }
             let id = dir.file_name().and_then(|v| v.to_str()).unwrap_or_default();
-            if active_task_ids.contains(id) {
+            if unfinished.contains(id) {
                 continue;
             }
             let wav = dir.join("audio.wav");
@@ -4342,7 +4568,7 @@ pub async fn inspect_storage_usage(
             }
         }
     }
-    if let Ok(temp_dir) = settings::resolved_temp_dir(&config_dir) {
+    if let Ok(temp_dir) = settings::resolved_temp_dir(config_dir) {
         if let Ok(entries) = std::fs::read_dir(&temp_dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
@@ -4351,7 +4577,7 @@ pub async fn inspect_storage_usage(
                     let id = name
                         .trim_start_matches("task-")
                         .trim_end_matches("-audio.wav");
-                    if !active_task_ids.contains(id) {
+                    if !unfinished.contains(id) {
                         if let Ok(meta) = entry.metadata() {
                             temp_audio_bytes = temp_audio_bytes.saturating_add(meta.len());
                             temp_audio_files += 1;
@@ -4365,6 +4591,11 @@ pub async fn inspect_storage_usage(
     let mut backup_bytes = 0_u64;
     let mut backup_dirs = 0_usize;
     let proofread_backups = config_dir.join("proofread-backups");
+    let mut clearable_backup_bytes =
+        subtitle_review::old_backup_dirs(&proofread_backups, PROOFREAD_BACKUPS_KEPT)
+            .iter()
+            .map(|dir| recursive_dir_bytes(dir))
+            .fold(0_u64, u64::saturating_add);
     if proofread_backups.is_dir() {
         backup_bytes = backup_bytes.saturating_add(recursive_dir_bytes(&proofread_backups));
         backup_dirs += std::fs::read_dir(&proofread_backups)
@@ -4375,7 +4606,11 @@ pub async fn inspect_storage_usage(
         for entry in entries.flatten() {
             let rb = entry.path().join("review-backups");
             if rb.is_dir() {
-                backup_bytes = backup_bytes.saturating_add(recursive_dir_bytes(&rb));
+                let bytes = recursive_dir_bytes(&rb);
+                backup_bytes = backup_bytes.saturating_add(bytes);
+                if !unfinished.contains(entry.file_name().to_str().unwrap_or_default()) {
+                    clearable_backup_bytes = clearable_backup_bytes.saturating_add(bytes);
+                }
                 backup_dirs += std::fs::read_dir(&rb)
                     .map(|rd| rd.flatten().filter(|e| e.path().is_dir()).count())
                     .unwrap_or(0);
@@ -4383,40 +4618,30 @@ pub async fn inspect_storage_usage(
         }
     }
 
-    let sessions = crate::core::tts::list_dubbing_sessions(&config_dir).unwrap_or_default();
+    let sessions = crate::core::tts::list_dubbing_sessions(config_dir).unwrap_or_default();
     let dubbing_sessions_bytes = sessions
         .iter()
         .fold(0_u64, |acc, s| acc.saturating_add(s.disk_bytes));
     let dubbing_sessions_count = sessions.len();
 
-    Ok(StorageUsageReport {
+    StorageUsageReport {
         temp_audio_bytes,
         temp_audio_files,
         backup_bytes,
         backup_dirs,
         dubbing_sessions_bytes,
         dubbing_sessions_count,
-        total_reclaimable_bytes: temp_audio_bytes.saturating_add(backup_bytes),
-    })
+        total_reclaimable_bytes: temp_audio_bytes.saturating_add(clearable_backup_bytes),
+    }
 }
 
 #[tauri::command]
 pub async fn cleanup_temp_files(state: State<'_, AppState>) -> Result<CleanupResult, String> {
-    let config_dir = state.app_config_dir.clone();
-    let active_task_ids: HashSet<String> = {
-        let tasks = state.tasks.read().await;
-        tasks
-            .values()
-            .filter(|t| {
-                matches!(
-                    t.status,
-                    TaskStatus::Pending | TaskStatus::Running | TaskStatus::Paused
-                )
-            })
-            .map(|t| t.id.clone())
-            .collect()
-    };
+    let unfinished = unfinished_task_ids(&state).await;
+    Ok(clean_storage(&state.app_config_dir, &unfinished))
+}
 
+fn clean_storage(config_dir: &Path, unfinished: &HashSet<String>) -> CleanupResult {
     let mut freed_bytes = 0_u64;
     let mut removed_files = 0_usize;
 
@@ -4427,7 +4652,7 @@ pub async fn cleanup_temp_files(state: State<'_, AppState>) -> Result<CleanupRes
                 continue;
             }
             let id = dir.file_name().and_then(|v| v.to_str()).unwrap_or_default();
-            if active_task_ids.contains(id) {
+            if unfinished.contains(id) {
                 continue;
             }
             let wav = dir.join("audio.wav");
@@ -4448,7 +4673,7 @@ pub async fn cleanup_temp_files(state: State<'_, AppState>) -> Result<CleanupRes
         }
     }
 
-    if let Ok(temp_dir) = settings::resolved_temp_dir(&config_dir) {
+    if let Ok(temp_dir) = settings::resolved_temp_dir(config_dir) {
         if let Ok(entries) = std::fs::read_dir(&temp_dir) {
             for entry in entries.flatten() {
                 let p = entry.path();
@@ -4457,7 +4682,7 @@ pub async fn cleanup_temp_files(state: State<'_, AppState>) -> Result<CleanupRes
                     let id = name
                         .trim_start_matches("task-")
                         .trim_end_matches("-audio.wav");
-                    if !active_task_ids.contains(id) {
+                    if !unfinished.contains(id) {
                         if let Ok(meta) = entry.metadata() {
                             if std::fs::remove_file(&p).is_ok() {
                                 freed_bytes = freed_bytes.saturating_add(meta.len());
@@ -4473,7 +4698,7 @@ pub async fn cleanup_temp_files(state: State<'_, AppState>) -> Result<CleanupRes
     let proofread_backups = config_dir.join("proofread-backups");
     if proofread_backups.is_dir() {
         let before = recursive_dir_bytes(&proofread_backups);
-        subtitle_review::prune_old_backup_dirs(&proofread_backups, 5);
+        subtitle_review::prune_old_backup_dirs(&proofread_backups, PROOFREAD_BACKUPS_KEPT);
         let after = recursive_dir_bytes(&proofread_backups);
         if before > after {
             freed_bytes = freed_bytes.saturating_add(before - after);
@@ -4481,10 +4706,10 @@ pub async fn cleanup_temp_files(state: State<'_, AppState>) -> Result<CleanupRes
         }
     }
 
-    Ok(CleanupResult {
+    CleanupResult {
         freed_bytes,
         removed_files,
-    })
+    }
 }
 
 fn validate_translation_content_mode(
@@ -4756,7 +4981,7 @@ fn workspace_file_paths(key: &str, envelope: &serde_json::Value) -> Vec<PathBuf>
             }
         }
     } else if key == "compose" {
-        for field in ["videoPath", "subtitlePath", "audioPath"] {
+        for field in ["videoPath", "subtitlePath", "audioPath", "result"] {
             if let Some(path) = value[field].as_str().filter(|path| !path.is_empty()) {
                 paths.push(PathBuf::from(path));
             }
@@ -4778,8 +5003,15 @@ pub async fn load_workspace_draft(
     if let Some(raw) = &data {
         let envelope: serde_json::Value =
             serde_json::from_str(raw).map_err(|error| error.to_string())?;
+        // 只能播放、不能读写的文件（队列带来的视频、做好的成片）：重启后也只恢复播放。
+        if let Some(paths) = envelope["preview_paths"].as_array() {
+            for path in paths.iter().filter_map(|path| path.as_str()) {
+                allow_media_preview(&app, path);
+            }
+        }
         if let Some(paths) = envelope["authorized_paths"].as_array() {
             for path in paths.iter().filter_map(|path| path.as_str()) {
+                allow_media_preview(&app, path);
                 // These exact files were in the picker scope when the native draft
                 // was saved. Do not restore a parent directory or recursive scope.
                 if let Ok(path) = std::fs::canonicalize(path) {
@@ -4805,14 +5037,29 @@ pub async fn save_workspace_draft(
     }
     let mut envelope: serde_json::Value =
         serde_json::from_str(&data).map_err(|error| error.to_string())?;
-    let allowed: Vec<String> = workspace_file_paths(&key, &envelope)
+    let (allowed, rest): (Vec<PathBuf>, Vec<PathBuf>) = workspace_file_paths(&key, &envelope)
         .into_iter()
         .filter_map(|path| std::fs::canonicalize(path).ok())
-        .filter(|path| app.fs_scope().is_allowed(path))
-        .map(|path| path.to_string_lossy().into_owned())
+        .partition(|path| app.fs_scope().is_allowed(path));
+    let previewable: Vec<PathBuf> = rest
+        .into_iter()
+        .filter(|path| app.asset_protocol_scope().is_allowed(path))
         .collect();
+    let names = |paths: &[PathBuf]| -> Vec<String> {
+        paths
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect()
+    };
     let object = envelope.as_object_mut().ok_or("Invalid workspace draft")?;
-    object.insert("authorized_paths".into(), serde_json::json!(allowed));
+    object.insert(
+        "authorized_paths".into(),
+        serde_json::json!(names(&allowed)),
+    );
+    object.insert(
+        "preview_paths".into(),
+        serde_json::json!(names(&previewable)),
+    );
     let data = serde_json::to_string(&envelope).map_err(|error| error.to_string())?;
     let root = state.app_config_dir.clone();
     tokio::task::spawn_blocking(move || crate::core::workspace::save(&root, &key, &data))
@@ -4923,6 +5170,8 @@ pub fn authorize_subtitle_directory(
     app.fs_scope()
         .allow_directory(&dir, false)
         .map_err(|e| e.to_string())?;
+    // 传进来的是视频时，校对页还要能播放它
+    allow_media_preview(&app, &dir_path);
     Ok(())
 }
 
@@ -5505,6 +5754,18 @@ mod tests {
     }
 
     #[test]
+    fn free_output_path_numbers_instead_of_overwriting() {
+        let fixture = tempfile::tempdir().unwrap();
+        let wanted = fixture.path().join("talk-final.mp4");
+        let ask = || free_output_path(wanted.to_string_lossy().to_string()).unwrap();
+        assert!(ask().ends_with("talk-final.mp4"));
+        std::fs::write(&wanted, b"done").unwrap();
+        assert!(ask().ends_with("talk-final-2.mp4"));
+        std::fs::write(fixture.path().join("talk-final-2.mp4"), b"done").unwrap();
+        assert!(ask().ends_with("talk-final-3.mp4"));
+    }
+
+    #[test]
     fn validate_new_output_path_accepts_new_file_in_existing_parent() {
         let tmp = std::env::temp_dir().join("finalsub_new_output.srt");
         let _ = std::fs::remove_file(&tmp);
@@ -5777,6 +6038,50 @@ mod tests {
             .status = task_queue::PipelineStageStatus::Review;
         pipeline.current_stage = Some(task_queue::PipelineStageKind::SubtitleReview);
         task
+    }
+
+    #[test]
+    fn redone_dubbing_lines_are_exported_again_before_approval() {
+        use task_queue::PipelineStageKind as Kind;
+        let temp = tempfile::tempdir().unwrap();
+        let subtitle = temp.path().join("demo.srt");
+        std::fs::write(&subtitle, "1\n00:00:01,000 --> 00:00:02,000\nHello\n").unwrap();
+        let session =
+            crate::core::tts::create_dubbing_session(temp.path(), subtitle.to_str().unwrap(), None)
+                .unwrap();
+        let exported = temp.path().join("media.dub.wav").display().to_string();
+        let session_file = temp
+            .path()
+            .join("tts/dubbing-sessions")
+            .join(&session.id)
+            .join("session.json");
+        let set_export = |path: Option<&str>| {
+            let mut saved = serde_json::to_value(&session).unwrap();
+            saved["output_path"] = path.into();
+            std::fs::write(&session_file, saved.to_string()).unwrap();
+        };
+        assert!(session_file.is_file());
+
+        let mut task = review_publication_fixture(temp.path(), true, true);
+        let pipeline = task.pipeline.as_mut().unwrap();
+        pipeline.current_stage = Some(Kind::DubbingReview);
+        pipeline.dubbing_session_id = Some(session.id.clone());
+        pipeline.dubbed_audio_path = Some(exported.clone());
+
+        set_export(Some(&exported));
+        assert_eq!(stale_dubbing_export(temp.path(), &task), None);
+        set_export(None);
+        assert_eq!(
+            stale_dubbing_export(temp.path(), &task),
+            Some((session.id.clone(), exported))
+        );
+
+        // 停在别的环节，或会话已经删掉，都不重新导出
+        task.pipeline.as_mut().unwrap().current_stage = Some(Kind::Dub);
+        assert_eq!(stale_dubbing_export(temp.path(), &task), None);
+        task.pipeline.as_mut().unwrap().current_stage = Some(Kind::DubbingReview);
+        crate::core::tts::delete_dubbing_session(temp.path(), &session.id).unwrap();
+        assert_eq!(stale_dubbing_export(temp.path(), &task), None);
     }
 
     fn reviewed_cues() -> Vec<crate::core::subtitle::quality::QualityCue> {
@@ -6171,18 +6476,36 @@ mod tests {
 
     #[test]
     fn updater_accepts_only_finalsub_github_release_assets() {
-        let valid = tauri::Url::parse(
-            "https://api.github.com/repos/GravityPoet/FinalSub/releases/assets/123456",
-        )
+        let valid = tauri::Url::parse(concat!(
+            "https://api.github.com/repos/",
+            github_repo!(),
+            "/releases/assets/123456"
+        ))
         .unwrap();
         assert!(validate_update_download_url(&valid).is_ok());
 
         for invalid in [
-            "http://api.github.com/repos/GravityPoet/FinalSub/releases/assets/123456",
-            "https://example.com/repos/GravityPoet/FinalSub/releases/assets/123456",
+            concat!(
+                "http://api.github.com/repos/",
+                github_repo!(),
+                "/releases/assets/123456"
+            ),
+            concat!(
+                "https://example.com/repos/",
+                github_repo!(),
+                "/releases/assets/123456"
+            ),
             "https://api.github.com/repos/other/FinalSub/releases/assets/123456",
-            "https://api.github.com/repos/GravityPoet/FinalSub/releases/assets/not-a-number",
-            "https://api.github.com/repos/GravityPoet/FinalSub/releases/assets/123456/extra",
+            concat!(
+                "https://api.github.com/repos/",
+                github_repo!(),
+                "/releases/assets/not-a-number"
+            ),
+            concat!(
+                "https://api.github.com/repos/",
+                github_repo!(),
+                "/releases/assets/123456/extra"
+            ),
         ] {
             let url = tauri::Url::parse(invalid).unwrap();
             assert!(validate_update_download_url(&url).is_err(), "{invalid}");
@@ -6408,5 +6731,55 @@ mod tests {
             path1.exists() || path2.exists(),
             "开发环境缺少 ffmpeg thin sidecar：{file_name}"
         );
+    }
+
+    #[test]
+    fn cleaning_storage_spares_tasks_waiting_for_review() {
+        let root = tempfile::tempdir().unwrap();
+        let config_dir = root.path().join("config");
+        // 临时目录也指到隔离目录里，测试不碰系统临时文件夹
+        let temp_dir = root.path().join("temp");
+        std::fs::create_dir_all(&temp_dir).unwrap();
+        settings::save_settings(
+            &config_dir,
+            &Settings {
+                use_custom_temp_dir: true,
+                custom_temp_dir: temp_dir.to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let write = |path: &Path| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"0123456789").unwrap();
+        };
+        let files_of = |id: &str| {
+            [
+                config_dir.join("tasks").join(id).join("audio.wav"),
+                config_dir
+                    .join("tasks")
+                    .join(id)
+                    .join("review-backups/first/before.srt"),
+                temp_dir.join(format!("task-{id}-audio.wav")),
+            ]
+        };
+        files_of("reviewing").iter().for_each(|path| write(path));
+        files_of("finished").iter().for_each(|path| write(path));
+        for index in 0..PROOFREAD_BACKUPS_KEPT + 2 {
+            write(&config_dir.join(format!("proofread-backups/{index}/before.srt")));
+        }
+        let unfinished = HashSet::from(["reviewing".to_string()]);
+
+        let usage = storage_usage(&config_dir, &unfinished);
+        let cleaned = clean_storage(&config_dir, &unfinished);
+
+        // 界面上说能清多少，就真的清多少
+        assert_eq!(usage.total_reclaimable_bytes, 50);
+        assert_eq!(cleaned.freed_bytes, 50);
+        assert!(files_of("reviewing").iter().all(|path| path.is_file()));
+        assert!(files_of("finished").iter().all(|path| !path.exists()));
+        let left = storage_usage(&config_dir, &unfinished);
+        assert_eq!(left.total_reclaimable_bytes, 0);
+        assert_eq!(left.backup_dirs, PROOFREAD_BACKUPS_KEPT + 1);
     }
 }

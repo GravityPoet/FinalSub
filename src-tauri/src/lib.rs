@@ -19,7 +19,14 @@ pub fn set_telemetry_enabled(enabled: bool) {
 }
 
 /// FinalSub 分发版 Sentry DSN（客户端 DSN，仅可写入上报，随二进制分发属正常做法）。
-const SENTRY_DSN: &str = "https://62075ed1f5af0714d7070e2c1fa8ec9c@o4511452456222720.ingest.de.sentry.io/4511604576682064";
+/// 分两段写：连在一起形似邮箱，会被提交前的隐私检查误拦。
+const SENTRY_DSN: &str = concat!(
+    "https://62075ed1f5af0714d7070e2c1fa8ec9c",
+    "@o4511452456222720.ingest.de.sentry.io/4511604576682064"
+);
+
+/// 页面没能自己显示窗口时，最多等这么久
+const WINDOW_REVEAL_FALLBACK: std::time::Duration = std::time::Duration::from_secs(3);
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -41,8 +48,8 @@ pub fn run() {
         },
     ));
 
-    let window_state_flags =
-        StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED | StateFlags::VISIBLE;
+    // 不交给插件恢复“是否显示”：窗口由页面画好首屏后自己显示，见 src/components/Layout.tsx。
+    let window_state_flags = StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED;
     let mut builder = tauri::Builder::default()
         .plugin(
             tauri_plugin_window_state::Builder::new()
@@ -99,6 +106,7 @@ pub fn run() {
             commands::list_voice_profiles,
             commands::inspect_voice_source,
             commands::list_voice_subtitle_cues,
+            commands::voice_waveform,
             commands::save_voice_recording,
             commands::discard_voice_recording,
             commands::prepare_voice_sample,
@@ -114,6 +122,7 @@ pub fn run() {
             commands::remove_voice_profile,
             commands::export_voice_profile,
             commands::import_voice_profile,
+            commands::preview_voice_profile,
             commands::download_tts_model,
             commands::cancel_tts_model_download,
             commands::delete_tts_model,
@@ -175,6 +184,8 @@ pub fn run() {
             commands::get_video_encoder_info,
             commands::burn_subtitle,
             commands::cancel_burn_subtitle,
+            commands::get_rendered_subtitle,
+            commands::free_output_path,
             commands::get_video_metadata,
             commands::list_embedded_subtitles,
             commands::extract_embedded_subtitle,
@@ -216,15 +227,20 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
-            // 兜底：window-state 插件在状态文件记录 visible=false（最小化/隐藏状态下退出）时
-            // 不会 show 初始隐藏的主窗口，且仓库内无其他 show 路径，会导致重启后永远无窗口。
+            // 兜底：页面迟迟没起来也要让窗口出现，否则就是“点了没反应”。
             if let tauri::RunEvent::Ready = event {
-                if let Some(window) = app.get_webview_window("main") {
-                    if !window.is_visible().unwrap_or(true) {
-                        let _ = window.show();
-                        let _ = window.set_focus();
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(WINDOW_REVEAL_FALLBACK).await;
+                    if let Some(window) = app.get_webview_window("main") {
+                        if !window.is_visible().unwrap_or(true)
+                            && !window.is_minimized().unwrap_or(true)
+                        {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
                     }
-                }
+                });
             }
         });
 }

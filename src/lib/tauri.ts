@@ -26,6 +26,7 @@ import {
   type DirEntry,
 } from "@tauri-apps/plugin-fs";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export const TASK_UPDATED_EVENT = "task-updated";
 export const TASK_DELETED_EVENT = "task-deleted";
@@ -35,6 +36,13 @@ type InvokeArgs = Record<string, unknown> | undefined;
 
 function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+/** 窗口启动时是藏着的，页面画好首屏后调用它；没成功的话后端过几秒会兜底显示。 */
+export function revealWindow(): void {
+  if (!isTauriRuntime()) return;
+  const appWindow = getCurrentWindow();
+  void appWindow.show().then(() => appWindow.setFocus()).catch(() => undefined);
 }
 
 async function invoke<T>(command: string, args?: InvokeArgs): Promise<T> {
@@ -800,6 +808,11 @@ export async function listVoiceSubtitleCues(sourcePath: string): Promise<VoiceSu
   return invoke("list_voice_subtitle_cues", { sourcePath });
 }
 
+/** 声音的起伏，每秒 20 个 0–255 的点；很长的素材只有前半小时 */
+export async function voiceWaveform(sourcePath: string): Promise<number[]> {
+  return invoke("voice_waveform", { sourcePath });
+}
+
 export async function saveVoiceRecording(dataBase64: string, mimeType: string): Promise<string> {
   return invoke("save_voice_recording", { dataBase64, mimeType });
 }
@@ -864,6 +877,11 @@ export async function removeVoiceProfile(id: string): Promise<void> {
 
 export async function exportVoiceProfile(id: string, outputPath: string): Promise<string> {
   return invoke("export_voice_profile", { id, outputPath });
+}
+
+/** 用这个音色念一句话，返回念好的音频 */
+export async function previewVoiceProfile(id: string, text: string): Promise<TtsSynthesisResult> {
+  return invoke("preview_voice_profile", { id, text });
 }
 
 export async function importVoiceProfile(inputPath: string): Promise<VoiceProfile> {
@@ -1147,10 +1165,6 @@ export async function createTasks(requests: CreateTaskRequest[]): Promise<Task[]
   return invoke("create_tasks", { requests });
 }
 
-export async function createPreviewTask(mediaPath: string): Promise<Task> {
-  return invoke("create_preview_task", { mediaPath });
-}
-
 export async function listTasks(): Promise<Task[]> {
   return invoke("list_tasks");
 }
@@ -1310,6 +1324,21 @@ export async function burnSubtitle(req: BurnSubtitleRequest): Promise<string> {
 
 export async function cancelBurnSubtitle(burnId: string): Promise<void> {
   return invoke("cancel_burn_subtitle", { burnId });
+}
+
+/** 成片会画出来的字幕：断行和双语判断与渲染一致，每一项是一种语言。 */
+export interface RenderedSubtitle {
+  bilingual: boolean;
+  cues: Array<{ start_ms: number; end_ms: number; lines: string[] }>;
+}
+
+export async function getRenderedSubtitle(subtitlePath: string): Promise<RenderedSubtitle> {
+  return invoke("get_rendered_subtitle", { subtitlePath });
+}
+
+/** 目标已存在时返回带编号的新名字，成片从不覆盖已有文件。 */
+export async function freeOutputPath(path: string): Promise<string> {
+  return invoke("free_output_path", { path });
 }
 
 export interface VideoMetadata {
@@ -1558,6 +1587,9 @@ export interface ResolvedStoragePath {
 
 export interface StorageLayout {
   storage_root: string;
+  /** 出厂默认位置；把单独指定过的目录改回它，就重新跟随统一位置 */
+  default_models_path: string;
+  default_parakeet_models_path: string;
   whisper_models: ResolvedStoragePath;
   parakeet_models: ResolvedStoragePath;
   tts_models: ResolvedStoragePath;
@@ -1898,6 +1930,16 @@ let mockVoiceProfilesState: VoiceProfile[] = [
     created_at: Date.now() - 43_200_000,
   },
 ];
+/** 一句一停的假波形，只给浏览器预览用 */
+function mockWaveform(seconds: number): number[] {
+  return Array.from({ length: Math.round(seconds * 20) }, (_, index) => {
+    const phrase = index % 47;
+    if (index < 9 || phrase > 38) return 4;
+    const swell = Math.sin((phrase / 38) * Math.PI);
+    const syllable = 0.45 + 0.55 * Math.abs(Math.sin(index * 0.9) * Math.cos(index * 0.37));
+    return Math.round(255 * swell ** 0.4 * syllable);
+  });
+}
 let mockDubbingSessionState: DubbingSession | null = null;
 let mockLogsState: LogEntry[] = [
   {
@@ -2007,6 +2049,16 @@ function mockResolvedStoragePath(
   return { path: configuredPath || factoryPath, source: "system-default" };
 }
 
+let mockStorageUsage: StorageUsageReport = {
+  temp_audio_bytes: 384_000_000,
+  temp_audio_files: 3,
+  backup_bytes: 1_240_000,
+  backup_dirs: 9,
+  dubbing_sessions_bytes: 126_000_000,
+  dubbing_sessions_count: 2,
+  total_reclaimable_bytes: 384_600_000,
+};
+
 function mockStorageLayout(): StorageLayout {
   const settings = currentMockSettings();
   const storageRoot = mockAbsoluteStoragePath(settings.storage_root);
@@ -2017,6 +2069,8 @@ function mockStorageLayout(): StorageLayout {
       : { path: "/tmp/FinalSub", source: "system-default" as const };
   return {
     storage_root: settings.storage_root,
+    default_models_path: "~/Tools/Local-LLM/whisper-models",
+    default_parakeet_models_path: "~/Tools/Local-LLM/parakeet-models",
     whisper_models: mockResolvedStoragePath(
       settings.models_path,
       "~/Tools/Local-LLM/whisper-models",
@@ -2386,6 +2440,13 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
       return currentMockSettings();
     case "get_storage_layout":
       return mockStorageLayout();
+    case "inspect_storage_usage":
+      return mockStorageUsage;
+    case "cleanup_temp_files": {
+      const freed = mockStorageUsage.total_reclaimable_bytes;
+      mockStorageUsage = { ...mockStorageUsage, temp_audio_bytes: 0, temp_audio_files: 0, total_reclaimable_bytes: 0 };
+      return { freed_bytes: freed, removed_files: 4 } satisfies CleanupResult;
+    }
     case "get_power_save_status":
       return {
         enabled: currentMockSettings().prevent_sleep_during_tasks,
@@ -2420,6 +2481,14 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
         { start_ms: 5450, end_ms: 7350, text: "相邻台词会自动吸收到推荐时长。" },
         { start_ms: 12000, end_ms: 14000, text: "间隔过大时不会跨越语境。" },
       ] satisfies VoiceSubtitleCue[];
+    case "voice_waveform":
+      return mockWaveform(/ref\.wav$/.test(String(args?.sourcePath)) ? 8 : /previews/.test(String(args?.sourcePath)) ? 4.2 : 42.6);
+    case "preview_voice_profile":
+      return {
+        output_path: `<HOME>/FinalSub/tts/previews/voice-${String(args?.id)}.wav`,
+        sample_rate: 24000,
+        duration_ms: 4200,
+      } satisfies TtsSynthesisResult;
     case "save_voice_recording":
       return "<HOME>/Library/Application Support/FinalSub/tts/voice-profiles/.recordings/mock.webm";
     case "discard_voice_recording":
@@ -2976,6 +3045,16 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
     case "transcribe_audio":
     case "transcribe_parakeet":
       return String(args?.outputPath ?? "<HOME>/FinalSub/output.srt");
+    case "free_output_path":
+      return String(args?.path ?? "");
+    case "get_rendered_subtitle":
+      return {
+        bilingual: true,
+        cues: [
+          { start_ms: 800, end_ms: 3200, lines: ["Every subtitle track starts with sound", "每一条字幕，都从声音开始"] },
+          { start_ms: 3400, end_ms: 6100, lines: ["Then the words find their place", "然后，文字找到自己的位置"] },
+        ],
+      } satisfies RenderedSubtitle;
     case "burn_subtitle":
     case "generate_subtitle_preview":
       return String(args?.req && typeof args.req === "object" && "output_path" in args.req
@@ -2989,7 +3068,6 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
     case "convert_strings_opencc":
       return Array.isArray(args?.texts) ? args.texts : [];
     case "create_task":
-    case "create_preview_task":
     case "cancel_task":
     case "pause_task":
     case "resume_task":

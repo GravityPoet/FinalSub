@@ -25,6 +25,10 @@ const ZIPVOICE_MAX_SELECTION_MS: u64 = 10_000;
 const ELEVENLABS_MIN_SELECTION_MS: u64 = 5_000;
 const ELEVENLABS_IDEAL_SELECTION_MIN_MS: u64 = 30_000;
 const ELEVENLABS_MAX_SELECTION_MS: u64 = 180_000;
+/// 波形每秒取几个点，界面按同样的密度换算时间
+const WAVEFORM_POINTS_PER_SECOND: usize = 20;
+const WAVEFORM_SAMPLE_RATE: usize = 8_000;
+const WAVEFORM_MAX_SECONDS: usize = 30 * 60;
 const PROFILE_FILE: &str = "profile.json";
 const PREPARED_FILE: &str = "prepared.json";
 const REFERENCE_FILE: &str = "ref.wav";
@@ -584,6 +588,52 @@ pub async fn inspect_voice_source(
     })
 }
 
+/// 素材的音量起伏，每秒 20 个 0–255 的点，用来在界面上画波形。
+/// 很长的素材只取前半小时，后面的界面画成平的。
+pub async fn voice_waveform(ffmpeg_path: &Path, source_path: &str) -> Result<Vec<u8>> {
+    let source = validate_source_path(source_path)?;
+    let output = Command::new(ffmpeg_path)
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error", "-i"])
+        .arg(&source)
+        .args(["-vn", "-ac", "1", "-f", "s16le"])
+        .args(["-ar", &WAVEFORM_SAMPLE_RATE.to_string()])
+        .args(["-t", &WAVEFORM_MAX_SECONDS.to_string(), "-"])
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|error| FinalSubError::Validation(format!("无法读取声音：{error}")))?;
+    if !output.status.success() {
+        return Err(FinalSubError::Validation(format!(
+            "无法读取声音：{}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(waveform_points(&output.stdout))
+}
+
+/// 按整段里最响的地方归一，声音小的录音也看得出哪里在说话；
+/// 几乎没有声音的不放大，免得把底噪画成人声。
+fn waveform_points(pcm: &[u8]) -> Vec<u8> {
+    const QUIET: f64 = 0.01;
+    let levels = pcm
+        .chunks(WAVEFORM_SAMPLE_RATE / WAVEFORM_POINTS_PER_SECOND * 2)
+        .map(|chunk| {
+            let samples = chunk.chunks_exact(2);
+            let count = samples.len().max(1) as f64;
+            let energy: f64 = samples
+                .map(|pair| f64::from(i16::from_le_bytes([pair[0], pair[1]])) / 32_768.0)
+                .map(|sample| sample * sample)
+                .sum();
+            (energy / count).sqrt()
+        })
+        .collect::<Vec<_>>();
+    let loudest = levels.iter().copied().fold(QUIET, f64::max);
+    levels
+        .into_iter()
+        .map(|level| ((level / loudest).powf(0.7) * 255.0).round() as u8)
+        .collect()
+}
+
 pub fn list_voice_subtitle_cues(source_path: &str) -> Result<Vec<VoiceSubtitleCue>> {
     let path = PathBuf::from(source_path.trim());
     if !path.is_absolute() || !path.is_file() {
@@ -662,6 +712,19 @@ fn db_from_energy(energy: f64, count: usize) -> f64 {
     }
 }
 
+/// 背景噪声取全段最安静的十分之一。说话再密也有换气和停顿；要是只看“没在说话的部分”，
+/// 遇上从头说到尾的素材，剩下的只有开口那一下，会把人声当成噪声。
+fn noise_floor_db(samples: &[f32]) -> f64 {
+    const FRAME: usize = VAD_SAMPLE_RATE as usize / 50;
+    let mut frames = samples
+        .chunks_exact(FRAME)
+        .map(|frame| frame.iter().map(|value| f64::from(*value).powi(2)).sum())
+        .collect::<Vec<f64>>();
+    frames.sort_by(f64::total_cmp);
+    let quiet = &frames[..frames.len().div_ceil(10)];
+    db_from_energy(quiet.iter().sum(), quiet.len() * FRAME)
+}
+
 fn analyze_reference(
     path: &Path,
     vad_model_path: &Path,
@@ -689,9 +752,7 @@ fn analyze_reference(
     }
 
     let mut speech_energy = 0.0;
-    let mut noise_energy = 0.0;
     let mut speech_count = 0usize;
-    let mut noise_count = 0usize;
     let mut peak = 0.0f64;
     let mut clipped = 0usize;
     for (index, sample) in samples.iter().enumerate() {
@@ -704,9 +765,6 @@ fn analyze_reference(
         if speech_mask[index] {
             speech_energy += value * value;
             speech_count += 1;
-        } else {
-            noise_energy += value * value;
-            noise_count += 1;
         }
     }
     let speech_ms = (speech_count as u128 * 1_000 / VAD_SAMPLE_RATE as u128) as u64;
@@ -716,13 +774,10 @@ fn analyze_reference(
         speech_count as f64 / samples.len() as f64
     };
     let rms_db = db_from_energy(speech_energy, speech_count);
-    let noise_db = db_from_energy(noise_energy, noise_count);
     let snr_db = if speech_count == 0 {
         0.0
-    } else if noise_count == 0 || noise_db <= -150.0 {
-        40.0
     } else {
-        (rms_db - noise_db).clamp(0.0, 40.0)
+        (rms_db - noise_floor_db(samples)).clamp(0.0, 40.0)
     };
     let peak_db = if peak <= 1e-8 {
         -160.0
@@ -1908,6 +1963,41 @@ mod tests {
     }
 
     #[test]
+    fn noise_floor_follows_background_noise_not_dense_speech() {
+        use std::f64::consts::{PI, TAU};
+
+        // 8 秒从头说到尾：每 0.25 秒一个音节，之间只停 50 毫秒
+        let speech = |index: usize| {
+            let seconds = index as f64 / f64::from(VAD_SAMPLE_RATE);
+            let syllable = (seconds * 4.0).fract() / 0.8;
+            let loudness = if syllable < 1.0 {
+                (syllable * PI).sin()
+            } else {
+                0.0
+            };
+            0.3 * loudness * (seconds * 180.0 * TAU).sin()
+        };
+        let mut seed = 1u32;
+        let mut floor_with = |noise_rms: f64| {
+            let samples = (0..VAD_SAMPLE_RATE as usize * 8)
+                .map(|index| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let random = f64::from(seed) / f64::from(u32::MAX) * 2.0 - 1.0;
+                    (speech(index) + random * noise_rms * 3f64.sqrt()) as f32
+                })
+                .collect::<Vec<_>>();
+            noise_floor_db(&samples)
+        };
+
+        assert!(floor_with(0.0) < -100.0);
+        for noise_rms in [0.05, 0.02, 0.005] {
+            let expected = 20.0 * f64::log10(noise_rms);
+            let floor = floor_with(noise_rms);
+            assert!((floor - expected).abs() < 1.5, "{floor} 应接近 {expected}");
+        }
+    }
+
+    #[test]
     fn profile_store_roundtrips_and_delete_is_recoverable() {
         let root = tempfile::tempdir().unwrap();
         let id = Uuid::new_v4().to_string();
@@ -1941,6 +2031,29 @@ mod tests {
             std::fs::read_dir(trash_root(root.path())).unwrap().count(),
             1
         );
+    }
+
+    #[test]
+    fn waveform_shows_where_the_voice_is() {
+        let tone = |seconds: f64, amplitude: f64| {
+            (0..(WAVEFORM_SAMPLE_RATE as f64 * seconds) as usize)
+                .flat_map(|index| {
+                    let sample = (index as f64 * 0.3).sin() * amplitude * 32_767.0;
+                    (sample as i16).to_le_bytes()
+                })
+                .collect::<Vec<u8>>()
+        };
+        // 半秒空白、一秒小声说话、半秒空白
+        let points = waveform_points(&[tone(0.5, 0.0), tone(1.0, 0.1), tone(0.5, 0.0)].concat());
+        assert_eq!(points.len(), 40);
+        assert!(points[..10].iter().all(|point| *point == 0));
+        assert!(points[10..30].iter().all(|point| *point > 200));
+        assert!(points[30..].iter().all(|point| *point == 0));
+        // 只有底噪的时候不能放大成人声
+        assert!(waveform_points(&tone(1.0, 0.001))
+            .iter()
+            .all(|point| *point < 60));
+        assert!(waveform_points(&[]).is_empty());
     }
 
     #[test]
