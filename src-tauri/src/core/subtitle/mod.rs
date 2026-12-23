@@ -534,69 +534,93 @@ fn parse_time_component(name: &str, raw: &str) -> crate::error::Result<u64> {
         .map_err(|_| crate::error::FinalSubError::Parse(format!("bad {name}: {raw}")))
 }
 
-fn parse_srt_block(block: &str) -> crate::error::Result<Cue> {
-    let lines: Vec<&str> = block.lines().collect();
-    if lines.len() < 3 {
-        return Err(crate::error::FinalSubError::Parse(
-            "bad SRT block: expected index, timing, and text".into(),
-        ));
+/// 时间行返回起止时间，普通文字返回 `None`；看着像时间但写坏了的返回错误，
+/// 免得悄悄丢掉那一条。
+fn parse_srt_timing(line: &str) -> Option<crate::error::Result<(u64, u64)>> {
+    let (start, rest) = line.split_once("-->")?;
+    // 结束时间后面可能带位置参数，只取第一段。
+    let end = rest.split_whitespace().next().unwrap_or_default();
+    let looks_like_time = |raw: &str| {
+        raw.split_whitespace().next().is_some_and(|token| {
+            token.contains(':') && token.starts_with(|character: char| character.is_ascii_digit())
+        })
+    };
+    if !looks_like_time(start) && !looks_like_time(end) {
+        return None;
     }
-
-    let index_raw = lines[0].trim().trim_start_matches('\u{feff}');
-    let index: u32 = index_raw
-        .parse()
-        .map_err(|_| crate::error::FinalSubError::Parse(format!("bad cue index: {index_raw}")))?;
-
-    let timing = lines[1].trim();
-    let arrow = "-->";
-    let arrow_pos = timing
-        .find(arrow)
-        .ok_or_else(|| crate::error::FinalSubError::Parse(format!("bad cue timing: {timing}")))?;
-    let start_str = &timing[..arrow_pos];
-    let end_str = &timing[arrow_pos + arrow.len()..];
-
-    let start_ms = parse_srt_time(start_str)?;
-    let end_ms = parse_srt_time(end_str)?;
-    if end_ms <= start_ms {
-        return Err(crate::error::FinalSubError::Parse(format!(
-            "cue end must be after start: {timing}"
-        )));
-    }
-
-    let text = lines[2..].join("\n").trim().to_string();
-
-    if text.is_empty() {
-        return Err(crate::error::FinalSubError::Parse(format!(
-            "empty cue text: {index}"
-        )));
-    }
-
-    Ok(Cue {
-        index,
-        start_ms,
-        end_ms,
-        text,
-    })
+    Some(parse_srt_time(start).and_then(|start| Ok((start, parse_srt_time(end)?))))
 }
 
+/// 时间行上方的序号在第几行、是多少。和时间行之间隔着空行的数字，只有正好接上
+/// 前一条才算序号，否则是前一条字幕的文字。
+fn srt_number_above(lines: &[&str], timing_row: usize, expected: u32) -> Option<(usize, u32)> {
+    let row = lines[..timing_row]
+        .iter()
+        .rposition(|line| !line.trim().is_empty())?;
+    let number = lines[row].trim().parse().ok()?;
+    (row + 1 == timing_row || number == expected).then_some((row, number))
+}
+
+/// 逐行找时间行，两条时间行之间就是一条字幕的文字。所以缺序号、缺空行、文字里夹着
+/// 空行、时间后面带坐标的文件都能读；没有文字的条目跳过，结束时间不对的补成 2 秒。
+/// 校对页的 `srtCues` 用同样的规则，两边要一起改。
 pub fn parse_srt(srt: &str) -> crate::error::Result<Vec<Cue>> {
+    let parse_error = |message: String| crate::error::FinalSubError::Parse(message);
     let normalized = srt.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = normalized.trim_start_matches('\u{feff}').lines().collect();
+    let mut timings = Vec::new();
+    for (row, line) in lines.iter().enumerate() {
+        if let Some(timing) = parse_srt_timing(line) {
+            let (start_ms, end_ms) = timing.map_err(|_| {
+                parse_error(format!("第 {} 行的时间写错了：{}", row + 1, line.trim()))
+            })?;
+            timings.push((row, start_ms, end_ms));
+        }
+    }
+    if timings.is_empty() {
+        return Err(parse_error(if normalized.trim().is_empty() {
+            "字幕文件是空的".into()
+        } else {
+            "没有找到字幕的时间行，这可能不是 SRT 字幕".into()
+        }));
+    }
+
     let mut cues = Vec::new();
-    let mut saw_block = false;
-    for block in normalized.split("\n\n") {
-        let block = block.trim();
-        if block.is_empty() {
+    let mut expected = 1;
+    for (position, &(row, start_ms, end_ms)) in timings.iter().enumerate() {
+        let number = srt_number_above(&lines, row, expected).map_or(expected, |(_, number)| number);
+        expected = number.saturating_add(1);
+        let next = timings.get(position + 1);
+        let text_end = next.map_or(lines.len(), |&(next_row, ..)| {
+            srt_number_above(&lines, next_row, expected).map_or(next_row, |(row, _)| row)
+        });
+        let text = lines[row + 1..text_end]
+            .iter()
+            .filter(|line| !line.trim().is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("\n")
+            .trim()
+            .to_string();
+        if text.is_empty() {
             continue;
         }
-        saw_block = true;
-        cues.push(parse_srt_block(block)?);
+        let end_ms = if end_ms > start_ms {
+            end_ms
+        } else {
+            // 补出来的结束时间不压到下一条。
+            let next_start = next.map(|next| next.1).filter(|&next| next > start_ms);
+            ensure_end_after_start(start_ms, end_ms).min(next_start.unwrap_or(u64::MAX))
+        };
+        cues.push(Cue {
+            index: (cues.len() + 1) as u32,
+            start_ms,
+            end_ms,
+            text,
+        });
     }
     if cues.is_empty() {
-        return Err(crate::error::FinalSubError::Parse(if saw_block {
-            "no valid SRT cues found".into()
-        } else {
-            "empty SRT".into()
-        }));
+        return Err(parse_error("字幕文件里没有文字".into()));
     }
     Ok(cues)
 }
@@ -928,7 +952,7 @@ mod tests {
     #[test]
     fn empty_srt() {
         let err = SubtitleTrack::from_srt("").unwrap_err();
-        assert!(err.to_string().contains("empty SRT"));
+        assert!(err.to_string().contains("字幕文件是空的"));
     }
 
     #[test]
@@ -949,15 +973,89 @@ mod tests {
 
     #[test]
     fn malformed_srt_fails() {
-        let err = SubtitleTrack::from_srt("not an srt block\nwithout timing\n\n").unwrap_err();
-        assert!(err.to_string().contains("bad SRT block"));
+        for (input, expected) in [
+            ("not an srt block\nwithout timing\n\n", "没有找到字幕的时间行"),
+            ("1\n00:00:01,000 --> 00:00:02,000\n \n", "没有文字"),
+            // 时间写坏时报出行号，不悄悄丢掉这一条。
+            (
+                "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n2\n00:00:xx,000 --> 00:00:04,000\nBye\n",
+                "第 6 行的时间写错了",
+            ),
+        ] {
+            let err = SubtitleTrack::from_srt(input).unwrap_err().to_string();
+            assert!(err.contains(expected), "{err}");
+        }
     }
 
     #[test]
-    fn zero_duration_srt_fails() {
-        let input = "1\n00:00:01,000 --> 00:00:01,000\nHello\n\n";
-        let err = SubtitleTrack::from_srt(input).unwrap_err();
-        assert!(err.to_string().contains("cue end must be after start"));
+    fn one_odd_cue_does_not_fail_the_whole_srt() {
+        let read = |srt: &str| -> Vec<(u32, u64, u64, String)> {
+            SubtitleTrack::from_srt(srt)
+                .unwrap()
+                .cues
+                .into_iter()
+                .map(|cue| (cue.index, cue.start_ms, cue.end_ms, cue.text))
+                .collect()
+        };
+        let cue = |index, start, end, text: &str| (index, start, end, text.to_string());
+        let hello = "1\n00:00:01,000 --> 00:00:02,000\nHello\n\n";
+        let bye = "3\n00:00:04,000 --> 00:00:05,000\nBye\n\n";
+        let first = cue(1, 1_000, 2_000, "Hello");
+        let last = |index| cue(index, 4_000, 5_000, "Bye");
+
+        // 起止相同：补 2 秒，但不压到下一条；后面没有字幕时补满 2 秒。
+        assert_eq!(
+            read(&format!(
+                "{hello}2\n00:00:03,000 --> 00:00:03,000\nWorld\n\n{bye}"
+            )),
+            [first.clone(), cue(2, 3_000, 4_000, "World"), last(3)]
+        );
+        assert_eq!(
+            read("1\n00:00:03,000 --> 00:00:02,000\nWorld"),
+            [cue(1, 3_000, 5_000, "World")]
+        );
+        // 没有文字、只有空格：跳过。
+        for empty in ["", " \n", "\n"] {
+            assert_eq!(
+                read(&format!(
+                    "{hello}2\n00:00:03,000 --> 00:00:04,000\n{empty}\n{bye}"
+                )),
+                [first.clone(), last(2)]
+            );
+        }
+        // 文字里夹空行、时间后面带坐标、缺序号、条目之间缺空行、每行之间都多一个空行。
+        for (srt, expected) in [
+            (
+                format!("1\n00:00:01,000 --> 00:00:02,000\nHello\n\nagain\n\n{bye}"),
+                vec![cue(1, 1_000, 2_000, "Hello\nagain"), last(2)],
+            ),
+            (
+                format!("1\n00:00:01,000 --> 00:00:02,000 X1:100 X2:200 Y1:300\nHello\n\n{bye}"),
+                vec![first.clone(), last(2)],
+            ),
+            (
+                "\u{feff}00:00:01,000 --> 00:00:02,000\nHello\n\n00:00:04,000 --> 00:00:05,000\nBye"
+                    .into(),
+                vec![first.clone(), last(2)],
+            ),
+            (
+                "1\n00:00:01,000 --> 00:00:02,000\nHello\n2\n00:00:04,000 --> 00:00:05,000\nBye"
+                    .into(),
+                vec![first.clone(), last(2)],
+            ),
+            (
+                "1\r\r\n00:00:01,000 --> 00:00:02,000\r\r\nHello\r\r\n\r\r\n2\r\r\n00:00:04,000 --> 00:00:05,000\r\r\nBye\r\r\n"
+                    .into(),
+                vec![first.clone(), last(2)],
+            ),
+        ] {
+            assert_eq!(read(&srt), expected, "{srt:?}");
+        }
+        // 文字本身是数字或带箭头，都不能当成序号和时间。
+        assert_eq!(
+            read("1\n00:00:01,000 --> 00:00:02,000\n2 steps: A --> B\n2024\n\n00:00:04,000 --> 00:00:05,000\n42"),
+            [cue(1, 1_000, 2_000, "2 steps: A --> B\n2024"), cue(2, 4_000, 5_000, "42")]
+        );
     }
 
     #[test]

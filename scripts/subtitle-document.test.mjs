@@ -47,6 +47,26 @@ test('VTT edits retain identifiers, cue positioning, STYLE, REGION and NOTE meta
   const result = editSubtitleDocument(original, 'vtt', edited);
   for (const fragment of ['WEBVTT Title', 'STYLE\n::cue', 'REGION\nid:review', 'NOTE Keep this note', 'original-cue', 'line:10% align:start region:review', 'Edited']) assert.ok(result.includes(fragment), fragment);
 });
+test('one odd SRT cue neither disappears nor moves when another cue is edited', () => {
+  const original = '\uFEFF1\r\n00:00:01,000 --> 00:00:02,000 X1:100 Y1:200\r\nHello\r\n\r\nagain\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\n \r\n\r\n00:00:05,000 --> 00:00:06,000\r\n42\r\n4\r\n00:00:07,000 --> 00:00:08,000\r\nA --> B\r\n';
+  const edited = entries(original, 'srt');
+  assert.deepEqual(edited.map((entry) => entry.text), ['Hello\nagain', '42', 'A --> B']);
+  assert.equal(editSubtitleDocument(original, 'srt', edited), original);
+  edited[2].text = 'Edited';
+  assert.equal(
+    editSubtitleDocument(original, 'srt', edited),
+    '\uFEFF1\r\n00:00:01,000 --> 00:00:02,000 X1:100 Y1:200\r\nHello\r\nagain\r\n\r\n2\r\n00:00:05,000 --> 00:00:06,000\r\n42\r\n\r\n3\r\n00:00:07,000 --> 00:00:08,000\r\nEdited\r\n',
+  );
+});
+test('a VTT with an empty cue can still be saved and keeps that cue', () => {
+  const original = 'WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n\n00:02.000 --> 00:03.000\n \n\n00:03.000 --> 00:04.000\nBye\n';
+  const edited = entries(original, 'vtt');
+  assert.equal(edited.length, 2);
+  edited[1].text = 'Edited';
+  const result = editSubtitleDocument(original, 'vtt', edited);
+  assert.ok(result.includes('00:02.000 --> 00:03.000\n '));
+  assert.deepEqual(entries(result, 'vtt').map((entry) => entry.text), ['Hello', 'Edited']);
+});
 test('LRC edits preserve tags and compensate the original offset exactly once', () => {
   const original = '[ti:Original song]\n[ar:Original artist]\n[offset:200]\n[00:01.00]Hello\n';
   const edited = entries(original, 'lrc'); edited[0].text = 'Edited'; edited[0].startEndTime = '00:00:01,500 --> 00:00:05,500';

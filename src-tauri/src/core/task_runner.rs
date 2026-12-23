@@ -2904,11 +2904,13 @@ fn restore_translated_checkpoint(track: &mut SubtitleTrack, checkpoint: &Subtitl
     }
 
     for idx in 0..checkpoint_len {
-        if checkpoint.cues[idx]
-            .text
-            .contains(TRANSLATION_FAILED_PLACEHOLDER)
+        // 占位符表示该行未翻译成功：从此行起重新翻译，不把失败文本当作已完成译文。
+        // 空译文读回来时会少一条，时间对不上就停在这里，免得后面的译文全部错位。
+        if checkpoint.cues[idx].start_ms != track.cues[idx].start_ms
+            || checkpoint.cues[idx]
+                .text
+                .contains(TRANSLATION_FAILED_PLACEHOLDER)
         {
-            // 占位符表示该行未翻译成功：从此行起重新翻译，不把失败文本当作已完成译文。
             return idx;
         }
         track.cues[idx].text = checkpoint.cues[idx].text.clone();
@@ -3918,6 +3920,23 @@ mod tests {
         assert_eq!(track.cues[0].text, "你好");
         assert_eq!(track.cues[1].text, "World");
         assert_eq!(track.cues[2].text, "Again");
+    }
+
+    #[test]
+    fn translated_checkpoint_stops_at_an_empty_line_instead_of_shifting() {
+        let srt = |second: &str| {
+            SubtitleTrack::from_srt(&format!(
+                "1\n00:00:01,000 --> 00:00:02,000\n你好\n\n\
+                 2\n00:00:02,000 --> 00:00:03,000\n{second}\n\n\
+                 3\n00:00:03,000 --> 00:00:04,000\n再次\n\n",
+            ))
+            .unwrap()
+        };
+        let mut track = srt("World");
+        let checkpoint = srt("");
+        assert_eq!(checkpoint.len(), 2);
+        assert_eq!(restore_translated_checkpoint(&mut track, &checkpoint), 1);
+        assert_eq!(track.cues[1].text, "World");
     }
 
     #[test]

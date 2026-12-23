@@ -1,4 +1,4 @@
-import { formatAssTime, formatLrcTime, formatSrtTime, formatVttTime, parseStartEndTime, parseSubtitleEntries, type SubtitleFormat } from './subtitleFormats';
+import { formatAssTime, formatLrcTime, formatSrtTime, formatVttTime, parseStartEndTime, parseSubtitleEntries, srtCues, type SubtitleFormat } from './subtitleFormats';
 
 export interface DocumentEntry { id: string; originalId?: string; startEndTime: string; text: string }
 
@@ -71,18 +71,30 @@ export function editSubtitleDocument(original: string, format: SubtitleFormat, e
     });
     const eventLines = new Set(events.map((event) => event.index));
     output = lines.flatMap((line, index) => index === events[0].index ? rendered : eventLines.has(index) ? [] : [line]).join('\n');
-  } else if (format === 'vtt' || format === 'srt') {
-    const blocks = normalized.split(/\n{2,}/);
-    const cueBlocks = blocks.map((block, index) => ({ index, lines: block.split('\n') })).filter(({ lines }) => !/^(NOTE|STYLE|REGION)\b/.test(lines[0]) && lines.some((line) => line.includes('-->')));
-    if (cueBlocks.length !== oldEntries.length || !cueBlocks.length) throw new Error('Unable to preserve subtitle structure; export a new subtitle instead.');
+  } else if (format === 'srt') {
+    const { headerEnd, cues } = srtCues(normalized);
+    if (!cues.length) throw new Error('Unable to preserve subtitle structure; export a new subtitle instead.');
     const rendered = entries.map((entry, index) => {
+      const template = cues[Number(entry.originalId ?? entry.id) - 1] ?? cues[0];
+      // 时间后面的位置参数原样留着
+      const suffix = template.timing.split('-->')[1].trim().replace(/^\S+/, '');
+      const times = parseStartEndTime(entry.startEndTime);
+      return `${index + 1}\n${formatSrtTime(times.startMs)} --> ${formatSrtTime(times.endMs)}${suffix}\n${entry.text}`;
+    });
+    const header = normalized.split('\n').slice(0, headerEnd).map((line) => `${line}\n`).join('');
+    output = header + rendered.join('\n\n') + /\n*$/.exec(normalized)![0];
+  } else if (format === 'vtt') {
+    const blocks = normalized.split(/\n{2,}/);
+    // 没有文字的条目不会出现在编辑器里，原样留在文件中。
+    const hasCue = (lines: string[]) => { const timing = lines.findIndex((line) => line.includes('-->')); return timing >= 0 && lines.slice(timing + 1).some((line) => line.trim()); };
+    const cueBlocks = blocks.map((block, index) => ({ index, lines: block.split('\n') })).filter(({ lines }) => !/^(NOTE|STYLE|REGION)\b/.test(lines[0]) && hasCue(lines));
+    if (cueBlocks.length !== oldEntries.length || !cueBlocks.length) throw new Error('Unable to preserve subtitle structure; export a new subtitle instead.');
+    const rendered = entries.map((entry) => {
       const template = cueBlocks[Number(entry.originalId ?? entry.id) - 1] ?? cueBlocks[0];
       const timingIndex = template.lines.findIndex((line) => line.includes('-->'));
       const suffix = template.lines[timingIndex].split('-->')[1].trim().replace(/^\S+/, '');
       const times = parseStartEndTime(entry.startEndTime);
-      const time = format === 'vtt' ? formatVttTime : formatSrtTime;
-      const prefix = format === 'vtt' ? template.lines.slice(0, timingIndex) : [String(index + 1)];
-      return [...prefix, `${time(times.startMs)} --> ${time(times.endMs)}${suffix}`, entry.text].join('\n');
+      return [...template.lines.slice(0, timingIndex), `${formatVttTime(times.startMs)} --> ${formatVttTime(times.endMs)}${suffix}`, entry.text].join('\n');
     });
     const cueIndexes = new Set(cueBlocks.map((block) => block.index));
     output = blocks.flatMap((block, index) => index === cueBlocks[0].index ? rendered : cueIndexes.has(index) ? [] : [block]).join('\n\n');

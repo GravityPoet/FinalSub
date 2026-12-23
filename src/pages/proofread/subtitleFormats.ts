@@ -176,8 +176,44 @@ function normalizeLineEndings(text: string): string {
   return stripBom(text).replace(/\r\n?/g, '\n');
 }
 
-/** 解析 SRT / VTT。 */
-function parseSrtVtt(content: string): SubtitleCue[] {
+/** 时间行上方的序号在第几行；没有返回 -1。和时间行隔着空行的数字，正好接上前一条才算序号。 */
+function srtNumberRow(lines: string[], timingRow: number, expected: number): number {
+  let row = timingRow - 1;
+  while (row >= 0 && !lines[row].trim()) row--;
+  const isNumber = row >= 0 && /^\d+$/.test(lines[row].trim());
+  return isNumber && (row === timingRow - 1 || Number(lines[row]) === expected) ? row : -1;
+}
+
+/**
+ * 逐行找时间行，两条时间行之间就是一条字幕的文字，所以缺序号、缺空行、文字里夹空行的
+ * 文件都能读；没有文字的条目跳过。规则和后端的 parse_srt 一致，两边要一起改。
+ */
+export function srtCues(normalized: string): { headerEnd: number; cues: Array<{ timing: string; text: string }> } {
+  const lines = normalized.split('\n');
+  const isTime = (part: string) => /^\s*\d[^\s:]*:/.test(part);
+  const timingRows = lines.flatMap((line, row) => line.includes('-->') && line.split('-->', 2).some(isTime) ? [row] : []);
+  let headerEnd = 0;
+  let expected = 1;
+  const cues = timingRows.flatMap((row, position) => {
+    const numberRow = srtNumberRow(lines, row, expected);
+    if (position === 0) headerEnd = numberRow >= 0 ? numberRow : row;
+    expected = (numberRow >= 0 ? Number(lines[numberRow]) : expected) + 1;
+    const nextRow = timingRows[position + 1] ?? lines.length;
+    const nextNumberRow = position + 1 < timingRows.length ? srtNumberRow(lines, nextRow, expected) : -1;
+    const text = lines.slice(row + 1, nextNumberRow >= 0 ? nextNumberRow : nextRow).filter((line) => line.trim()).join('\n');
+    return text ? [{ timing: lines[row], text }] : [];
+  });
+  return { headerEnd, cues };
+}
+
+function parseSrt(content: string): SubtitleCue[] {
+  return srtCues(normalizeLineEndings(content)).cues.map(({ timing, text }) => {
+    const [start, end] = timing.split('-->');
+    return { startMs: parseTimeToMs(start), endMs: parseTimeToMs(end.trim().split(/\s+/)[0]), text };
+  });
+}
+
+function parseVtt(content: string): SubtitleCue[] {
   let text = normalizeLineEndings(content);
   if (/^WEBVTT/.test(text)) {
     const firstBlank = text.indexOf('\n\n');
@@ -330,10 +366,11 @@ export function parseSubtitleCues(
       return parseLrc(content);
     case 'txt':
       return [];
-    case 'srt':
     case 'vtt':
+      return parseVtt(content);
+    case 'srt':
     default:
-      return parseSrtVtt(content);
+      return parseSrt(content);
   }
 }
 
