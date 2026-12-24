@@ -5,6 +5,7 @@ use std::time::Duration;
 use tokio::process::Command;
 use unicode_segmentation::UnicodeSegmentation;
 
+use crate::core::style_presets::{LatinPosition, SubtitleStyle, STYLE_CANVAS_HEIGHT};
 use crate::core::subtitle::{
     format_ass_time, looks_like_bilingual_track, split_bilingual_text, subtitle_visual_width, Cue,
     SubtitleTrack, MAX_SUBTITLE_FILE_BYTES,
@@ -90,39 +91,36 @@ pub struct BurnInPlan {
     pub output: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// 烧字幕时的全部选择：字幕长什么样，加上画质。
+#[derive(Debug, Clone, Default)]
 pub struct BurnInStyleOptions {
-    pub font_name: Option<String>,
-    pub font_size: Option<u32>,
-    pub font_color: Option<String>,
-    pub outline_color: Option<String>,
-    pub outline_width: Option<f32>,
-    pub shadow: Option<f32>,
-    pub background_color: Option<String>,
-    pub opaque_background: Option<bool>,
-    pub alignment: Option<u8>,
-    pub margin_v: Option<u32>,
+    pub look: SubtitleStyle,
     pub crf: Option<u8>,
     pub preset: Option<String>,
+    /// 画布的宽高比，取自 `PreparedSubtitle::aspect`；0 按 16:9 算
+    pub aspect: f32,
 }
 
-// Netflix timed-text guidance is expressed relative to the video canvas
-// (roughly 42 characters per line and two lines maximum), so the generated
-// ASS uses a 1280x720 reference canvas instead of libass's 384x288 fallback.
 /// libass 的整块底框：用 BackColour 画底，Shadow 当四周留白，文字描边照常。
 /// 样式 3 的底框取自描边，描边为 0 时什么都画不出来。
 const BOX_BORDER_STYLE: u8 = 4;
-/// 单语按 libass 默认的 384x288 画布，双语按自写的 1280x720 画布。
-const BOX_PADDING: f32 = 4.0;
-const BILINGUAL_BOX_PADDING: f32 = 5.0;
-const BILINGUAL_PLAY_RES_X: u32 = 1280;
-const BILINGUAL_PLAY_RES_Y: u32 = 720;
+/// 有底框时每行两头各垫一个不换行空格，字才不贴着左右框边。
+const BOX_SIDE_SPACE: &str = "\u{a0}";
+/// 柔和的影子先加厚再糊开。细笔画直接糊会散成一片淡灰，亮画面上等于没有。
+const SOFT_SHADOW_SPREAD: f32 = 0.4;
+/// FFmpeg 把单语字幕转成 384x288 画布的 ASS；双语由我们自己写，画布和样式用同一个高。
+const SINGLE_PLAY_RES_Y: f32 = 288.0;
+const SINGLE_CANVAS_ASPECT: f32 = 384.0 / 288.0;
+const BILINGUAL_PLAY_RES_Y: u32 = STYLE_CANVAS_HEIGHT;
+/// 左右各留 5% 的安全边，字不贴着画面边缘。
+const SAFE_SIDE: f32 = 0.05;
+const DEFAULT_ASPECT: f32 = 16.0 / 9.0;
+// Netflix timed-text guidance: at most 42 Latin characters or 16 full-width
+// characters per line, and two lines for the complete event.
 const BILINGUAL_LATIN_MAX_LINE_CHARS: usize = 42;
 const BILINGUAL_CJK_MAX_LINE_CHARS: usize = 16;
 const NETFLIX_MAX_EVENT_LINES: usize = 2;
 const BILINGUAL_MAX_LINES_PER_LANGUAGE: usize = 1;
-const BILINGUAL_LANE_GAP: u32 = 10;
-const BILINGUAL_MAX_FONT_SIZE: u32 = 32;
 const BILINGUAL_MIN_EVENT_MS: u64 = 833;
 const BILINGUAL_MAX_EVENT_MS: u64 = 7_000;
 
@@ -131,11 +129,26 @@ const BILINGUAL_MAX_EVENT_MS: u64 = 7_000;
 pub struct PreparedSubtitle {
     path: PathBuf,
     cleanup_path: Option<PathBuf>,
+    aspect: f32,
 }
 
 impl PreparedSubtitle {
+    /// 原样使用这个文件。字幕单独存进视频时用它：字体、位置和换行都由播放器决定。
+    pub fn untouched(path: &Path) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            cleanup_path: None,
+            aspect: 0.0,
+        }
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// 画布该用的宽高比，交给 `BurnInStyleOptions`。
+    pub fn aspect(&self) -> f32 {
+        self.aspect
     }
 }
 
@@ -156,33 +169,6 @@ fn ass_safe_text(text: &str) -> String {
         .replace('\r', "")
 }
 
-fn ass_safe_font_name(value: Option<&str>) -> String {
-    let candidate = value.unwrap_or("PingFang SC").trim();
-    if candidate.is_empty()
-        || candidate
-            .chars()
-            .any(|character| character.is_control() || matches!(character, ',' | '\\'))
-    {
-        "PingFang SC".into()
-    } else {
-        candidate.to_string()
-    }
-}
-
-fn ass_safe_color(value: Option<&str>, fallback: &str) -> String {
-    let candidate = value.unwrap_or(fallback).trim();
-    let valid = candidate.len() == 10
-        && candidate.starts_with("&H")
-        && candidate[2..]
-            .chars()
-            .all(|character| character.is_ascii_hexdigit());
-    if valid {
-        candidate.to_ascii_uppercase()
-    } else {
-        fallback.into()
-    }
-}
-
 fn contains_cjk(text: &str) -> bool {
     text.chars().any(|character| {
         let codepoint = character as u32;
@@ -195,96 +181,196 @@ fn contains_cjk(text: &str) -> bool {
     })
 }
 
-fn is_ass_preferred_break(grapheme: &str) -> bool {
-    grapheme.chars().all(char::is_whitespace)
-        || grapheme.chars().last().is_some_and(|character| {
-            matches!(
-                character,
-                '。' | '．'
-                    | '.'
-                    | '！'
-                    | '!'
-                    | '？'
-                    | '?'
-                    | '…'
-                    | '，'
-                    | ','
-                    | '；'
-                    | ';'
-                    | '、'
-                    | '：'
-                    | ':'
-                    | '—'
-                    | '-'
-            )
-        })
+/// 成片渲染器（FFmpeg + libass）里，一个汉字和小写字母 n 各占字号的几成，逐个字体实测，略取大一点。
+/// 西文字体没有汉字，会借苹方来画。名单外的按最宽的宋体、黑体算：宁可早一点换行，也不让字跑出画面。
+fn glyph_widths(font_name: &str) -> (f32, f32) {
+    match font_name {
+        _ if !cfg!(target_os = "macos") => (1.0, 0.61),
+        "PingFang SC" | "PingFang TC" | "PingFang HK" => (0.72, 0.4),
+        "Arial"
+        | "Arial Black"
+        | "Helvetica"
+        | "Helvetica Neue"
+        | "Avenir Next"
+        | "Futura"
+        | "Impact"
+        | "Apple SD Gothic Neo" => (0.72, 0.5),
+        "Hannotate SC" | "HanziPen SC" => (0.65, 0.33),
+        "Weibei SC" => (0.76, 0.42),
+        "Hiragino Sans" => (0.8, 0.51),
+        "Hiragino Sans GB" | "Hiragino Mincho ProN" | "Lantinghei SC" => (0.87, 0.54),
+        _ => (1.0, 0.61),
+    }
+}
+/// 加粗后西文最多宽这么多倍，汉字不变宽。
+const BOLD_LETTER_WIDTH: f32 = 1.1;
+/// 空格、i、l 和标点这类窄字，是小写 n 的几成。
+const NARROW_LETTER: f32 = 0.65;
+
+/// 一行能放多少字。`width`、字宽和字距用同一把尺子量，跟着画布走。
+#[derive(Debug, Clone, Copy)]
+struct LineRoom {
+    width: f32,
+    full_width: f32,
+    letter_width: f32,
+    letter_spacing: f32,
+    /// 双语还要守字数上限：拉丁 42 个字符，中日韩 16 个整字
+    readable: bool,
 }
 
-/// Apply the language-specific Netflix character cap. Prefer whitespace and
-/// punctuation boundaries so product names and English words are not cut in
-/// the middle just to hit the numeric cap.
-fn split_ass_character_limit(text: &str, max_chars: usize) -> Vec<String> {
-    if max_chars == 0 {
-        return vec![text.trim().to_string()];
+impl LineRoom {
+    fn new(look: &SubtitleStyle, font_size: f32, canvas_width: f32, readable: bool) -> Self {
+        let (full, letter) = glyph_widths(look.font_name.trim());
+        let bold = if look.bold { BOLD_LETTER_WIDTH } else { 1.0 };
+        let letter_width = letter * font_size * bold;
+        let side_spaces = if look.opaque_background {
+            2.0 * (NARROW_LETTER * letter_width + look.letter_spacing)
+        } else {
+            0.0
+        };
+        Self {
+            width: canvas_width * (1.0 - 2.0 * SAFE_SIDE) - side_spaces,
+            full_width: full * font_size,
+            letter_width,
+            letter_spacing: look.letter_spacing,
+            readable,
+        }
     }
-    let graphemes: Vec<&str> = UnicodeSegmentation::graphemes(text, true).collect();
-    if graphemes.len() <= max_chars {
-        return vec![text.trim().to_string()];
+
+    /// 一个字占一行的几成，按宽度和按字数各算一份。中日韩的行里，字母和数字按半个字算。
+    fn share(&self, grapheme: &str, cjk_line: bool) -> (f32, f32) {
+        let full = subtitle_visual_width(grapheme) > 1;
+        let width = if full {
+            self.full_width
+        } else {
+            // 倍数取苹方、Arial、Helvetica、冬青黑、宋体等字体实测的上沿
+            self.letter_width
+                * match grapheme.chars().next() {
+                    Some(
+                        ' ' | 'f' | 'i' | 'j' | 'l' | 'r' | 't' | 'I' | '.' | ',' | ':' | ';' | '!'
+                        | '|' | '(' | ')' | '[' | ']' | '-' | '"' | '\'' | '’',
+                    ) => NARROW_LETTER,
+                    Some('m' | 'w' | 'M' | 'W' | '@' | '%' | '&') => 1.6,
+                    Some(character) if character.is_uppercase() => 1.25,
+                    _ => 1.0,
+                }
+        };
+        let count = match (self.readable, cjk_line, full) {
+            (false, _, _) => 0.0,
+            (true, false, _) => 1.0 / BILINGUAL_LATIN_MAX_LINE_CHARS as f32,
+            (true, true, true) => 1.0 / BILINGUAL_CJK_MAX_LINE_CHARS as f32,
+            (true, true, false) => 0.5 / BILINGUAL_CJK_MAX_LINE_CHARS as f32,
+        };
+        ((width + self.letter_spacing) / self.width, count)
     }
+}
+
+fn ends_clause(grapheme: &str) -> bool {
+    grapheme.chars().last().is_some_and(|character| {
+        matches!(
+            character,
+            '。' | '．'
+                | '.'
+                | '！'
+                | '!'
+                | '？'
+                | '?'
+                | '…'
+                | '，'
+                | ','
+                | '；'
+                | ';'
+                | '、'
+                | '：'
+                | ':'
+                | '—'
+        )
+    })
+}
+
+/// 在第 `cut` 个字前换行有多勉强，越小越自然；`None` 表示会切断单词、数字，或让标点落到行首。
+fn break_penalty(graphemes: &[&str], cut: usize) -> Option<f32> {
+    let is_space = |grapheme: &str| grapheme.chars().all(char::is_whitespace);
+    let (before, after) = (graphemes[cut - 1], graphemes[cut]);
+    if is_space(before) || is_space(after) {
+        let last = graphemes[..cut].iter().rfind(|text| !is_space(text))?;
+        return Some(if ends_clause(last) { 0.0 } else { 0.1 });
+    }
+    const NEVER_FIRST: &str =
+        "，。！？；：、）》」』】〉”’…—～,.!?;:)]}%ーぁぃぅぇぉっゃゅょァィゥェォッャュョ々";
+    const NEVER_LAST: &str = "（《「『【〈“‘([{$¥￥";
+    if NEVER_FIRST.contains(after) || NEVER_LAST.contains(before) {
+        return None;
+    }
+    if ends_clause(before) && (before == "—" || subtitle_visual_width(before) > 1) {
+        return Some(0.0);
+    }
+    // 数字和后面的单位留在一起：“12亿”“2026年”
+    let number_and_unit = before.chars().all(|character| character.is_ascii_digit());
+    let between_full = subtitle_visual_width(before) > 1 || subtitle_visual_width(after) > 1;
+    (between_full && !number_and_unit).then_some(0.2)
+}
+
+/// 把一行字幕拆成每行都放得下的几行，尽量一样长，末尾不会单独剩一两个字。
+/// 先挑句读，再挑空格，再挑汉字之间；单词和数字只有整个放不下时才切开。
+fn split_to_fit(text: &str, room: &LineRoom) -> Vec<String> {
+    const FULL_LINE: f32 = 1.001;
+    let cjk_line = contains_cjk(text);
+    let graphemes: Vec<&str> = UnicodeSegmentation::graphemes(text.trim(), true).collect();
+    let mut sums = vec![(0.0f32, 0.0f32)];
+    for grapheme in &graphemes {
+        let (width, count) = room.share(grapheme, cjk_line);
+        let (widths, counts) = sums[sums.len() - 1];
+        sums.push((widths + width, counts + count));
+    }
+    // 这一段占一行的几成：宽度和字数哪个先满就看哪个
+    let filled =
+        |from: usize, to: usize| (sums[to].0 - sums[from].0).max(sums[to].1 - sums[from].1);
     let mut lines = Vec::new();
     let mut start = 0usize;
     while start < graphemes.len() {
+        let rest = filled(start, graphemes.len());
+        let mut cut = graphemes.len();
+        if rest > FULL_LINE {
+            let lines_left = rest.ceil();
+            let (even, earliest) = (rest / lines_left, rest - (lines_left - 1.0));
+            let mut best = f32::MAX;
+            cut = start + 1;
+            for next in start + 1..graphemes.len() {
+                let used = filled(start, next);
+                if used > FULL_LINE {
+                    break;
+                }
+                let score = match break_penalty(&graphemes, next) {
+                    // 断得太早，剩下的就得多占一行
+                    Some(penalty) if used < earliest => 2.0 + penalty - used,
+                    Some(penalty) => penalty + (used - even).abs(),
+                    None => 4.0 - used,
+                };
+                if score <= best {
+                    (best, cut) = (score, next);
+                }
+            }
+        }
+        lines.push(graphemes[start..cut].concat().trim().to_string());
+        start = cut;
         while start < graphemes.len() && graphemes[start].chars().all(char::is_whitespace) {
             start += 1;
         }
-        if start >= graphemes.len() {
-            break;
-        }
-        let mut end = start;
-        let mut preferred_cut = None;
-        while end < graphemes.len() && end - start < max_chars {
-            end += 1;
-            if is_ass_preferred_break(graphemes[end - 1]) {
-                preferred_cut = Some(end);
-            }
-        }
-        if end == graphemes.len() {
-            let line = graphemes[start..end].concat().trim().to_string();
-            if !line.is_empty() {
-                lines.push(line);
-            }
-            break;
-        }
-        let cut = preferred_cut
-            .filter(|candidate| *candidate > start)
-            .unwrap_or(end);
-        let line = graphemes[start..cut].concat().trim().to_string();
-        if !line.is_empty() {
-            lines.push(line);
-        }
-        start = cut;
     }
-    if lines.is_empty() {
-        vec![text.trim().to_string()]
-    } else {
-        lines
-    }
+    lines
 }
 
-fn wrapped_ass_lines(text: &str) -> Vec<String> {
-    let is_cjk = contains_cjk(text);
-    let max_characters = if is_cjk {
-        BILINGUAL_CJK_MAX_LINE_CHARS
-    } else {
-        BILINGUAL_LATIN_MAX_LINE_CHARS
-    };
-    let mut lines = Vec::new();
+fn wrapped_ass_lines(text: &str, room: &LineRoom) -> Vec<String> {
     // Some subtitle exporters use the ASS line-break token inside an SRT/VTT
-    // cue. Treat it as a real line break before applying the Netflix width
-    // limit; literal braces/backslashes are escaped later when serialized.
-    for line in text.replace("\\N", "\n").replace('\r', "").lines() {
-        lines.extend(split_ass_character_limit(line.trim(), max_characters));
-    }
+    // cue. Treat it as a real line break before applying the line limits;
+    // literal braces/backslashes are escaped later when serialized.
+    let lines: Vec<String> = text
+        .replace("\\N", "\n")
+        .replace('\r', "")
+        .lines()
+        .flat_map(|line| split_to_fit(line, room))
+        .collect();
     if lines.is_empty() {
         vec![String::new()]
     } else {
@@ -292,8 +378,8 @@ fn wrapped_ass_lines(text: &str) -> Vec<String> {
     }
 }
 
-fn wrapped_ass_blocks(text: &str, max_lines: usize) -> Vec<Vec<String>> {
-    wrapped_ass_lines(text)
+fn wrapped_ass_blocks(text: &str, max_lines: usize, room: &LineRoom) -> Vec<Vec<String>> {
+    wrapped_ass_lines(text, room)
         .chunks(max_lines.max(1))
         .map(|lines| lines.to_vec())
         .collect()
@@ -511,30 +597,54 @@ fn coalesce_split_word_cues(track: &SubtitleTrack) -> SubtitleTrack {
     SubtitleTrack { cues }
 }
 
+/// 双语的一段字幕，`first` 画在上面。
 #[derive(Debug, Clone)]
 struct BilingualRenderSegment {
     start_ms: u64,
     end_ms: u64,
     first_lines: Vec<String>,
     second_lines: Vec<String>,
+    first_is_latin: bool,
 }
 
 /// Split an overlong cue into Netflix-sized events without changing the
 /// source SRT on disk. A bilingual event uses one line per language, keeping
 /// the Netflix two-line maximum for the complete event. If one language needs
 /// fewer segments, its nearest block remains visible while the other advances.
-fn bilingual_render_segments(cue: &Cue, force_bilingual: bool) -> Vec<BilingualRenderSegment> {
+fn bilingual_render_segments(
+    cue: &Cue,
+    force_bilingual: bool,
+    layout: &BilingualLayout,
+) -> Vec<BilingualRenderSegment> {
     let duration = cue.end_ms.saturating_sub(cue.start_ms).max(1);
-    let (first_blocks, second_blocks) =
+    let (first_blocks, second_blocks, first_is_latin) =
         match split_bilingual_text_for_render(&cue.text, force_bilingual) {
-            Some((first, second)) => (
-                wrapped_ass_blocks(&first, BILINGUAL_MAX_LINES_PER_LANGUAGE),
-                wrapped_ass_blocks(&second, BILINGUAL_MAX_LINES_PER_LANGUAGE),
-            ),
-            None => (
-                wrapped_ass_blocks(&cue.text, NETFLIX_MAX_EVENT_LINES),
-                Vec::new(),
-            ),
+            Some((first, second)) => {
+                let latin_leads = !contains_cjk(&first);
+                let (first, second, first_is_latin) = match layout.latin_position {
+                    LatinPosition::Above if !latin_leads => (second, first, true),
+                    LatinPosition::Below if latin_leads => (second, first, false),
+                    _ => (first, second, latin_leads),
+                };
+                let blocks = |text: &str, latin: bool| {
+                    let room = &layout.lane(latin).room;
+                    wrapped_ass_blocks(text, BILINGUAL_MAX_LINES_PER_LANGUAGE, room)
+                };
+                (
+                    blocks(&first, first_is_latin),
+                    blocks(&second, !first_is_latin),
+                    first_is_latin,
+                )
+            }
+            None => {
+                let latin = !contains_cjk(&cue.text);
+                let room = &layout.lane(latin).room;
+                (
+                    wrapped_ass_blocks(&cue.text, NETFLIX_MAX_EVENT_LINES, room),
+                    Vec::new(),
+                    latin,
+                )
+            }
         };
     let duration_segment_count = duration
         .saturating_add(BILINGUAL_MAX_EVENT_MS.saturating_sub(1))
@@ -601,6 +711,7 @@ fn bilingual_render_segments(cue: &Cue, force_bilingual: bool) -> Vec<BilingualR
                 end_ms,
                 first_lines,
                 second_lines,
+                first_is_latin,
             };
             cursor = end_ms;
             segment
@@ -608,109 +719,113 @@ fn bilingual_render_segments(cue: &Cue, force_bilingual: bool) -> Vec<BilingualR
         .collect()
 }
 
-fn bilingual_font_size(style: &BurnInStyleOptions) -> u32 {
-    // The UI value is a logical pixel size at the 1280x720 reference canvas.
-    // Do not multiply it by libass's legacy 384x288 fallback scale: a nominal
-    // 24px SRT otherwise becomes roughly 60px on a 720p video.
-    style
-        .font_size
-        .unwrap_or(24)
-        .clamp(10, BILINGUAL_MAX_FONT_SIZE)
+/// 双语里一种语言的字号，和这个字号下一行放得下多少字。
+#[derive(Debug, Clone, Copy)]
+struct BilingualLane {
+    font_size: f32,
+    room: LineRoom,
 }
 
-fn bilingual_alignment(style: &BurnInStyleOptions) -> (u8, u32) {
-    let alignment = style.alignment.unwrap_or(2).clamp(1, 9);
-    let column = (alignment - 1) % 3;
-    let anchor = 7 + column; // top-left / top-center / top-right
-    let x = match column {
-        0 => 64,
-        1 => BILINGUAL_PLAY_RES_X / 2,
-        _ => BILINGUAL_PLAY_RES_X - 64,
-    };
-    (anchor, x)
+/// 双语字幕的版面。画布高固定 720，宽跟着画面真实的宽高比走：
+/// 竖屏要是也按 1280 宽来排，字按高度放大之后，长一点的英文就出画了。
+struct BilingualLayout {
+    canvas_width: f32,
+    latin_position: LatinPosition,
+    cjk: BilingualLane,
+    latin: BilingualLane,
 }
 
-fn bilingual_vertical_start(alignment: u8, margin: u32, total_height: u32) -> u32 {
-    let max_start = BILINGUAL_PLAY_RES_Y
-        .saturating_sub(margin)
-        .saturating_sub(total_height);
-    let proposed = if alignment >= 7 {
-        margin
-    } else if alignment >= 4 {
-        BILINGUAL_PLAY_RES_Y.saturating_sub(total_height) / 2
+impl BilingualLayout {
+    fn new(look: &SubtitleStyle, aspect: f32) -> Self {
+        let canvas_width = (BILINGUAL_PLAY_RES_Y as f32 * usable_aspect(aspect)).round();
+        let lane = |font_size: f32| BilingualLane {
+            font_size,
+            room: LineRoom::new(look, font_size, canvas_width, true),
+        };
+        Self {
+            canvas_width,
+            latin_position: look.latin_position,
+            cjk: lane(look.font_size as f32),
+            latin: lane(look.font_size as f32 * look.latin_scale as f32 / 100.0),
+        }
+    }
+
+    fn lane(&self, latin: bool) -> &BilingualLane {
+        if latin {
+            &self.latin
+        } else {
+            &self.cjk
+        }
+    }
+}
+
+fn box_side_space(look: &SubtitleStyle) -> &'static str {
+    if look.opaque_background {
+        BOX_SIDE_SPACE
     } else {
-        BILINGUAL_PLAY_RES_Y
-            .saturating_sub(margin)
-            .saturating_sub(total_height)
-    };
-    proposed.min(max_start)
+        ""
+    }
 }
 
-/// Serialize a bilingual track as an explicit two-lane ASS script.
+fn usable_aspect(aspect: f32) -> f32 {
+    if aspect.is_finite() && aspect > 0.0 {
+        aspect.clamp(0.25, 4.0)
+    } else {
+        DEFAULT_ASPECT
+    }
+}
+
+/// 把双语字幕写成 ASS：每段一个事件，两种语言在同一块里上下排，底框、对齐和避让都按整块算。
 ///
-/// Each language block becomes its own Dialogue event with an explicit
-/// position. This avoids renderer-dependent collapsing of two SRT lines while
-/// preserving the selected top/center/bottom and left/center/right alignment.
-pub fn serialize_bilingual_ass(track: &SubtitleTrack, style: &BurnInStyleOptions) -> String {
-    let font_size = bilingual_font_size(style);
-    let font_name = ass_safe_font_name(style.font_name.as_deref());
-    let primary = ass_safe_color(style.font_color.as_deref(), "&H00FFFFFF");
-    let outline = ass_safe_color(style.outline_color.as_deref(), "&H00000000");
-    let background = ass_safe_color(style.background_color.as_deref(), "&H80000000");
-    let outline_width = style.outline_width.unwrap_or(2.0).clamp(0.0, 10.0);
-    let (border_style, back_colour, shadow) = if style.opaque_background.unwrap_or(false) {
-        (BOX_BORDER_STYLE, background, BILINGUAL_BOX_PADDING)
-    } else {
-        (
-            1,
-            "&H00000000".into(),
-            style.shadow.unwrap_or(0.0).clamp(0.0, 20.0),
-        )
-    };
-    let margin = style.margin_v.unwrap_or(30).min(BILINGUAL_PLAY_RES_Y / 2);
-    let line_height = ((font_size as f32 * 1.25).round() as u32).max(font_size.saturating_add(4));
-    let (anchor, x) = bilingual_alignment(style);
-    let alignment = style.alignment.unwrap_or(2).clamp(1, 9);
-
+/// 这里只管版面和外文那一行的大小、颜色；字体、描边、阴影、底框、位置由 `subtitles_filter`
+/// 统一给，单语双语同一套。`aspect` 是正立画面的宽高比。
+///
+/// `LayoutRes` 要写上：不写的话柔化按视频像素算，同一个样式在 4K 里发硬、在低清里发糊。
+pub fn serialize_bilingual_ass(track: &SubtitleTrack, look: &SubtitleStyle, aspect: f32) -> String {
+    let layout = BilingualLayout::new(look, aspect);
+    let side = (layout.canvas_width * SAFE_SIDE).round();
     let mut out = format!(
-        "[Script Info]\nScriptType: v4.00+\nCollisions: Normal\nPlayResX: {BILINGUAL_PLAY_RES_X}\nPlayResY: {BILINGUAL_PLAY_RES_Y}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Bilingual,{font_name},{font_size},{primary},&H000000FF,{outline},{back_colour},0,0,0,0,100,100,0,0,{border_style},{outline_width:.2},{shadow:.2},8,48,48,{margin},1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+        "[Script Info]\nScriptType: v4.00+\nPlayResX: {width}\nPlayResY: {BILINGUAL_PLAY_RES_Y}\nLayoutResX: {width}\nLayoutResY: {BILINGUAL_PLAY_RES_Y}\nWrapStyle: 2\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,PingFang SC,24,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,{side},{side},30,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n",
+        width = layout.canvas_width
     );
+    let latin_color = match look.latin_color.trim() {
+        "" => String::new(),
+        // 透明度跟着正文走，这里只换颜色
+        color => format!("\\c&H{}&", &color[color.len() - 6..]),
+    };
+    let side_space = box_side_space(look);
+    let paint = |lines: &[String], latin: bool| {
+        let text: Vec<String> = lines
+            .iter()
+            .map(|line| format!("{side_space}{}{side_space}", ass_safe_text(line)))
+            .collect();
+        let text = text.join("\\N");
+        if latin {
+            format!("{{\\fs{}{latin_color}}}{text}", layout.latin.font_size)
+        } else {
+            format!("{{\\r}}{text}")
+        }
+    };
+    // 两种语言之间垫一行没有字的窄行，行高就是多空出来的距离
+    let between = if look.line_gap >= 1.0 {
+        format!("\\N{{\\r\\fs{}}}\\h\\N", look.line_gap)
+    } else {
+        "\\N".into()
+    };
 
     let track_is_bilingual = looks_like_bilingual_track(track, false);
-    let render_track = coalesce_split_word_cues(track);
-    for cue in &render_track.cues {
-        for segment in bilingual_render_segments(cue, track_is_bilingual) {
-            let mut rendered_blocks = Vec::new();
-            if !segment.first_lines.is_empty() {
-                rendered_blocks.push(segment.first_lines);
-            }
+    for cue in &coalesce_split_word_cues(track).cues {
+        for segment in bilingual_render_segments(cue, track_is_bilingual, &layout) {
+            let mut text = paint(&segment.first_lines, segment.first_is_latin);
             if !segment.second_lines.is_empty() {
-                rendered_blocks.push(segment.second_lines);
+                text.push_str(&between);
+                text.push_str(&paint(&segment.second_lines, !segment.first_is_latin));
             }
-            let total_lines = rendered_blocks.iter().map(Vec::len).sum::<usize>().max(1) as u32;
-            let total_height = total_lines.saturating_mul(line_height).saturating_add(
-                BILINGUAL_LANE_GAP.saturating_mul(rendered_blocks.len().saturating_sub(1) as u32),
-            );
-            let mut y = bilingual_vertical_start(alignment, margin, total_height);
-            for (block_index, lines) in rendered_blocks.iter().enumerate() {
-                let text = lines
-                    .iter()
-                    .map(|line| ass_safe_text(line))
-                    .collect::<Vec<_>>()
-                    .join("\\N");
-                out.push_str(&format!(
-                    "Dialogue: 0,{},{},Bilingual,,0,0,0,,{{\\an{anchor}\\pos({x},{y})\\fs{font_size}}}{text}\n",
-                    format_ass_time(segment.start_ms),
-                    format_ass_time(segment.end_ms),
-                ));
-                y = y
-                    .saturating_add((lines.len() as u32).saturating_mul(line_height))
-                    .saturating_add(if block_index + 1 < rendered_blocks.len() {
-                        BILINGUAL_LANE_GAP
-                    } else {
-                        0
-                    });
-            }
+            out.push_str(&format!(
+                "Dialogue: 0,{},{},Default,,0,0,0,,{text}\n",
+                format_ass_time(segment.start_ms),
+                format_ass_time(segment.end_ms),
+            ));
         }
     }
     out
@@ -775,19 +890,59 @@ pub struct RenderedSubtitle {
     pub cues: Vec<RenderedCue>,
 }
 
+/// FFmpeg 只在空格处自动换行，没有空格的中日文一长就冲出画面两边，所以单语字幕先替它断好行。
+/// 有底框时西文也由这里断，每行两头才垫得上空格。带标签的行原样保留；返回有没有改动。
+fn wrap_single_track(track: &mut SubtitleTrack, look: &SubtitleStyle, aspect: f32) -> bool {
+    let canvas_height = match look.canvas_height {
+        0 => SINGLE_PLAY_RES_Y,
+        height => height as f32,
+    };
+    let canvas_width = canvas_height * usable_aspect(aspect);
+    let room = LineRoom::new(look, look.font_size as f32, canvas_width, false);
+    let mut changed = false;
+    for cue in &mut track.cues {
+        let lines: Vec<String> = cue
+            .text
+            .lines()
+            .flat_map(|line| {
+                let ours = contains_cjk(line) || look.opaque_background;
+                if ours && !line.contains(['<', '{']) {
+                    split_to_fit(line, &room)
+                } else {
+                    vec![line.to_string()]
+                }
+            })
+            .collect();
+        if lines.len() > cue.text.lines().count() {
+            cue.text = lines.join("\n");
+            changed = true;
+        }
+    }
+    changed
+}
+
 /// 给合成页的画面预览用：断行、分段和双语判断都走成片渲染的同一套规则。
-pub async fn rendered_subtitle(subtitle_path: &Path) -> Result<RenderedSubtitle, String> {
-    let (track, bilingual) = read_render_track(subtitle_path)
+pub async fn rendered_subtitle(
+    subtitle_path: &Path,
+    look: &SubtitleStyle,
+    aspect: f32,
+) -> Result<RenderedSubtitle, String> {
+    let (mut track, bilingual) = read_render_track(subtitle_path)
         .await?
         .ok_or("字幕文件里没有能识别的时间轴")?;
-    // ASS 自带排版，成片直接交给 FFmpeg，不走双语重排。
-    let bilingual = bilingual && subtitle_format_for_path(subtitle_path) != "ass";
+    // ASS 自带排版，成片直接交给 FFmpeg，不走双语重排，也不替它断行。
+    let styled = subtitle_format_for_path(subtitle_path) == "ass";
+    let bilingual = bilingual && !styled;
+    if !bilingual && !styled {
+        wrap_single_track(&mut track, look, aspect);
+    }
     let cues = if bilingual {
+        let layout = BilingualLayout::new(look, aspect);
         let track_is_bilingual = looks_like_bilingual_track(&track, false);
         coalesce_split_word_cues(&track)
             .cues
             .iter()
-            .flat_map(|cue| bilingual_render_segments(cue, track_is_bilingual))
+            .flat_map(|cue| bilingual_render_segments(cue, track_is_bilingual, &layout))
             .map(|segment| RenderedCue {
                 start_ms: segment.start_ms,
                 end_ms: segment.end_ms,
@@ -812,53 +967,77 @@ pub async fn rendered_subtitle(subtitle_path: &Path) -> Result<RenderedSubtitle,
     Ok(RenderedSubtitle { bilingual, cues })
 }
 
-/// Prepare a subtitle path for deterministic rendering. Plain/non-bilingual
-/// files are returned untouched; bilingual SRT/VTT/LRC files receive a unique
-/// temporary ASS sidecar that is deleted when the returned guard is dropped.
+/// Prepare a subtitle path for deterministic rendering. ASS files and
+/// single-language files whose lines already fit are returned untouched.
+/// Bilingual files receive a temporary ASS sidecar, and single-language files
+/// with overlong CJK lines a re-wrapped copy; both are deleted when the
+/// returned guard is dropped.
 pub async fn prepare_subtitle_for_render(
+    ffmpeg_bin: &Path,
+    video_path: &Path,
     subtitle_path: &Path,
     temp_dir: &Path,
-    style: &BurnInStyleOptions,
+    look: &SubtitleStyle,
 ) -> Result<PreparedSubtitle, String> {
-    let extension = subtitle_path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if matches!(extension.as_str(), "ass" | "ssa") {
-        return Ok(PreparedSubtitle {
-            path: subtitle_path.to_path_buf(),
-            cleanup_path: None,
-        });
+    let format = subtitle_format_for_path(subtitle_path);
+    if format == "ass" {
+        return Ok(PreparedSubtitle::untouched(subtitle_path));
     }
 
     // Keep the existing FFmpeg error/reporting path for malformed external
     // subtitle files instead of changing import semantics.
-    let Some((track, true)) = read_render_track(subtitle_path).await? else {
-        return Ok(PreparedSubtitle {
-            path: subtitle_path.to_path_buf(),
-            cleanup_path: None,
-        });
+    let Some((mut track, bilingual)) = read_render_track(subtitle_path).await? else {
+        return Ok(PreparedSubtitle::untouched(subtitle_path));
+    };
+    let aspect = probe_frame_aspect(ffmpeg_bin, video_path).await;
+    // 字幕里写死的坐标是按 FFmpeg 那张 4:3 的画布写的，有坐标就不能换画布
+    let placed = track
+        .cues
+        .iter()
+        .any(|cue| cue.text.contains("\\pos(") || cue.text.contains("\\move("));
+    let canvas_aspect = if placed { SINGLE_CANVAS_ASPECT } else { aspect };
+    let (extension, content) = if bilingual {
+        ("ass", serialize_bilingual_ass(&track, look, aspect))
+    } else if wrap_single_track(&mut track, look, aspect) || look.opaque_background {
+        let side_space = box_side_space(look);
+        for cue in &mut track.cues {
+            let lines: Vec<String> = cue
+                .text
+                .lines()
+                .map(|line| format!("{side_space}{line}{side_space}"))
+                .collect();
+            cue.text = lines.join("\n");
+        }
+        // 沿用原来的格式，文字里的标签才还是原来的意思；歌词格式一行一句，改写成 SRT。
+        let extension = if format == "vtt" { "vtt" } else { "srt" };
+        let content = track
+            .to_format(extension)
+            .map_err(|error| error.to_string())?;
+        (extension, content)
+    } else {
+        let mut prepared = PreparedSubtitle::untouched(subtitle_path);
+        prepared.aspect = canvas_aspect;
+        return Ok(prepared);
     };
 
     tokio::fs::create_dir_all(temp_dir)
         .await
         .map_err(|error| format!("无法创建字幕渲染临时目录：{error}"))?;
     let id = uuid::Uuid::new_v4().to_string();
-    let partial_path = temp_dir.join(format!("finalsub-bilingual-{id}.ass.part"));
-    let ass_path = temp_dir.join(format!("finalsub-bilingual-{id}.ass"));
-    let ass = serialize_bilingual_ass(&track, style);
-    if let Err(error) = tokio::fs::write(&partial_path, ass).await {
+    let sidecar_path = temp_dir.join(format!("finalsub-render-{id}.{extension}"));
+    let partial_path = temp_dir.join(format!("finalsub-render-{id}.{extension}.part"));
+    if let Err(error) = tokio::fs::write(&partial_path, content).await {
         let _ = tokio::fs::remove_file(&partial_path).await;
-        return Err(format!("无法写入双语字幕渲染文件：{error}"));
+        return Err(format!("无法写入字幕渲染文件：{error}"));
     }
-    if let Err(error) = tokio::fs::rename(&partial_path, &ass_path).await {
+    if let Err(error) = tokio::fs::rename(&partial_path, &sidecar_path).await {
         let _ = tokio::fs::remove_file(&partial_path).await;
-        return Err(format!("无法提交双语字幕渲染文件：{error}"));
+        return Err(format!("无法提交字幕渲染文件：{error}"));
     }
     Ok(PreparedSubtitle {
-        path: ass_path.clone(),
-        cleanup_path: Some(ass_path),
+        path: sidecar_path.clone(),
+        cleanup_path: Some(sidecar_path),
+        aspect: canvas_aspect,
     })
 }
 
@@ -1071,7 +1250,11 @@ pub fn cpu_video_encoding_for_style(style: &BurnInStyleOptions) -> VideoEncoding
 fn parse_video_probe(stderr: &str) -> (u32, u32, f64) {
     let mut width = 0;
     let mut height = 0;
-    for line in stderr.lines().filter(|line| line.contains("Video:")) {
+    // 文件里附带的封面图也算一条视频轨，跳过
+    for line in stderr
+        .lines()
+        .filter(|line| line.contains("Video:") && !line.contains("(attached pic)"))
+    {
         for token in line.split(',') {
             let token = token.trim();
             let Some((left, right)) = token.split_once('x') else {
@@ -1098,7 +1281,21 @@ fn parse_video_probe(stderr: &str) -> (u32, u32, f64) {
     (width, height, duration)
 }
 
-async fn probe_video_dimensions(ffmpeg_bin: &Path, video_path: &Path) -> (u32, u32, f64) {
+/// 画面立起来之后的宽和高。手机竖拍的视频存的是横的，靠旋转标记转正，FFmpeg 合成前也会先转。
+pub fn upright_dimensions(stderr: &str, width: u32, height: u32) -> (u32, u32) {
+    let turned = stderr
+        .lines()
+        .find_map(|line| line.split_once("displaymatrix: rotation of "))
+        .and_then(|(_, rest)| rest.split_whitespace().next()?.parse::<f32>().ok())
+        .is_some_and(|degrees| (degrees.abs().rem_euclid(180.0) - 90.0).abs() < 45.0);
+    if turned {
+        (height, width)
+    } else {
+        (width, height)
+    }
+}
+
+async fn probe_video(ffmpeg_bin: &Path, video_path: &Path) -> String {
     let mut command = Command::new(ffmpeg_bin);
     command
         .args(["-hide_banner", "-i"])
@@ -1106,9 +1303,20 @@ async fn probe_video_dimensions(ffmpeg_bin: &Path, video_path: &Path) -> (u32, u
         .kill_on_drop(true);
     let output = tokio::time::timeout(Duration::from_secs(10), command.output()).await;
     match output {
-        Ok(Ok(output)) => parse_video_probe(&String::from_utf8_lossy(&output.stderr)),
-        _ => (0, 0, 0.0),
+        Ok(Ok(output)) => String::from_utf8_lossy(&output.stderr).into_owned(),
+        _ => String::new(),
     }
+}
+
+/// 画面的宽高比；读不出来时按 16:9 算。
+async fn probe_frame_aspect(ffmpeg_bin: &Path, video_path: &Path) -> f32 {
+    let stderr = probe_video(ffmpeg_bin, video_path).await;
+    let (width, height, _) = parse_video_probe(&stderr);
+    if width == 0 || height == 0 {
+        return DEFAULT_ASPECT;
+    }
+    let (width, height) = upright_dimensions(&stderr, width, height);
+    width as f32 / height as f32
 }
 
 fn clamp_bitrate(value: f64, height: u32) -> u64 {
@@ -1160,7 +1368,7 @@ pub async fn resolve_video_encoding(
     let crf = style.crf.unwrap_or(20);
 
     if info.rate_mode == Some(HardwareRateMode::Bitrate) {
-        let (_, height, duration) = probe_video_dimensions(ffmpeg_bin, video_path).await;
+        let (_, height, duration) = parse_video_probe(&probe_video(ffmpeg_bin, video_path).await);
         let size = std::fs::metadata(video_path)
             .map(|metadata| metadata.len())
             .unwrap_or(0);
@@ -1228,7 +1436,7 @@ pub fn subtitle_burn_in_plan(
     output_path: &str,
     style: BurnInStyleOptions,
 ) -> BurnInPlan {
-    let subtitles_filter = subtitles_filter(subtitle_path, &style);
+    let subtitles_filter = subtitles_filter(subtitle_path, &style.look, style.aspect);
     let crf = style.crf.unwrap_or(20).to_string();
     let preset = style.preset.as_deref().unwrap_or("medium");
 
@@ -1281,6 +1489,23 @@ pub fn burn_in_args(
     burn_in_args_with_encoding(video_path, subtitle_path, output_path, style, None)
 }
 
+/// 只做开头 `seconds` 秒，用来试看效果。
+pub fn burn_in_preview_args(
+    video_path: &str,
+    subtitle_path: &str,
+    output_path: &str,
+    style: &BurnInStyleOptions,
+    seconds: u32,
+) -> Vec<String> {
+    let mut args = burn_in_args(video_path, subtitle_path, output_path, style);
+    let output_at = args.len() - 1;
+    args.splice(
+        output_at..output_at,
+        ["-t".to_string(), seconds.to_string()],
+    );
+    args
+}
+
 pub fn burn_in_args_with_encoding(
     video_path: &str,
     subtitle_path: &str,
@@ -1288,7 +1513,7 @@ pub fn burn_in_args_with_encoding(
     style: &BurnInStyleOptions,
     encoding: Option<&VideoEncoding>,
 ) -> Vec<String> {
-    let subtitles_filter = subtitles_filter(subtitle_path, style);
+    let subtitles_filter = subtitles_filter(subtitle_path, &style.look, style.aspect);
     let subtitles_filter = encoded_subtitle_filter(subtitles_filter, encoding);
     let mut args = vec![
         "-i".into(),
@@ -1440,7 +1665,7 @@ pub fn compose_args(
         push_subtitle_metadata(&mut args, options);
     } else {
         let subtitle_filter = encoded_subtitle_filter(
-            subtitles_filter(subtitle_path, style),
+            subtitles_filter(subtitle_path, &style.look, style.aspect),
             options.video_encoding.as_ref(),
         );
         match options.audio_mode {
@@ -1584,49 +1809,95 @@ fn push_audio_metadata(
     ]);
 }
 
-fn subtitles_filter(subtitle_path: &str, style: &BurnInStyleOptions) -> String {
-    let boxed = style.opaque_background.unwrap_or(false);
-    let shadow = if boxed {
-        BOX_PADDING
-    } else {
-        style.shadow.unwrap_or(0.0)
-    };
-    let mut fields = vec![
-        format!("FontSize={}", style.font_size.unwrap_or(24)),
-        format!(
-            "PrimaryColour={}",
-            style.font_color.as_deref().unwrap_or("&H00FFFFFF")
-        ),
-        format!(
-            "OutlineColour={}",
-            style.outline_color.as_deref().unwrap_or("&H00000000")
-        ),
-        format!("Outline={}", style.outline_width.unwrap_or(2.0)),
-        format!("Shadow={shadow}"),
-        format!(
-            "Alignment={}",
-            ffmpeg_force_style_alignment(style.alignment.unwrap_or(2))
-        ),
-        format!("MarginV={}", style.margin_v.unwrap_or(30)),
-    ];
-    if let Some(font_name) = style
-        .font_name
-        .as_deref()
-        .filter(|name| !name.trim().is_empty())
-    {
-        fields.push(format!("FontName={}", font_name.trim()));
+/// 这个字幕文件画在多高的画布上。没写画布的 ASS，libass 也按 288 算。
+fn file_canvas_height(subtitle_path: &str) -> f32 {
+    if subtitle_format_for_path(Path::new(subtitle_path)) != "ass" {
+        return SINGLE_PLAY_RES_Y;
     }
-    if boxed {
-        fields.push(format!("BorderStyle={BOX_BORDER_STYLE}"));
-        fields.push(format!(
-            "BackColour={}",
-            style.background_color.as_deref().unwrap_or("&H80000000")
+    let content = std::fs::read(subtitle_path).unwrap_or_default();
+    String::from_utf8_lossy(&content)
+        .lines()
+        .take_while(|line| !line.trim_start().starts_with("[Events]"))
+        .find_map(|line| line.trim().strip_prefix("PlayResY:")?.trim().parse().ok())
+        .filter(|height| *height > 0.0)
+        .unwrap_or(SINGLE_PLAY_RES_Y)
+}
+
+/// 这几种字体的粗体在字体文件里没标粗细，按家族加粗时 libass 会挑常规体再人工描粗，
+/// 所以直接点名粗体那一款；本来就只有粗体的，不再加一层。
+fn bold_face(family: &str) -> Option<String> {
+    match family {
+        "Yuanti SC" | "Yuanti TC" | "Kaiti SC" | "Kaiti TC" | "Hannotate SC" | "Hannotate TC"
+        | "HanziPen SC" | "HanziPen TC" => Some(format!("{family} Bold")),
+        "Lantinghei SC" | "Lantinghei TC" => Some(format!("{family} Demibold")),
+        "Heiti SC" | "Heiti TC" | "Weibei SC" | "Weibei TC" | "Impact" => Some(family.into()),
+        _ => None,
+    }
+}
+
+fn subtitles_filter(subtitle_path: &str, look: &SubtitleStyle, aspect: f32) -> String {
+    let path = escape_ass_path(subtitle_path);
+    // 样式按 720 高的画面写，换算到文件自己的画布上；旧样式本来就按文件的画布写
+    let scale = match look.canvas_height {
+        0 => 1.0,
+        height => file_canvas_height(subtitle_path) / height as f32,
+    };
+    let scaled = |value: f32| (value * scale * 100.0).round() / 100.0;
+    let family = look.font_name.trim();
+    let named = bold_face(family).filter(|_| look.bold);
+    let mut shared = format!(
+        "FontName={},FontSize={},Bold={},Spacing={},Alignment={},MarginV={}",
+        named.as_deref().unwrap_or(family),
+        scaled(look.font_size as f32),
+        u8::from(look.bold && named.is_none()),
+        scaled(look.letter_spacing),
+        ffmpeg_force_style_alignment(look.alignment),
+        (look.margin_v as f32 * scale).round(),
+    );
+    // ASS 自己带着画布和左右边距。别的格式 FFmpeg 一律转成 4:3 的画布，横向的描边、影子、
+    // 留白和字距都会跟着变形（竖屏最明显），所以换成画面真实的宽高比
+    if subtitle_format_for_path(Path::new(subtitle_path)) != "ass" {
+        let width = (SINGLE_PLAY_RES_Y * usable_aspect(aspect)).round();
+        let side = (width * SAFE_SIDE).round();
+        shared.push_str(&format!(
+            ",PlayResX={width},LayoutResX={width},LayoutResY={SINGLE_PLAY_RES_Y},MarginL={side},MarginR={side}"
         ));
     }
+    let soft_shadow = look.shadow_blur > 0.0 && !look.opaque_background;
+    let (border_style, back_color, shadow) = if look.opaque_background {
+        (
+            BOX_BORDER_STYLE,
+            &look.background_color,
+            scaled(look.background_padding),
+        )
+    } else {
+        (
+            1,
+            &look.shadow_color,
+            if soft_shadow {
+                0.0
+            } else {
+                scaled(look.shadow)
+            },
+        )
+    };
+    let text = format!(
+        "subtitles={path}:force_style='{shared},PrimaryColour={},OutlineColour={},Outline={},BackColour={back_color},Shadow={shadow},BorderStyle={border_style}'",
+        look.font_color,
+        look.outline_color,
+        scaled(look.outline_width),
+    );
+    if !soft_shadow {
+        return text;
+    }
+    // libass 柔化时连字和描边一起糊，所以影子单独画一遍垫在底下，清楚的字再盖上去。
+    // 字要留一丝不透明、影子要有一点点偏移，libass 才肯画影子。
     format!(
-        "subtitles={}:force_style='{}'",
-        escape_ass_path(subtitle_path),
-        fields.join(",")
+        "subtitles={path}:force_style='{shared},PrimaryColour=&HFEFFFFFF,OutlineColour=&HFF000000,Outline={},BackColour={},Shadow={},BorderStyle=1,Blur={}',{text}",
+        scaled(look.outline_width + look.shadow_blur * SOFT_SHADOW_SPREAD),
+        look.shadow_color,
+        scaled(look.shadow).max(0.01),
+        scaled(look.shadow_blur),
     )
 }
 
@@ -1738,10 +2009,13 @@ mod tests {
             "/tmp/subs.ass",
             "/tmp/out.mp4",
             BurnInStyleOptions {
-                font_size: Some(48),
-                font_color: Some("&H0000FFFF".into()),
-                outline_color: Some("&H00FF0000".into()),
-                margin_v: Some(50),
+                look: SubtitleStyle {
+                    font_size: 48,
+                    font_color: "&H0000FFFF".into(),
+                    outline_color: "&H00FF0000".into(),
+                    margin_v: 50,
+                    ..Default::default()
+                },
                 ..Default::default()
             },
         );
@@ -1759,70 +2033,452 @@ mod tests {
     fn boxed_subtitles_draw_a_real_background_even_without_outline() {
         let boxed = subtitles_filter(
             "/tmp/demo.srt",
-            &BurnInStyleOptions {
-                opaque_background: Some(true),
-                background_color: Some("&H66000000".into()),
-                outline_width: Some(0.0),
-                shadow: Some(1.5),
+            &SubtitleStyle {
+                opaque_background: true,
+                background_color: "&H66000000".into(),
+                background_padding: 7.5,
+                outline_width: 0.0,
+                shadow: 1.5,
+                shadow_blur: 6.0,
                 ..Default::default()
             },
+            0.0,
         );
-        assert!(boxed.contains("BorderStyle=4"));
-        assert!(boxed.contains("BackColour=&H66000000"));
-        assert!(boxed.contains("Shadow=4,"));
+        assert!(boxed.contains("BackColour=&H66000000,Shadow=7.5,BorderStyle=4"));
+        // 有底框就不再画影子
+        assert_eq!(boxed.matches("subtitles=").count(), 1);
         let plain = subtitles_filter(
             "/tmp/demo.srt",
-            &BurnInStyleOptions {
-                shadow: Some(1.5),
+            &SubtitleStyle {
+                shadow: 1.5,
+                shadow_color: "&H400000FF".into(),
                 ..Default::default()
             },
+            0.0,
         );
-        assert!(plain.contains("Shadow=1.5,"));
-        assert!(!plain.contains("BorderStyle"));
+        assert!(plain.contains("BackColour=&H400000FF,Shadow=1.5,BorderStyle=1"));
+    }
+
+    /// 同一个字号在单语、双语和自带画布的 ASS 里都占画面的同一个比例。
+    #[test]
+    fn a_style_looks_the_same_whatever_canvas_the_file_uses() {
+        let fixture = tempfile::tempdir().unwrap();
+        let ass = |name: &str, header: &str| {
+            let path = fixture.path().join(name);
+            std::fs::write(&path, format!("[Script Info]\n{header}[Events]\n")).unwrap();
+            path.to_string_lossy().into_owned()
+        };
+        let look = SubtitleStyle {
+            canvas_height: STYLE_CANVAS_HEIGHT,
+            font_size: 55,
+            outline_width: 2.0,
+            shadow: 0.5,
+            shadow_blur: 3.0,
+            letter_spacing: 1.5,
+            margin_v: 44,
+            ..Default::default()
+        };
+        for (path, size, margin, outline, blur) in [
+            ("/tmp/demo.srt".to_string(), "22", "18", "0.8", "1.2"),
+            (ass("none.ass", ""), "22", "18", "0.8", "1.2"),
+            (ass("ours.ass", "PlayResY: 720\n"), "55", "44", "2", "3"),
+            (ass("big.ass", "PlayResY: 1080\n"), "82.5", "66", "3", "4.5"),
+        ] {
+            let filter = subtitles_filter(&path, &look, 0.0);
+            for part in [
+                format!("FontSize={size},"),
+                format!("MarginV={margin},"),
+                format!("Outline={outline},"),
+                format!("Blur={blur}'"),
+            ] {
+                assert!(filter.contains(&part), "{path} 少了 {part}：{filter}");
+            }
+        }
+        // 单语的画布也跟着画面的宽高比走，横竖两个方向才不变形
+        for (aspect, canvas) in [
+            (
+                WIDE,
+                "PlayResX=512,LayoutResX=512,LayoutResY=288,MarginL=26,MarginR=26,",
+            ),
+            (
+                9.0 / 16.0,
+                "PlayResX=162,LayoutResX=162,LayoutResY=288,MarginL=8,MarginR=8,",
+            ),
+        ] {
+            let filter = subtitles_filter("/tmp/demo.srt", &look, aspect);
+            assert!(filter.contains(canvas), "{filter}");
+        }
+        // 旧样式没写画布，照旧原样交给 FFmpeg
+        let old = subtitles_filter("/tmp/demo.srt", &SubtitleStyle::default(), 0.0);
+        assert!(old.contains("FontSize=24,") && old.contains("MarginV=30,"));
+
+        // 换行也按比例算：旧的 24 号和现在的 60 号一样大，断在同一处
+        let wrapped = |look: &SubtitleStyle| {
+            let mut track = SubtitleTrack::from_srt(
+                "1\n00:00:00,000 --> 00:00:03,000\n当美国企业客户需要更多内存芯片时英伟达宣布提高价格并推出新的产品线。\n\n",
+            )
+            .unwrap();
+            assert!(wrap_single_track(&mut track, look, WIDE));
+            track.cues[0].text.clone()
+        };
+        assert_eq!(
+            wrapped(&SubtitleStyle::default()),
+            wrapped(&SubtitleStyle {
+                canvas_height: STYLE_CANVAS_HEIGHT,
+                font_size: 60,
+                ..Default::default()
+            })
+        );
+    }
+
+    /// 加粗用字体自带的粗体；没标粗细的那几款点名来用，不让渲染器再描粗一遍。
+    #[test]
+    fn bold_uses_the_real_bold_face() {
+        let font = |font_name: &str, bold: bool| {
+            let look = SubtitleStyle {
+                font_name: font_name.into(),
+                bold,
+                ..Default::default()
+            };
+            let filter = subtitles_filter("/tmp/demo.srt", &look, 0.0);
+            let from = filter.find("FontName=").unwrap();
+            let to = filter.find(",Spacing=").unwrap();
+            filter[from..to].to_string()
+        };
+        assert_eq!(
+            font("Yuanti SC", true),
+            "FontName=Yuanti SC Bold,FontSize=24,Bold=0"
+        );
+        assert_eq!(
+            font("Lantinghei SC", true),
+            "FontName=Lantinghei SC Demibold,FontSize=24,Bold=0"
+        );
+        assert_eq!(
+            font("Weibei SC", true),
+            "FontName=Weibei SC,FontSize=24,Bold=0"
+        );
+        assert_eq!(
+            font("Yuanti SC", false),
+            "FontName=Yuanti SC,FontSize=24,Bold=0"
+        );
+        assert_eq!(
+            font("PingFang SC", true),
+            "FontName=PingFang SC,FontSize=24,Bold=1"
+        );
+    }
+
+    /// 柔和的影子垫在下面单独画，上面那一遍的字要保持清楚。
+    #[test]
+    fn soft_shadow_is_drawn_under_a_sharp_pass() {
+        let filter = subtitles_filter(
+            "/tmp/demo.srt",
+            &SubtitleStyle {
+                bold: true,
+                letter_spacing: 1.5,
+                outline_width: 1.0,
+                shadow_blur: 5.0,
+                shadow_color: "&H50000000".into(),
+                ..Default::default()
+            },
+            0.0,
+        );
+        let (under, over) = filter.split_once("',subtitles=").unwrap();
+        assert!(under.contains("PrimaryColour=&HFEFFFFFF,OutlineColour=&HFF000000,Outline=3,"));
+        assert!(under.ends_with("BackColour=&H50000000,Shadow=0.01,BorderStyle=1,Blur=5"));
+        assert!(over.contains("PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1,"));
+        assert!(over.contains("Shadow=0,") && !over.contains("Blur"));
+        for pass in [under, over] {
+            assert!(pass.contains("Bold=1,Spacing=1.5,Alignment=2,MarginV=30,PlayResX=512,"));
+        }
+        // 双语的 ASS 画布更宽，边距写在它自己里面
+        assert!(
+            !subtitles_filter("/tmp/demo.ass", &SubtitleStyle::default(), 0.0).contains("MarginL")
+        );
+    }
+
+    const WIDE: f32 = 16.0 / 9.0;
+    const TALL: f32 = 9.0 / 16.0;
+
+    fn default_layout() -> BilingualLayout {
+        BilingualLayout::new(&SubtitleStyle::default(), WIDE)
     }
 
     #[test]
-    fn bilingual_ass_uses_netflix_reference_layout_without_legacy_scale() {
+    fn bilingual_ass_keeps_both_languages_in_one_block() {
         let track = SubtitleTrack::from_srt(
             "1\n00:00:00,000 --> 00:00:03,000\nAI is useful.\nAI 很实用。\n\n",
         )
         .unwrap();
-        let ass = serialize_bilingual_ass(
-            &track,
-            &BurnInStyleOptions {
-                font_size: Some(24),
-                alignment: Some(2),
-                ..Default::default()
-            },
+        let event = |look: SubtitleStyle| {
+            let ass = serialize_bilingual_ass(&track, &look, WIDE);
+            assert!(ass.contains("PlayResX: 1280\nPlayResY: 720\n"));
+            let events: Vec<String> = ass
+                .lines()
+                .filter_map(|line| {
+                    line.strip_prefix("Dialogue: 0,0:00:00.00,0:00:03.00,Default,,0,0,0,,")
+                })
+                .map(ToOwned::to_owned)
+                .collect();
+            assert_eq!(events.len(), 1);
+            events[0].clone()
+        };
+        assert_eq!(
+            event(SubtitleStyle::default()),
+            r"{\fs24}AI is useful.\N{\r}AI 很实用。"
         );
-        assert!(ass.contains("PlayResX: 1280"));
-        assert!(ass.contains("PlayResY: 720"));
-        assert!(ass.contains("Style: Bilingual,PingFang SC,24,"));
-        assert_eq!(ass.matches("Dialogue: ").count(), 2);
-        assert!(ass.contains("\\an8\\pos(640,"));
-        assert!(ass.contains("\\fs24"));
-        assert!(ass.contains("AI is useful."));
-        assert!(ass.contains("AI 很实用。"));
+        // 外文小一号、换颜色、挪到下面，中间多空一点
+        assert_eq!(
+            event(SubtitleStyle {
+                font_size: 40,
+                latin_scale: 65,
+                latin_color: "&H004DD3FF".into(),
+                latin_position: LatinPosition::Below,
+                line_gap: 6.0,
+                ..Default::default()
+            }),
+            r"{\r}AI 很实用。\N{\r\fs6}\h\N{\fs26\c&H4DD3FF&}AI is useful."
+        );
+        // 有底框时每行两头垫一个空格，字不贴着框边
+        assert_eq!(
+            event(SubtitleStyle {
+                opaque_background: true,
+                ..Default::default()
+            }),
+            "{\\fs24}\u{a0}AI is useful.\u{a0}\\N{\\r}\u{a0}AI 很实用。\u{a0}"
+        );
+    }
+
+    /// 不管文件里谁先谁后，选了“外文在上”就都在上。
+    #[test]
+    fn latin_line_goes_where_the_style_says() {
+        for text in ["AI is useful.\nAI 很实用。", "AI 很实用。\nAI is useful."] {
+            let cue = Cue {
+                index: 1,
+                start_ms: 0,
+                end_ms: 3_000,
+                text: text.into(),
+            };
+            for (position, latin_on_top) in [
+                (LatinPosition::AsWritten, text.starts_with("AI is")),
+                (LatinPosition::Above, true),
+                (LatinPosition::Below, false),
+            ] {
+                let look = SubtitleStyle {
+                    latin_position: position,
+                    ..Default::default()
+                };
+                let layout = BilingualLayout::new(&look, WIDE);
+                let segment = bilingual_render_segments(&cue, true, &layout).remove(0);
+                assert_eq!(segment.first_is_latin, latin_on_top);
+                assert_eq!(contains_cjk(&segment.first_lines[0]), !latin_on_top);
+                assert_eq!(contains_cjk(&segment.second_lines[0]), latin_on_top);
+            }
+        }
+    }
+
+    /// 滑块能拉到多大，成片里的字就要多大，不能中途悄悄停住。
+    #[test]
+    fn bilingual_font_size_follows_the_slider_all_the_way() {
+        for size in [10, 32, 33, 54, 69, 72, 120] {
+            let look = SubtitleStyle {
+                font_size: size,
+                latin_scale: 50,
+                ..Default::default()
+            };
+            let layout = BilingualLayout::new(&look, WIDE);
+            assert_eq!(layout.cjk.font_size, size as f32);
+            assert_eq!(layout.latin.font_size, size as f32 / 2.0);
+            assert!(
+                subtitles_filter("/tmp/a.ass", &look, 0.0).contains(&format!("FontSize={size},"))
+            );
+        }
+    }
+
+    /// 竖屏的画布要跟着变窄，否则字按高度放大后，长一点的英文会冲出左右两边。
+    #[test]
+    fn bilingual_lines_stay_inside_the_frame_at_any_size_and_shape() {
+        let text = "THE UNITED STATES says NVIDIA raised GPU prices by 12.5% to $3,450 for enterprise customers\n当美国企业客户需要更多内存芯片时英伟达宣布提高价格并推出新的 GPU 产品线";
+        let track = SubtitleTrack {
+            cues: vec![Cue {
+                index: 1,
+                start_ms: 0,
+                end_ms: 20_000,
+                text: text.into(),
+            }],
+        };
+        for font_name in ["PingFang SC", "Arial", "Songti SC", "Some Unknown Font"] {
+            for (aspect, canvas) in [(WIDE, 1280), (TALL, 405), (1.0, 720), (0.0, 1280)] {
+                for font_size in [24, 32, 40, 54, 72] {
+                    let look = SubtitleStyle {
+                        font_name: font_name.into(),
+                        font_size,
+                        bold: true,
+                        letter_spacing: 2.0,
+                        latin_scale: 80,
+                        ..Default::default()
+                    };
+                    let ass = serialize_bilingual_ass(&track, &look, aspect);
+                    assert!(ass.contains(&format!("PlayResX: {canvas}\n")));
+                    let layout = BilingualLayout::new(&look, aspect);
+                    let segments = bilingual_render_segments(&track.cues[0], true, &layout);
+                    for (lines, kept) in [
+                        (
+                            segments
+                                .iter()
+                                .map(|segment| &segment.first_lines)
+                                .collect::<Vec<_>>(),
+                            ["12.5%", "$3,450", "enterprise"],
+                        ),
+                        (
+                            segments
+                                .iter()
+                                .map(|segment| &segment.second_lines)
+                                .collect(),
+                            ["GPU", "英伟达", "产品线"],
+                        ),
+                    ] {
+                        let shown: String =
+                            lines.into_iter().flatten().map(String::as_str).collect();
+                        for text in kept {
+                            assert!(shown.contains(text), "{font_name} {font_size}: 少了 {text}");
+                        }
+                    }
+                    for (line, latin) in segments.iter().flat_map(|segment| {
+                        let latin = segment.first_is_latin;
+                        let first = segment.first_lines.iter().map(move |line| (line, latin));
+                        first.chain(segment.second_lines.iter().map(move |line| (line, !latin)))
+                    }) {
+                        let width: f32 = UnicodeSegmentation::graphemes(line.as_str(), true)
+                            .map(|grapheme| layout.lane(latin).room.share(grapheme, false).0)
+                            .sum();
+                        assert!(width <= 1.01, "{font_name} {font_size} {aspect}: {line}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
-    fn bilingual_ass_caps_oversized_font_and_preserves_opaque_background() {
-        let track = SubtitleTrack::from_srt(
-            "1\n00:00:00,000 --> 00:00:03,000\nAI is useful.\nAI 很实用。\n\n",
-        )
-        .unwrap();
-        let ass = serialize_bilingual_ass(
-            &track,
-            &BurnInStyleOptions {
-                font_size: Some(120),
-                opaque_background: Some(true),
-                ..Default::default()
-            },
+    fn lines_break_at_natural_places_and_never_leave_a_stub() {
+        let room = default_layout().cjk.room;
+        let split = |text: &str| split_to_fit(text, &room);
+        // 中文行里的英文按半个字算，不再只剩半句
+        assert_eq!(
+            split("Dan Ives 在 York for Lives 上说"),
+            ["Dan Ives 在 York for Lives 上说"]
         );
-        assert!(ass.contains("Style: Bilingual,PingFang SC,32,"));
-        assert!(ass.contains(",0,0,0,0,100,100,0,0,4,2.00,5.00,8,"));
-        assert!(ass.contains("\\fs32"));
-        assert!(!ass.contains("\\fs120"));
+        assert_eq!(
+            split("当美国企业客户需要更多芯片时，英伟达宣布提高价格"),
+            ["当美国企业客户需要更多芯片时，", "英伟达宣布提高价格"]
+        );
+        // 17 个字拆成差不多长的两行，不会一行 16 个、一行 1 个
+        assert_eq!(
+            split("一二三四五六七八九十甲乙丙丁戊己庚")
+                .iter()
+                .map(|line| line.chars().count())
+                .collect::<Vec<_>>(),
+            [9, 8]
+        );
+        assert_eq!(
+            split("They sold 1,250,000 units for $3,450.75 each, and nobody expected that."),
+            [
+                "They sold 1,250,000 units for $3,450.75",
+                "each, and nobody expected that."
+            ]
+        );
+        for line in split("二〇二六年公司的营业收入达到了12亿美元，比上一年增长了百分之十五。")
+        {
+            assert!(!line.ends_with("12"), "数字和单位被拆开：{line}");
+            assert!(!line.starts_with('，') && !line.starts_with('。'));
+        }
+        assert!(split_to_fit("", &room).is_empty());
+    }
+
+    #[test]
+    fn single_language_cjk_lines_wrap_before_ffmpeg_cuts_them_off() {
+        let long = "当美国企业客户需要更多内存芯片时英伟达宣布提高价格并推出新的产品线。";
+        let english = "Nvidia announced higher prices for its GPU products when enterprise customers asked for more memory.";
+        let make = || SubtitleTrack {
+            cues: [
+                long,
+                english,
+                "<i>当美国企业客户需要更多内存芯片时英伟达宣布提高价格并推出新品</i>",
+            ]
+            .iter()
+            .enumerate()
+            .map(|(index, text)| Cue {
+                index: index as u32 + 1,
+                start_ms: index as u64 * 1_000,
+                end_ms: index as u64 * 1_000 + 900,
+                text: (*text).into(),
+            })
+            .collect(),
+        };
+        for (aspect, size) in [(WIDE, 24), (WIDE, 48), (TALL, 24)] {
+            let mut track = make();
+            let look = SubtitleStyle {
+                font_size: size,
+                ..Default::default()
+            };
+            assert!(wrap_single_track(&mut track, &look, aspect));
+            assert!(track.cues[0].text.contains('\n'));
+            assert_eq!(track.cues[0].text.replace('\n', ""), long);
+            // 英文有空格，FFmpeg 自己会换行；带标签的行不动
+            assert_eq!(track.cues[1].text, english);
+            assert!(!track.cues[2].text.contains('\n'));
+        }
+        let mut short =
+            SubtitleTrack::from_srt("1\n00:00:00,000 --> 00:00:01,000\n你好\n\n").unwrap();
+        assert!(!wrap_single_track(
+            &mut short,
+            &SubtitleStyle::default(),
+            WIDE
+        ));
+    }
+
+    #[test]
+    fn portrait_phone_videos_are_measured_upright() {
+        let stored = |side: &str| {
+            format!("  Stream #0:0[0x1](und): Video: h264 (High), yuv420p(progressive), 1920x1080 [SAR 1:1 DAR 16:9], 25 fps\n      Side data:\n        {side}\n")
+        };
+        let upright = |stderr: &str| {
+            let (width, height, _) = parse_video_probe(stderr);
+            upright_dimensions(stderr, width, height)
+        };
+        assert_eq!(
+            upright(&stored("displaymatrix: rotation of -90.00 degrees")),
+            (1080, 1920)
+        );
+        assert_eq!(
+            upright(&stored("displaymatrix: rotation of 90.00 degrees")),
+            (1080, 1920)
+        );
+        assert_eq!(
+            upright(&stored("displaymatrix: rotation of 180.00 degrees")),
+            (1920, 1080)
+        );
+        assert_eq!(
+            upright(&stored("cpb: bitrate max/min/avg: 0/0/0")),
+            (1920, 1080)
+        );
+        // 封面图排在前面也不算画面
+        let covered = format!(
+            "  Stream #0:0: Video: mjpeg (Baseline), yuvj420p(pc), 600x600, 90k tbr (attached pic)\n{}",
+            stored("")
+        );
+        assert_eq!(upright(&covered), (1920, 1080));
+    }
+
+    #[test]
+    fn preview_clip_stops_after_the_requested_seconds() {
+        let args = burn_in_preview_args(
+            "/v.mp4",
+            "/s.srt",
+            "/out.mp4",
+            &BurnInStyleOptions::default(),
+            10,
+        );
+        assert_eq!(args[args.len() - 3..], ["-t", "10", "/out.mp4"]);
     }
 
     #[test]
@@ -1831,7 +2487,7 @@ mod tests {
             "1\n00:00:00,000 --> 00:00:05,000\nThis is a deliberately long English sentence that should be segmented into multiple Netflix-sized subtitle events for readability.\n这是一条故意较长的中文句子，用于验证字幕会按照 Netflix 标准分成多个易读的事件。\n\n",
         )
         .unwrap();
-        let segments = bilingual_render_segments(&track.cues[0], true);
+        let segments = bilingual_render_segments(&track.cues[0], true, &default_layout());
         assert!(segments.len() > 1);
         assert_eq!(segments.first().unwrap().start_ms, 0);
         assert_eq!(segments.last().unwrap().end_ms, 5_000);
@@ -1842,14 +2498,10 @@ mod tests {
                 segment.first_lines.len() + segment.second_lines.len() <= NETFLIX_MAX_EVENT_LINES
             );
         }
-        let ass = serialize_bilingual_ass(&track, &BurnInStyleOptions::default());
+        let ass = serialize_bilingual_ass(&track, &SubtitleStyle::default(), WIDE);
         for event in ass.lines().filter(|line| line.starts_with("Dialogue: ")) {
-            let text = event
-                .split_once(",,{")
-                .map(|(_, value)| value)
-                .unwrap_or("");
             assert!(
-                text.matches("\\N").count() <= 1,
+                event.matches("\\N").count() <= 1,
                 "event has more than two lines: {event}"
             );
         }
@@ -1861,7 +2513,7 @@ mod tests {
             "1\n00:00:00,000 --> 00:00:20,000\nThis is a long English sentence with more than forty-two characters so it must be split cleanly.\n当美国企业客户需要更多内存芯片时英伟达宣布提高价格并推出新的 GPU 产品。\n\n",
         )
         .unwrap();
-        let segments = bilingual_render_segments(&track.cues[0], true);
+        let segments = bilingual_render_segments(&track.cues[0], true, &default_layout());
         assert!(segments.len() >= 3);
         assert!(segments.iter().all(|segment| {
             segment.end_ms > segment.start_ms
@@ -1881,44 +2533,26 @@ mod tests {
             }
             for line in &segment.second_lines {
                 assert!(
-                    UnicodeSegmentation::graphemes(line.as_str(), true).count()
-                        <= BILINGUAL_CJK_MAX_LINE_CHARS,
-                    "CJK line exceeds 16 characters: {line}"
+                    subtitle_visual_width(line) <= BILINGUAL_CJK_MAX_LINE_CHARS * 2,
+                    "CJK line exceeds 16 full-width characters: {line}"
                 );
             }
         }
     }
 
     #[test]
-    fn bilingual_ass_uses_two_total_lines_and_preserves_vertical_choice() {
+    fn bilingual_ass_uses_two_total_lines() {
         let track = SubtitleTrack::from_srt(
             "1\n00:00:00,000 --> 00:00:05,000\nThis English sentence is long enough to require another timed event under the Netflix limit.\n这条中文句子也足够长，需要拆分到下一个时间段显示。\n\n",
         )
         .unwrap();
-        let segments = bilingual_render_segments(&track.cues[0], true);
+        let segments = bilingual_render_segments(&track.cues[0], true, &default_layout());
         assert!(segments.len() > 1);
         assert!(segments.iter().all(|segment| {
             segment.first_lines.len() <= 1
                 && segment.second_lines.len() <= 1
                 && segment.first_lines.len() + segment.second_lines.len() <= 2
         }));
-
-        let bottom = serialize_bilingual_ass(
-            &track,
-            &BurnInStyleOptions {
-                alignment: Some(2),
-                ..Default::default()
-            },
-        );
-        let top = serialize_bilingual_ass(
-            &track,
-            &BurnInStyleOptions {
-                alignment: Some(8),
-                ..Default::default()
-            },
-        );
-        assert!(bottom.contains("\\an8\\pos(640,620)"));
-        assert!(top.contains("\\an8\\pos(640,30)"));
     }
 
     #[test]
@@ -1939,7 +2573,7 @@ mod tests {
                 },
             ],
         };
-        let ass = serialize_bilingual_ass(&track, &BurnInStyleOptions::default());
+        let ass = serialize_bilingual_ass(&track, &SubtitleStyle::default(), WIDE);
         assert!(ass.contains("raising prices now"));
         assert!(!ass.contains("raising pr\\N"));
     }
@@ -1986,8 +2620,8 @@ mod tests {
                 },
             ],
         };
-        let ass = serialize_bilingual_ass(&track, &BurnInStyleOptions::default());
-        assert_eq!(ass.matches("Dialogue: ").count(), 12);
+        let ass = serialize_bilingual_ass(&track, &SubtitleStyle::default(), WIDE);
+        assert_eq!(ass.matches("Dialogue: ").count(), 6);
         assert!(!ass.contains("U.S.is ready"));
         assert!(!ass.contains("theproduct"));
         assert!(!ass.contains("it'sgoing"));
@@ -1999,7 +2633,7 @@ mod tests {
             "1\n00:00:00,000 --> 00:00:01,000\nHello {\\fs200}\\N world\n你好\n\n",
         )
         .unwrap();
-        let ass = serialize_bilingual_ass(&track, &BurnInStyleOptions::default());
+        let ass = serialize_bilingual_ass(&track, &SubtitleStyle::default(), WIDE);
         assert!(!ass.contains("{\\fs200}"));
         assert!(ass.contains("｛／fs200｝"));
     }
@@ -2017,12 +2651,14 @@ mod tests {
             "talk.srt",
             &format!("1\n00:00:01,000 --> 00:00:03,000\nHello\n你好\n\n2\n00:00:04,000 --> 00:00:10,000\n{long}\n这一句长到必须拆开\n\n"),
         );
-        let preview = rendered_subtitle(&bilingual).await.unwrap();
+        let preview = rendered_subtitle(&bilingual, &SubtitleStyle::default(), WIDE)
+            .await
+            .unwrap();
         assert!(preview.bilingual);
         assert_eq!(preview.cues[0].lines, ["Hello", "你好"]);
         assert!(preview.cues.len() > 2, "长句应当和成片一样拆成多段");
         let track = SubtitleTrack::from_srt(&std::fs::read_to_string(&bilingual).unwrap()).unwrap();
-        let ass = serialize_bilingual_ass(&track, &BurnInStyleOptions::default());
+        let ass = serialize_bilingual_ass(&track, &SubtitleStyle::default(), WIDE);
         for line in preview.cues.iter().flat_map(|cue| &cue.lines) {
             assert!(ass.contains(line.as_str()), "成片里没有这一行：{line}");
         }
@@ -2031,9 +2667,52 @@ mod tests {
             "single.srt",
             "1\n00:00:01,000 --> 00:00:03,000\n第一行\n第二行\n\n",
         );
-        let preview = rendered_subtitle(&single).await.unwrap();
+        let preview = rendered_subtitle(&single, &SubtitleStyle::default(), WIDE)
+            .await
+            .unwrap();
         assert!(!preview.bilingual);
         assert_eq!(preview.cues[0].lines, ["第一行\n第二行"]);
+    }
+
+    /// 底框贴着字最难看：成片每行两头都要垫空格，长英文也不能漏；预览拿到的是不带空格的同几行。
+    #[tokio::test]
+    async fn boxed_single_subtitles_pad_every_line() {
+        let fixture = tempfile::tempdir().unwrap();
+        let subtitle = fixture.path().join("single.srt");
+        std::fs::write(
+            &subtitle,
+            "1\n00:00:00,000 --> 00:00:03,000\nNvidia announced higher prices for its GPU products when enterprise customers asked for more memory.\n\n2\n00:00:03,000 --> 00:00:04,000\n你好\n\n",
+        )
+        .unwrap();
+        let look = SubtitleStyle {
+            opaque_background: true,
+            ..Default::default()
+        };
+        let prepared = prepare_subtitle_for_render(
+            Path::new("/no/ffmpeg"),
+            Path::new("/no/video.mp4"),
+            &subtitle,
+            fixture.path(),
+            &look,
+        )
+        .await
+        .unwrap();
+        let written = std::fs::read_to_string(prepared.path()).unwrap();
+        let padded: Vec<&str> = written
+            .lines()
+            .filter_map(|line| line.strip_prefix('\u{a0}')?.strip_suffix('\u{a0}'))
+            .collect();
+        assert!(padded.len() > 2, "长英文要由我们断行：{written}");
+        assert!(written.contains("\u{a0}你好\u{a0}"));
+        let preview = rendered_subtitle(&subtitle, &look, DEFAULT_ASPECT)
+            .await
+            .unwrap();
+        let shown: Vec<&str> = preview
+            .cues
+            .iter()
+            .flat_map(|cue| cue.lines[0].lines())
+            .collect();
+        assert_eq!(shown, padded);
     }
 
     #[tokio::test]
@@ -2045,10 +2724,15 @@ mod tests {
             "1\n00:00:00,000 --> 00:00:01,000\nHello\n你好\n\n",
         )
         .unwrap();
-        let prepared =
-            prepare_subtitle_for_render(&subtitle, fixture.path(), &BurnInStyleOptions::default())
-                .await
-                .unwrap();
+        let prepared = prepare_subtitle_for_render(
+            Path::new("/no/ffmpeg"),
+            Path::new("/no/video.mp4"),
+            &subtitle,
+            fixture.path(),
+            &SubtitleStyle::default(),
+        )
+        .await
+        .unwrap();
         let generated = prepared.path().to_path_buf();
         assert_eq!(
             generated.extension().and_then(|value| value.to_str()),

@@ -18,6 +18,7 @@ import { setComposeActivity } from "../lib/composeActivity";
 import { VIDEO_EXTENSIONS, baseName, folderOf, hasExtension } from "../lib/files";
 import { useI18n, type TranslationKey } from "../lib/i18n";
 import { formatWhen } from "../lib/languages";
+import { isBuiltInStyle } from "../lib/subtitleStyles";
 import { STAGE_ICONS, taskOutputs, type StageTone } from "../lib/stages";
 import { useTaskFeed } from "../lib/taskFeed";
 import {
@@ -41,7 +42,7 @@ import {
 import { useFileDrop } from "../lib/useFileDrop";
 import { useWorkspaceDraft } from "../lib/workspaceDraft";
 import { StyleTuner } from "./compose/StyleTuner";
-import { draftStyle, newDraft, styleFields, validComposeDraft, type ComposeDraft } from "./compose/draft";
+import { draftStyle, newDraft, validComposeDraft, type ComposeDraft } from "./compose/draft";
 import { useRenderedSubtitle } from "./compose/useRenderedSubtitle";
 import { createPendingFileFromVideo } from "./proofread/proofreadUtils";
 
@@ -109,11 +110,12 @@ export default function SubtitleMergePage() {
   const [metadata, setMetadata] = useState<VideoMetadata | null>(null);
   const [metadataError, setMetadataError] = useState("");
   const [encoder, setEncoder] = useState<VideoEncoderInfo | null>(null);
-  const { subtitle, error: subtitleError, linesAt, startAt } = useRenderedSubtitle(subtitlePath, active);
+  const aspect = metadata?.width && metadata.height ? metadata.width / metadata.height : undefined;
+  const { subtitle, style, error: subtitleError, linesAt, startAt } = useRenderedSubtitle(subtitlePath, active, aspect, (bilingual) => draftStyle(draft, bilingual));
+  const [still, setStill] = useState<HTMLCanvasElement | null>(null);
 
   const processing = progress !== null;
   const busy = processing || previewing;
-  const style = draftStyle(draft);
   const requiresMkv = composeRequiresMkv(softSubtitle, audioPath, audioMode);
   const composeReady = Boolean(videoPath && subtitlePath);
   const styledFile = hasExtension(subtitlePath, ["ass", "ssa"]);
@@ -124,6 +126,12 @@ export default function SubtitleMergePage() {
   const change = useCallback((next: Partial<ComposeDraft>) => {
     setDraft((current) => ({ ...current, result: "", ...next }));
   }, [setDraft]);
+
+  /** 动过的内置样式就是自己的了，不再跟着单双语换字号 */
+  const tune = (next: Partial<SubtitleStyle>) => change({
+    style: { ...style, ...next },
+    ...(isBuiltInStyle(draft.activePresetId) && { activePresetId: null }),
+  });
 
   const chooseVideo = useCallback((path: string) => setDraft((current) => ({
     ...current,
@@ -406,19 +414,17 @@ export default function SubtitleMergePage() {
             <section className="inspector-section">
               <h3 className="section-title">{t("merge.subtitleStyle")}</h3>
               {styledFile && <p className="field-hint">{t("merge.styledFileHint")}</p>}
-              {subtitle?.bilingual && draft.fontSize > 32 && <p className="field-hint">{t("merge.bilingualSizeHint")}</p>}
               <SubtitleStylePresetManager
                 currentStyle={style}
+                bilingual={subtitle?.bilingual ?? false}
+                still={still}
                 activePresetId={draft.activePresetId}
                 disabled={busy}
-                onApply={(next, activePresetId) => change({ ...styleFields(next), activePresetId })}
+                onApply={(next, activePresetId) => change({ style: next, activePresetId })}
                 onActivePresetRemoved={() => change({ activePresetId: null })}
               />
             </section>
-            <section className="inspector-section">
-              <h3 className="section-title">{t("merge.fineTune")}</h3>
-              <StyleTuner style={style} disabled={busy} onChange={(next: Partial<SubtitleStyle>) => change(styleFields({ ...style, ...next }))} />
-            </section>
+            <StyleTuner style={style} bilingual={subtitle?.bilingual ?? false} disabled={busy} onChange={tune} />
           </>
         )}
       </>
@@ -588,6 +594,9 @@ export default function SubtitleMergePage() {
             lines={watchingResult ? [] : subtitle ? linesAt : [t("merge.sampleLine")]}
             bilingual={subtitle?.bilingual}
             startAt={watchingResult ? 0 : startAt}
+            onMoveSubtitle={busy || watchingResult ? undefined : tune}
+            // 成片里已经有字幕了，样式卡还是垫原来的画面
+            onStill={(next) => { if (!watchingResult) setStill(next); }}
             corner={resultPlayable && (
               <Segmented
                 label={t("merge.watching")}

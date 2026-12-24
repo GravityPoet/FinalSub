@@ -1670,9 +1670,10 @@ summary::-webkit-details-marker {
     object-fit: contain;
   }
 
+  /* 左右各留 5%，和成片的安全边一样 */
   .monitor-subtitle {
     position: absolute;
-    inset-inline: 4%;
+    inset-inline: 5%;
     z-index: 2;
     display: flex;
     flex-direction: column;
@@ -1684,26 +1685,66 @@ summary::-webkit-details-marker {
       bottom var(--duration-slow) var(--ease-out);
   }
 
-  .monitor-lines {
+  .monitor-subtitle[data-dragging] {
+    transition: none;
+  }
+
+  .monitor-lines,
+  .styled-lines,
+  .styled-shadow {
     display: flex;
     max-width: 100%;
     flex-direction: column;
     align-items: inherit;
-    gap: inherit;
   }
 
-  .monitor-lines > span {
+  .monitor-lines[data-movable] {
+    pointer-events: auto;
+    touch-action: none;
+    cursor: grab;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .monitor-subtitle[data-dragging] .monitor-lines {
+    cursor: grabbing;
+  }
+
+  /* 一块字幕从下到上三层：底框或影子、描边、字。界面用的字形微调会让西文变宽，成片里没有 */
+  .styled-lines {
+    position: relative;
+    isolation: isolate;
+    text-rendering: auto;
+    font-optical-sizing: none;
+  }
+
+  .styled-lines > i,
+  .styled-shadow {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+  }
+
+  .styled-lines > span,
+  .styled-shadow > span {
     white-space: pre-line;
-    animation: subtitle-in 220ms var(--ease-out) backwards;
+    paint-order: stroke fill;
+    stroke-linejoin: round;
   }
 
-  .monitor-subtitle[data-live] span {
-    animation: none;
+  .monitor-subtitle[data-split] :is(.styled-lines, .styled-shadow) > span {
+    white-space: pre;
+  }
+
+  .monitor-subtitle:not([data-live]) :is(.styled-lines, .styled-shadow) > span,
+  .monitor-caption:not([data-live]) > span {
+    animation: subtitle-in 220ms var(--ease-out) backwards;
   }
 
   /* 不烧进画面的字幕：没有画面时就是一行普通文字，有画面时按播放器的样子画成白字黑影 */
   .monitor-caption {
     bottom: 7cqh;
+    white-space: pre-line;
     align-items: center;
     gap: 1.2cqh;
     text-align: center;
@@ -2152,6 +2193,19 @@ summary::-webkit-details-marker {
     }
   }
 
+  /* 细调的一组：标签列等宽，几组上下对得齐 */
+  .tuner {
+    gap: 8px;
+    padding-block: 13px;
+  }
+
+  .tuner-lines {
+    display: grid;
+    grid-template-columns: 58px minmax(0, 1fr);
+    align-items: center;
+    gap: 4px 10px;
+  }
+
   /* ---- 字幕样式：小屏幕上直接看效果 ------------------------------------ */
   .style-swatch {
     display: flex;
@@ -2166,9 +2220,12 @@ summary::-webkit-details-marker {
   }
 
   .style-swatch-screen {
-    display: grid;
-    height: 52px;
-    place-items: center;
+    position: relative;
+    display: flex;
+    height: 58px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     overflow: hidden;
     border-radius: 8px;
     outline: 2px solid transparent;
@@ -2177,10 +2234,15 @@ summary::-webkit-details-marker {
     transition: outline-color var(--duration-fast) var(--ease-standard);
   }
 
-  .style-swatch-screen > span {
-    padding: 1px 5px;
+  .style-swatch-screen > canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .style-swatch-screen :is(.styled-lines, .styled-shadow) > span {
     white-space: nowrap;
-    line-height: 1.25;
   }
 
   .style-swatch:hover:not(:disabled) .style-swatch-screen {

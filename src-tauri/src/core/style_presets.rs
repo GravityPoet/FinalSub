@@ -4,46 +4,91 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use uuid::Uuid;
 
-use crate::core::audio::BurnInStyleOptions;
-
 const MAX_STYLE_PRESETS: usize = 64;
 const MAX_STYLE_PRESET_FILE_BYTES: u64 = 1024 * 1024;
 static STYLE_PRESET_SAVE_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
+/// 样式里的长度按 720 高的画面来写，单语双语、横屏竖屏都一样：同一个数字永远占画面的同一个比例。
+pub const STYLE_CANVAS_HEIGHT: u32 = 720;
+
+/// 双语字幕里，外文（拉丁字母）那一行放在中日韩文字的上面还是下面。
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum LatinPosition {
+    /// 照字幕文件里的先后
+    #[default]
+    AsWritten,
+    Above,
+    Below,
+}
+
+/// 字幕的样子。旧预设、旧任务里没有的字段取默认值，默认值要让它们看起来和以前一样。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct SubtitleStyle {
+    /// 长度按多高的画面写，现在都是 720。0 是旧样式：单语按 288 高，双语按 720 高。
+    pub canvas_height: u32,
     pub font_name: String,
     pub font_size: u32,
+    pub bold: bool,
+    pub letter_spacing: f32,
     pub font_color: String,
     pub outline_color: String,
     pub outline_width: f32,
+    /// 阴影离文字多远
     pub shadow: f32,
+    /// 阴影有多柔和，0 是硬边
+    pub shadow_blur: f32,
+    pub shadow_color: String,
     pub background_color: String,
     pub opaque_background: bool,
+    /// 底框四周的留白
+    pub background_padding: f32,
     pub alignment: u8,
     pub margin_v: u32,
+    pub latin_position: LatinPosition,
+    /// 外文那一行的大小，占 `font_size` 的百分之几
+    pub latin_scale: u32,
+    /// 外文那一行的颜色，留空就和正文一样
+    pub latin_color: String,
+    /// 两种语言之间多空出来的距离
+    pub line_gap: f32,
 }
 
 impl Default for SubtitleStyle {
     fn default() -> Self {
         Self {
+            canvas_height: 0,
             font_name: "PingFang SC".into(),
             font_size: 24,
+            bold: false,
+            letter_spacing: 0.0,
             font_color: "&H00FFFFFF".into(),
             outline_color: "&H00000000".into(),
             outline_width: 2.0,
             shadow: 0.0,
+            shadow_blur: 0.0,
+            shadow_color: "&H00000000".into(),
             background_color: "&H80000000".into(),
             opaque_background: false,
+            background_padding: 4.0,
             alignment: 2,
             margin_v: 30,
+            latin_position: LatinPosition::AsWritten,
+            latin_scale: 100,
+            latin_color: String::new(),
+            line_gap: 0.0,
         }
     }
 }
 
 impl SubtitleStyle {
     pub fn validate(&self) -> Result<(), String> {
+        if !matches!(self.canvas_height, 0 | STYLE_CANVAS_HEIGHT) {
+            return Err(format!(
+                "Subtitle style canvas height must be {STYLE_CANVAS_HEIGHT}"
+            ));
+        }
         let font_name = self.font_name.trim();
         if font_name.is_empty()
             || font_name.chars().count() > 128
@@ -58,12 +103,25 @@ impl SubtitleStyle {
         }
         validate_ass_color("Font color", &self.font_color)?;
         validate_ass_color("Outline color", &self.outline_color)?;
+        validate_ass_color("Shadow color", &self.shadow_color)?;
         validate_ass_color("Background color", &self.background_color)?;
-        if !self.outline_width.is_finite() || !(0.0..=10.0).contains(&self.outline_width) {
-            return Err("Subtitle outline width must be between 0 and 10".into());
+        if !self.latin_color.trim().is_empty() {
+            validate_ass_color("Second language color", &self.latin_color)?;
         }
-        if !self.shadow.is_finite() || !(0.0..=20.0).contains(&self.shadow) {
-            return Err("Subtitle shadow must be between 0 and 20".into());
+        for (label, value, most) in [
+            ("outline width", self.outline_width, 10.0),
+            ("shadow", self.shadow, 20.0),
+            ("shadow softness", self.shadow_blur, 20.0),
+            ("letter spacing", self.letter_spacing, 20.0),
+            ("box padding", self.background_padding, 40.0),
+            ("line gap", self.line_gap, 60.0),
+        ] {
+            if !(0.0..=most).contains(&value) {
+                return Err(format!("Subtitle {label} must be between 0 and {most}"));
+            }
+        }
+        if !(50..=150).contains(&self.latin_scale) {
+            return Err("Second language size must be between 50% and 150%".into());
         }
         if !(1..=9).contains(&self.alignment) {
             return Err("Subtitle alignment must be between 1 and 9".into());
@@ -78,25 +136,10 @@ impl SubtitleStyle {
         self.font_name = self.font_name.trim().to_string();
         self.font_color = self.font_color.trim().to_ascii_uppercase();
         self.outline_color = self.outline_color.trim().to_ascii_uppercase();
+        self.shadow_color = self.shadow_color.trim().to_ascii_uppercase();
         self.background_color = self.background_color.trim().to_ascii_uppercase();
+        self.latin_color = self.latin_color.trim().to_ascii_uppercase();
         self
-    }
-
-    pub fn to_burn_in_options(&self) -> BurnInStyleOptions {
-        BurnInStyleOptions {
-            font_name: Some(self.font_name.clone()),
-            font_size: Some(self.font_size),
-            font_color: Some(self.font_color.clone()),
-            outline_color: Some(self.outline_color.clone()),
-            outline_width: Some(self.outline_width),
-            shadow: Some(self.shadow),
-            background_color: Some(self.background_color.clone()),
-            opaque_background: Some(self.opaque_background),
-            alignment: Some(self.alignment),
-            margin_v: Some(self.margin_v),
-            crf: None,
-            preset: None,
-        }
     }
 }
 
@@ -447,9 +490,61 @@ mod tests {
         assert_eq!(style.outline_width, 2.0);
         assert_eq!(style.alignment, 2);
         style.validate().unwrap();
-        let burn_style = style.to_burn_in_options();
-        assert_eq!(burn_style.font_size, Some(32));
-        assert_eq!(burn_style.outline_width, Some(2.0));
+        // 1.0.18 以前存下的样式没有这些字段，打开后不能多出加粗、柔阴影，也不能换行序
+        assert!(!style.bold);
+        assert_eq!((style.letter_spacing, style.shadow_blur), (0.0, 0.0));
+        assert_eq!(style.shadow_color, "&H00000000");
+        assert_eq!(style.latin_position, LatinPosition::AsWritten);
+        assert_eq!((style.latin_scale, style.latin_color.as_str()), (100, ""));
+    }
+
+    #[test]
+    fn out_of_range_lengths_and_colors_are_rejected() {
+        let base = SubtitleStyle::default;
+        for bad in [
+            SubtitleStyle {
+                canvas_height: 1080,
+                ..base()
+            },
+            SubtitleStyle {
+                shadow_blur: 21.0,
+                ..base()
+            },
+            SubtitleStyle {
+                letter_spacing: -1.0,
+                ..base()
+            },
+            SubtitleStyle {
+                background_padding: f32::NAN,
+                ..base()
+            },
+            SubtitleStyle {
+                line_gap: 61.0,
+                ..base()
+            },
+            SubtitleStyle {
+                latin_scale: 49,
+                ..base()
+            },
+            SubtitleStyle {
+                latin_color: "yellow".into(),
+                ..base()
+            },
+            SubtitleStyle {
+                shadow_color: "&H00000000'".into(),
+                ..base()
+            },
+        ] {
+            assert!(bad.validate().is_err(), "{bad:?}");
+        }
+        SubtitleStyle {
+            canvas_height: STYLE_CANVAS_HEIGHT,
+            latin_color: "&H004DD3FF".into(),
+            latin_position: LatinPosition::Above,
+            ..base()
+        }
+        .validate()
+        .unwrap();
     }
 
     #[test]

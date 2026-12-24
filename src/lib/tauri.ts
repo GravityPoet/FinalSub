@@ -678,17 +678,36 @@ export interface PipelineDubbingConfig {
   people?: number;
 }
 
+/** 双语字幕里外文（拉丁字母）那一行放哪：照字幕文件的先后、上面、下面 */
+export type LatinPosition = "as-written" | "above" | "below";
+
 export interface SubtitleStyle {
+  /** 长度按多高的画面写，现在都是 720；0 是旧样式：单语按 288，双语按 720 */
+  canvas_height: number;
   font_name: string;
   font_size: number;
+  bold: boolean;
+  letter_spacing: number;
   font_color: string;
   outline_color: string;
   outline_width: number;
+  /** 阴影离文字多远 */
   shadow: number;
+  /** 阴影有多柔和，0 是硬边 */
+  shadow_blur: number;
+  shadow_color: string;
   background_color: string;
   opaque_background: boolean;
+  background_padding: number;
   alignment: number;
   margin_v: number;
+  latin_position: LatinPosition;
+  /** 外文那一行的大小，占 font_size 的百分之几 */
+  latin_scale: number;
+  /** 留空就和正文同色 */
+  latin_color: string;
+  /** 两种语言之间多空出来的距离 */
+  line_gap: number;
 }
 
 export interface SubtitleStylePreset {
@@ -1366,20 +1385,10 @@ export async function extractAudio(videoPath: string, outputPath: string): Promi
   return invoke("extract_audio", { videoPath, outputPath });
 }
 
-export interface BurnSubtitleRequest {
+export interface BurnSubtitleRequest extends SubtitleStyle {
   video_path: string;
   subtitle_path: string;
   output_path: string;
-  font_name?: string;
-  font_size?: number;
-  font_color?: string;
-  outline_color?: string;
-  outline_width?: number;
-  shadow?: number;
-  background_color?: string;
-  opaque_background?: boolean;
-  alignment?: number;
-  margin_v?: number;
   crf?: number;
   preset?: string;
   encoder_mode?: "auto" | "cpu" | "hardware";
@@ -1420,8 +1429,9 @@ export interface RenderedSubtitle {
   cues: Array<{ start_ms: number; end_ms: number; lines: string[] }>;
 }
 
-export async function getRenderedSubtitle(subtitlePath: string): Promise<RenderedSubtitle> {
-  return invoke("get_rendered_subtitle", { subtitlePath });
+/** 样式和画面宽高比决定一行放得下多少字、两种语言谁在上；不给 `aspect` 按 16:9 算。 */
+export async function getRenderedSubtitle(subtitlePath: string, style: SubtitleStyle, aspect?: number): Promise<RenderedSubtitle> {
+  return invoke("get_rendered_subtitle", { subtitlePath, style, aspect });
 }
 
 /** 目标已存在时返回带编号的新名字，成片从不覆盖已有文件。 */

@@ -15,7 +15,9 @@ use crate::core::models::{self, AsrModelInfo, ModelStatus};
 use crate::core::recipes::{self, SaveTaskRecipeRequest, TaskRecipe};
 use crate::core::settings::{self, Settings};
 use crate::core::speakers::{self, model::SpeakerModelInfo};
-use crate::core::style_presets::{self, SaveSubtitleStylePresetRequest, SubtitleStylePreset};
+use crate::core::style_presets::{
+    self, SaveSubtitleStylePresetRequest, SubtitleStyle, SubtitleStylePreset,
+};
 use crate::core::subtitle::{review as subtitle_review, SubtitleTrack};
 use crate::core::task_queue::{
     self, CreateTaskParams, PipelineConfig, Task, TaskMap, TaskStatus, TaskType,
@@ -2677,16 +2679,8 @@ pub struct BurnSubtitleRequest {
     pub video_path: String,
     pub subtitle_path: String,
     pub output_path: String,
-    pub font_name: Option<String>,
-    pub font_size: Option<u32>,
-    pub font_color: Option<String>,
-    pub outline_color: Option<String>,
-    pub outline_width: Option<f32>,
-    pub shadow: Option<f32>,
-    pub background_color: Option<String>,
-    pub opaque_background: Option<bool>,
-    pub alignment: Option<u8>,
-    pub margin_v: Option<u32>,
+    #[serde(flatten)]
+    pub look: SubtitleStyle,
     pub crf: Option<u8>,
     pub preset: Option<String>,
     /// hard 字幕的视频编码方式：auto / cpu / hardware。
@@ -2739,19 +2733,11 @@ pub async fn burn_subtitle(
     validate_subtitle_input_extension(&subtitle_path)?;
     validate_compose_output_extension(&output_path)?;
     validate_burn_style(&req)?;
-    let style = audio::BurnInStyleOptions {
-        font_name: req.font_name,
-        font_size: req.font_size,
-        font_color: req.font_color,
-        outline_color: req.outline_color,
-        outline_width: req.outline_width,
-        shadow: req.shadow,
-        background_color: req.background_color,
-        opaque_background: req.opaque_background,
-        alignment: req.alignment,
-        margin_v: req.margin_v,
+    let mut style = audio::BurnInStyleOptions {
+        look: req.look.normalized(),
         crf: req.crf,
         preset: req.preset,
+        ..Default::default()
     };
     let ffmpeg_path = resolve_sidecar(&app, "ffmpeg")?;
     let video_encoding =
@@ -2786,8 +2772,19 @@ pub async fn burn_subtitle(
     };
     let render_temp_dir = settings::resolved_temp_dir(&state.app_config_dir)
         .map_err(|error| format!("无法准备字幕渲染临时目录：{error}"))?;
-    let prepared_subtitle =
-        audio::prepare_subtitle_for_render(&subtitle_path, &render_temp_dir, &style).await?;
+    let prepared_subtitle = if soft_subtitle {
+        audio::PreparedSubtitle::untouched(&subtitle_path)
+    } else {
+        audio::prepare_subtitle_for_render(
+            &ffmpeg_path,
+            &video_path,
+            &subtitle_path,
+            &render_temp_dir,
+            &style.look,
+        )
+        .await?
+    };
+    style.aspect = prepared_subtitle.aspect();
     let render_subtitle_path = prepared_subtitle.path();
     let initial_args = audio::compose_args(
         &video_path.to_string_lossy(),
@@ -2907,13 +2904,19 @@ pub async fn burn_subtitle(
 }
 
 /// 合成页画面预览用的字幕，和成片走同一套断行与双语规则。
+/// 字体、字号、字距和画面宽高比决定一行放得下多少字，所以要一起给。
 #[tauri::command]
 pub async fn get_rendered_subtitle(
     subtitle_path: String,
+    mut style: SubtitleStyle,
+    aspect: Option<f32>,
 ) -> Result<audio::RenderedSubtitle, String> {
     let path = validate_existing_file_path(&subtitle_path, "Subtitle file")?;
     validate_subtitle_input_extension(&path)?;
-    audio::rendered_subtitle(&path).await
+    // 数字框里打到一半的字号也会送过来，先收进能画的范围
+    style.font_size = style.font_size.clamp(10, 120);
+    style.latin_scale = style.latin_scale.clamp(50, 150);
+    audio::rendered_subtitle(&path, &style, aspect.unwrap_or(0.0)).await
 }
 
 /// 成片从不覆盖已有文件：目标已经存在时，给出同一文件夹里下一个空着的名字。
@@ -3120,7 +3123,9 @@ pub async fn get_video_metadata(
             }
         }
 
-        if line.contains("Stream #") && line.contains("Video:") {
+        // 附带的封面图也算一条视频轨，跳过，不然尺寸和编码会显示成封面的
+        if line.contains("Stream #") && line.contains("Video:") && !line.contains("(attached pic)")
+        {
             if let Some(video_pos) = line.find("Video: ") {
                 let codec_part = &line[video_pos + 7..];
                 if let Some(space_pos) = codec_part.find(' ') {
@@ -3192,6 +3197,8 @@ pub async fn get_video_metadata(
         }
     }
 
+    let (width, height) = audio::upright_dimensions(&stderr, width, height);
+
     Ok(VideoMetadata {
         duration_seconds,
         duration_string,
@@ -3223,40 +3230,32 @@ pub async fn generate_subtitle_preview(
     let preview_path = temp_dir.join(preview_filename);
 
     validate_burn_style(&req)?;
-    let style = audio::BurnInStyleOptions {
-        font_name: req.font_name,
-        font_size: req.font_size,
-        font_color: req.font_color,
-        outline_color: req.outline_color,
-        outline_width: req.outline_width,
-        shadow: req.shadow,
-        background_color: req.background_color,
-        opaque_background: req.opaque_background,
-        alignment: req.alignment,
-        margin_v: req.margin_v,
+    let mut style = audio::BurnInStyleOptions {
+        look: req.look.normalized(),
         crf: req.crf,
         preset: req.preset,
+        ..Default::default()
     };
 
-    let prepared_subtitle =
-        audio::prepare_subtitle_for_render(&subtitle_path, &temp_dir, &style).await?;
+    let ffmpeg_path = resolve_sidecar(&app, "ffmpeg")?;
+    let prepared_subtitle = audio::prepare_subtitle_for_render(
+        &ffmpeg_path,
+        &video_path,
+        &subtitle_path,
+        &temp_dir,
+        &style.look,
+    )
+    .await?;
+    style.aspect = prepared_subtitle.aspect();
     let render_subtitle_path = prepared_subtitle.path();
 
-    let mut args = audio::burn_in_args(
+    let args = audio::burn_in_preview_args(
         &video_path.to_string_lossy(),
         &render_subtitle_path.to_string_lossy(),
         &preview_path.to_string_lossy(),
         &style,
+        10,
     );
-
-    // Insert "-t" "10" before the last argument to limit to 10 seconds
-    let len = args.len();
-    if len >= 1 {
-        args.insert(len - 1, "-t".to_string());
-        args.insert(len - 1, "10".to_string());
-    }
-
-    let ffmpeg_path = resolve_sidecar(&app, "ffmpeg")?;
     let output = tokio::process::Command::new(ffmpeg_path)
         .args(&args)
         .output()
@@ -4944,50 +4943,7 @@ fn validate_translation_content_mode(
 
 fn validate_burn_style(req: &BurnSubtitleRequest) -> Result<(), String> {
     audio::VideoEncoderMode::parse(req.encoder_mode.as_deref())?;
-    if let Some(font_name) = req.font_name.as_deref() {
-        let valid = !font_name.trim().is_empty()
-            && font_name.len() <= 128
-            && font_name.chars().all(|character| {
-                !character.is_control() && !matches!(character, ',' | '\'' | '\\')
-            });
-        if !valid {
-            return Err("Subtitle font name contains unsupported characters".into());
-        }
-    }
-    if let Some(font_size) = req.font_size {
-        if !(10..=120).contains(&font_size) {
-            return Err("Subtitle font size must be between 10 and 120".into());
-        }
-    }
-    if let Some(margin_v) = req.margin_v {
-        if margin_v > 1_000 {
-            return Err("Subtitle vertical margin cannot exceed 1000".into());
-        }
-    }
-    if let Some(ref color) = req.font_color {
-        validate_ass_color("Font color", color)?;
-    }
-    if let Some(ref color) = req.outline_color {
-        validate_ass_color("Outline color", color)?;
-    }
-    if let Some(ref color) = req.background_color {
-        validate_ass_color("Background color", color)?;
-    }
-    if req
-        .outline_width
-        .is_some_and(|value| !value.is_finite() || !(0.0..=10.0).contains(&value))
-    {
-        return Err("Subtitle outline width must be between 0 and 10".into());
-    }
-    if req
-        .shadow
-        .is_some_and(|value| !value.is_finite() || !(0.0..=20.0).contains(&value))
-    {
-        return Err("Subtitle shadow must be between 0 and 20".into());
-    }
-    if req.alignment.is_some_and(|value| !(1..=9).contains(&value)) {
-        return Err("Subtitle alignment must be between 1 and 9".into());
-    }
+    req.look.validate()?;
     if req.crf.is_some_and(|value| value > 51) {
         return Err("Video CRF must be between 0 and 51".into());
     }
@@ -5076,19 +5032,6 @@ fn validate_track_title(label: &str, value: Option<&str>) -> Result<Option<Strin
         return Err(format!("{label} must be at most 128 visible characters"));
     }
     Ok(Some(value.to_string()))
-}
-
-fn validate_ass_color(label: &str, value: &str) -> Result<(), String> {
-    let valid = value.len() == 10
-        && value.starts_with("&H")
-        && value[2..].chars().all(|c| c.is_ascii_hexdigit());
-    if valid {
-        Ok(())
-    } else {
-        Err(format!(
-            "{label} must use ASS color format, e.g. &H00FFFFFF"
-        ))
-    }
 }
 
 pub(crate) fn resolve_sidecar(_app: &tauri::AppHandle, name: &str) -> Result<PathBuf, String> {
@@ -5987,12 +5930,6 @@ mod tests {
     }
 
     #[test]
-    fn validate_ass_color_rejects_bad_value() {
-        let result = validate_ass_color("Font color", "white");
-        assert!(result.is_err());
-    }
-
-    #[test]
     fn validate_compose_extensions_match_the_ui_contract() {
         for path in [
             "/tmp/out.mp4",
@@ -6027,11 +5964,6 @@ mod tests {
             Some("中文配音".into())
         );
         assert!(validate_track_title("Title", Some("bad\ntitle")).is_err());
-    }
-
-    #[test]
-    fn validate_ass_color_accepts_ass_hex() {
-        assert!(validate_ass_color("Font color", "&H00FFFFFF").is_ok());
     }
 
     #[test]

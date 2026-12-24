@@ -1,27 +1,44 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SubtitleAt } from "../../components/Monitor";
-import { getRenderedSubtitle, type RenderedSubtitle } from "../../lib/tauri";
+import { getRenderedSubtitle, type RenderedSubtitle, type SubtitleStyle } from "../../lib/tauri";
 
 /**
- * 读出成片真正会画的字幕行。每次回到合成页都重读一遍，刚在校对页改过的字马上能看到。
+ * 读出成片真正会画的字幕行。每次回到合成页都重读一遍，刚在校对页改过的字马上能看到；
+ * 换了会影响断行和上下顺序的样式，或者画面比例变了，也要重读。
+ * `styleFor` 按单语还是双语给出样式，读完文件才知道是哪一种。
  */
-export function useRenderedSubtitle(path: string, active: boolean) {
+export function useRenderedSubtitle(path: string, active: boolean, aspect: number | undefined, styleFor: (bilingual: boolean) => SubtitleStyle) {
   const [subtitle, setSubtitle] = useState<RenderedSubtitle | null>(null);
+  const [startAt, setStartAt] = useState<number>();
   const [error, setError] = useState("");
+  const style = styleFor(subtitle?.bilingual ?? false);
+  const layout = JSON.stringify([
+    style.font_name, style.font_size, style.bold, style.letter_spacing, style.opaque_background, style.latin_position, style.latin_scale,
+  ]);
 
   useEffect(() => {
     setSubtitle(null);
+    setStartAt(undefined);
     setError("");
   }, [path]);
 
   useEffect(() => {
     if (!path || !active) return;
     let current = true;
-    getRenderedSubtitle(path)
-      .then((loaded) => { if (current) { setSubtitle(loaded); setError(""); } })
-      .catch((reason) => { if (current) setError(String(reason)); });
-    return () => { current = false; };
-  }, [path, active]);
+    // 拖字号时一秒会变几十次，手停一下再重排
+    const timer = window.setTimeout(() => {
+      getRenderedSubtitle(path, style, aspect)
+        .then((loaded) => {
+          if (!current) return;
+          setSubtitle(loaded);
+          setError("");
+          const first = loaded.cues[0];
+          if (first) setStartAt((known) => known ?? (first.start_ms + first.end_ms) / 2000);
+        })
+        .catch((reason) => { if (current) setError(String(reason)); });
+    }, subtitle ? 120 : 0);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [path, active, layout, aspect]);
 
   const linesAt = useCallback<SubtitleAt>((seconds, playing) => {
     const cues = subtitle?.cues ?? [];
@@ -40,6 +57,5 @@ export function useRenderedSubtitle(path: string, active: boolean) {
     return playing ? [] : (cues[low] ?? cue)?.lines ?? [];
   }, [subtitle]);
 
-  const first = subtitle?.cues[0];
-  return { subtitle, error, linesAt, startAt: first ? (first.start_ms + first.end_ms) / 2000 : undefined };
+  return { subtitle, style, error, linesAt, startAt };
 }

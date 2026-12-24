@@ -2723,14 +2723,26 @@ async fn run_compose_stage(
         crate::core::audio::VideoEncoderMode::parse(Some(&compose.encoder_mode))
             .map_err(|error| error.to_string())?
     };
-    let style_snapshot = compose.style.clone().unwrap_or_default();
-    style_snapshot.validate()?;
-    let style = style_snapshot.to_burn_in_options();
+    let mut style = crate::core::audio::BurnInStyleOptions {
+        look: compose.style.clone().unwrap_or_default(),
+        ..Default::default()
+    };
+    style.look.validate()?;
     let render_temp_dir = crate::core::settings::resolved_temp_dir(app_config_dir)
         .map_err(|error| format!("无法准备字幕渲染临时目录：{error}"))?;
-    let prepared_subtitle =
-        crate::core::audio::prepare_subtitle_for_render(subtitle_path, &render_temp_dir, &style)
-            .await?;
+    let prepared_subtitle = if soft_subtitle {
+        crate::core::audio::PreparedSubtitle::untouched(subtitle_path)
+    } else {
+        crate::core::audio::prepare_subtitle_for_render(
+            &ffmpeg,
+            media_path,
+            subtitle_path,
+            &render_temp_dir,
+            &style.look,
+        )
+        .await?
+    };
+    style.aspect = prepared_subtitle.aspect();
     let render_subtitle_path = prepared_subtitle.path();
     let encoding =
         crate::core::audio::resolve_video_encoding(&ffmpeg, encoder_mode, &style, media_path).await;

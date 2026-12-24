@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Check, Ellipsis, LoaderCircle, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "../lib/i18n";
-import { assColorToCss, BUILT_IN_SUBTITLE_STYLE_PRESETS, subtitleStylesEqual } from "../lib/subtitleStyles";
+import { builtInStyle, BUILT_IN_SUBTITLE_STYLE_PRESETS, modernStyle, subtitleStylesEqual } from "../lib/subtitleStyles";
 import {
   deleteSubtitleStylePreset,
   listSubtitleStylePresets,
@@ -17,11 +17,16 @@ import { Input } from "./ui/Input";
 import { Modal } from "./ui/Modal";
 import { Notice } from "./ui/Notice";
 import { useToast } from "./ui/Toast";
+import { StyledLines } from "./SubtitlePreview";
 
 const MAX_PRESETS = 64;
 
 interface SubtitleStylePresetManagerProps {
   currentStyle: SubtitleStyle;
+  /** 正在合成的是不是双语字幕，决定内置样式用哪个字号 */
+  bilingual: boolean;
+  /** 视频当前这一帧，垫在样式卡底下 */
+  still: HTMLCanvasElement | null;
   activePresetId: string | null;
   disabled?: boolean;
   onApply: (style: SubtitleStyle, presetId: string) => void;
@@ -30,43 +35,55 @@ interface SubtitleStylePresetManagerProps {
 
 type PresetDialog = { mode: "save" } | { mode: "delete"; preset: SubtitleStylePreset };
 
-function Swatch({ style, name, selected, disabled, onClick, testId }: {
+/** 把画面里字幕所在的那一半裁下来垫在卡片底下，样式配不配这个视频一眼就知道。 */
+function Backdrop({ still, alignment }: { still: HTMLCanvasElement; alignment: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const scale = Math.max(canvas.width / still.width, (2 * canvas.height) / still.height);
+    const [width, height] = [canvas.width / scale, canvas.height / scale];
+    const top = alignment >= 7 ? 0 : alignment >= 4 ? (still.height - height) / 2 : still.height - height;
+    canvas.getContext("2d")?.drawImage(still, (still.width - width) / 2, top, width, height, 0, 0, canvas.width, canvas.height);
+  }, [still, alignment]);
+  return <canvas ref={ref} width={192} height={116} aria-hidden="true" />;
+}
+
+function Swatch({ style, bilingual, still, name, hint = name, selected, disabled, onClick, testId }: {
   style: SubtitleStyle;
+  bilingual: boolean;
+  still: HTMLCanvasElement | null;
   name: string;
+  hint?: string;
   selected: boolean;
   disabled: boolean;
   onClick: () => void;
   testId?: string;
 }) {
   const { t } = useI18n();
-  const size = Math.min(19, Math.max(12, style.font_size * 0.55));
-  const scale = size / style.font_size;
+  // 按同一个倍数缩小，字大字小才比得出来；自己调的特大字再缩到放得下
+  const height = style.font_size * (bilingual ? 1 + style.latin_scale / 100 : 1) + style.line_gap;
+  const scale = Math.min(0.4, 46 / height);
   return (
-    <button type="button" className="style-swatch" aria-pressed={selected} disabled={disabled} onClick={onClick} title={name} data-testid={testId}>
+    <button type="button" className="style-swatch" aria-pressed={selected} disabled={disabled} onClick={onClick} title={hint} data-testid={testId}>
       <span className="style-swatch-screen">
-        <span
-          style={{
-            fontFamily: `"${style.font_name}", "PingFang SC", sans-serif`,
-            fontSize: size,
-            color: assColorToCss(style.font_color),
-            WebkitTextStroke: style.outline_width ? `${style.outline_width * scale * 2}px ${assColorToCss(style.outline_color)}` : undefined,
-            paintOrder: "stroke fill",
-            textShadow: style.shadow && !style.opaque_background ? `${style.shadow}px ${style.shadow}px 0 #000` : undefined,
-            background: style.opaque_background ? assColorToCss(style.background_color) : undefined,
-          }}
-        >
-          {t("merge.styleSample")}
-        </span>
+        {still && <Backdrop still={still} alignment={style.alignment} />}
+        <StyledLines
+          style={style}
+          lines={bilingual ? ["Subtitle", "字幕"] : [t("merge.styleSample")]}
+          bilingual={bilingual}
+          unit={(value) => `${(value * scale).toFixed(2)}px`}
+        />
       </span>
       <span className="truncate">{name}</span>
     </button>
   );
 }
 
-export function SubtitleStylePresetManager({ currentStyle, activePresetId, disabled = false, onApply, onActivePresetRemoved }: SubtitleStylePresetManagerProps) {
+export function SubtitleStylePresetManager({ currentStyle, bilingual, still, activePresetId, disabled = false, onApply, onActivePresetRemoved }: SubtitleStylePresetManagerProps) {
   const { t } = useI18n();
   const { showToast } = useToast();
-  const [presets, setPresets] = useState<SubtitleStylePreset[]>([]);
+  const [saved, setPresets] = useState<SubtitleStylePreset[]>([]);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<PresetDialog | null>(null);
@@ -81,9 +98,12 @@ export function SubtitleStylePresetManager({ currentStyle, activePresetId, disab
     return () => { active = false; };
   }, []);
 
-  const activePreset = useMemo(() => presets.find((preset) => preset.id === activePresetId), [activePresetId, presets]);
-  const isSaved = [...BUILT_IN_SUBTITLE_STYLE_PRESETS, ...presets].some((preset) => subtitleStylesEqual(preset.style, currentStyle));
+  const presets = saved.map((preset) => ({ ...preset, style: modernStyle(preset.style, bilingual) }));
+  const builtIns = BUILT_IN_SUBTITLE_STYLE_PRESETS.map((preset) => ({ ...preset, style: builtInStyle(preset, bilingual) }));
+  const activePreset = presets.find((preset) => preset.id === activePresetId);
+  const isSaved = [...builtIns, ...presets].some((preset) => subtitleStylesEqual(preset.style, currentStyle));
   const isSelected = (preset: { id: string; style: SubtitleStyle }) => activePresetId === preset.id && subtitleStylesEqual(currentStyle, preset.style);
+  const chosen = builtIns.find(isSelected);
 
   const run = async (action: () => Promise<void>, onError: (message: string) => void = (message) => showToast("error", message)) => {
     setBusy(true);
@@ -126,11 +146,11 @@ export function SubtitleStylePresetManager({ currentStyle, activePresetId, disab
   });
 
   const move = (index: number, offset: -1 | 1) => {
-    const next = [...presets];
+    const next = [...saved];
     [next[index], next[index + offset]] = [next[index + offset], next[index]];
     setPresets(next);
     void run(async () => setPresets(await reorderSubtitleStylePresets(next.map((preset) => preset.id))), (message) => {
-      setPresets(presets);
+      setPresets(saved);
       showToast("error", message);
     });
   };
@@ -146,11 +166,14 @@ export function SubtitleStylePresetManager({ currentStyle, activePresetId, disab
   return (
     <div data-testid="subtitle-style-presets" className="flex flex-col gap-3">
       <div className="grid grid-cols-[repeat(auto-fill,minmax(80px,1fr))] gap-2">
-        {BUILT_IN_SUBTITLE_STYLE_PRESETS.map((preset) => (
+        {builtIns.map((preset) => (
           <Swatch
             key={preset.id}
             style={preset.style}
+            bilingual={bilingual}
+            still={still}
             name={t(preset.nameKey)}
+            hint={t(preset.hintKey)}
             selected={isSelected(preset)}
             disabled={disabled}
             onClick={() => onApply(preset.style, preset.id)}
@@ -159,7 +182,7 @@ export function SubtitleStylePresetManager({ currentStyle, activePresetId, disab
         ))}
         {presets.map((preset, index) => (
           <div key={preset.id} className="style-swatch-own" data-testid="style-preset-user-row" data-preset-name={preset.name}>
-            <Swatch style={preset.style} name={preset.name} selected={isSelected(preset)} disabled={disabled} onClick={() => onApply(preset.style, preset.id)} />
+            <Swatch style={preset.style} bilingual={bilingual} still={still} name={preset.name} selected={isSelected(preset)} disabled={disabled} onClick={() => onApply(preset.style, preset.id)} />
             <div className="style-swatch-menu">
               <ActionMenu
                 variant="ghost"
@@ -179,6 +202,7 @@ export function SubtitleStylePresetManager({ currentStyle, activePresetId, disab
         ))}
       </div>
 
+      {chosen && <p className="field-hint" data-testid="style-preset-hint">{t(chosen.hintKey)}</p>}
       {loadError && <Notice tone="danger">{loadError}</Notice>}
 
       {!isSaved && (

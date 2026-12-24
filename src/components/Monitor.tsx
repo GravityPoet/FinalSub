@@ -22,9 +22,22 @@ interface MonitorProps {
   bilingual?: boolean;
   /** 打开后先停在这一秒；不传就跳过片头黑场 */
   startAt?: number;
+  /** 传了就能在画面里上下拖字幕 */
+  onMoveSubtitle?: (place: Pick<SubtitleStyle, "alignment" | "margin_v">) => void;
+  /** 画面停下来时给出这一帧的缩小图；没画面时给 null */
+  onStill?: (still: HTMLCanvasElement | null) => void;
   /** 画面右上角的小控件 */
   corner?: ReactNode;
   children?: ReactNode;
+}
+
+/** 把视频当前这一帧缩小留一份。只画不读，本地视频不受跨域限制。 */
+function still(video: HTMLVideoElement): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = 480;
+  canvas.height = Math.round((480 * video.videoHeight) / video.videoWidth);
+  canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas;
 }
 
 function clock(seconds: number): string {
@@ -34,7 +47,7 @@ function clock(seconds: number): string {
   return total >= 3600 ? `${Math.floor(total / 3600)}:${minutes}:${rest}` : `${minutes}:${rest}`;
 }
 
-export function Monitor({ path, name, kind, metadata, active, dragActive, style, lines, bilingual, startAt, corner, children }: MonitorProps) {
+export function Monitor({ path, name, kind, metadata, active, dragActive, style, lines, bilingual, startAt, onMoveSubtitle, onStill, corner, children }: MonitorProps) {
   const { t } = useI18n();
   const videoRef = useRef<HTMLVideoElement>(null);
   const touched = useRef(false);
@@ -53,6 +66,7 @@ export function Monitor({ path, name, kind, metadata, active, dragActive, style,
     setPlaying(false);
     setTime(0);
     setDuration(0);
+    onStill?.(null);
   }, [url]);
 
   // 页面切走后仍挂在后台，别让声音继续放。
@@ -77,6 +91,8 @@ export function Monitor({ path, name, kind, metadata, active, dragActive, style,
     });
     return () => cancelAnimationFrame(frame);
   }, [live, playing]);
+
+  const share = (video: HTMLVideoElement) => { if (video.videoWidth > 0) onStill?.(still(video)); };
 
   const toggle = () => {
     const video = videoRef.current;
@@ -104,10 +120,11 @@ export function Monitor({ path, name, kind, metadata, active, dragActive, style,
                 // 跳过开头的黑场，停在能看清画面的位置
                 if (startAt === undefined && video.duration > 2) video.currentTime = Math.min(video.duration * 0.12, 12);
               }}
-              onLoadedData={(event) => setPlayable(event.currentTarget.videoWidth > 0)}
+              onLoadedData={(event) => { setPlayable(event.currentTarget.videoWidth > 0); share(event.currentTarget); }}
+              onSeeked={(event) => { if (event.currentTarget.paused) share(event.currentTarget); }}
               onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
               onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
+              onPause={(event) => { setPlaying(false); share(event.currentTarget); }}
               onError={() => setPlayable(false)}
             />
           )}
@@ -119,7 +136,7 @@ export function Monitor({ path, name, kind, metadata, active, dragActive, style,
               </div>
             </div>
           )}
-          <SubtitlePreview style={style} lines={live ? lines(playable ? time : null, playing) : lines} bilingual={bilingual} live={live} picture={playable} />
+          <SubtitlePreview style={style} lines={live ? lines(playable ? time : null, playing) : lines} bilingual={bilingual} live={live} picture={playable} onMove={onMoveSubtitle} />
         </div>
       </div>
 

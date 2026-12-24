@@ -27,8 +27,11 @@ import { STAGE_ICONS, type StageTone } from "../lib/stages";
 import { modelDisplayName, voiceDisplayName } from "../lib/modelNames";
 import { sampleSubtitleLines } from "../lib/subtitleSamples";
 import {
+  builtInStyle,
   BUILT_IN_SUBTITLE_STYLE_PRESETS,
   DEFAULT_SUBTITLE_STYLE,
+  fitBuiltInStyle,
+  modernStyle,
   subtitleStylesEqual,
 } from "../lib/subtitleStyles";
 import {
@@ -265,7 +268,7 @@ export default function HomePage() {
   const [composeSoftSubtitle, setComposeSoftSubtitle] = useState(false);
   const [composeAudioMode, setComposeAudioMode] = useState<"replace" | "mix" | "add-track">("replace");
   const [composeEncoderMode, setComposeEncoderMode] = useState<"auto" | "cpu" | "hardware">("auto");
-  const [composeStyle, setComposeStyle] = useState<SubtitleStyle>({ ...DEFAULT_SUBTITLE_STYLE });
+  const [pickedComposeStyle, setComposeStyle] = useState<SubtitleStyle>({ ...DEFAULT_SUBTITLE_STYLE });
   const [subtitleStylePresets, setSubtitleStylePresets] = useState<SubtitleStylePreset[]>([]);
   const [dragActive, setDragActive] = useState(false);
   const [recipes, setRecipes] = useState<TaskRecipe[]>([]);
@@ -732,10 +735,13 @@ export default function HomePage() {
   const canDubBySpeaker = taskType !== "translate-only" && (localTts?.voices.length ?? 0) > 1;
   const bySpeaker = canDubBySpeaker && dubbingBySpeaker;
   const knownPeople = (bySpeaker && dubbingPeople) || undefined;
-  const matchingBuiltInStyle = BUILT_IN_SUBTITLE_STYLE_PRESETS.find((preset) => subtitleStylesEqual(preset.style, composeStyle));
-  const matchingUserStyle = subtitleStylePresets.find((preset) => subtitleStylesEqual(preset.style, composeStyle));
-  const composeStylePresetValue = matchingBuiltInStyle?.id ?? matchingUserStyle?.id ?? "snapshot";
   const bilingualTranslation = translationContentMode !== "target-only";
+  const composeBilingual = taskType !== "generate-only" && bilingualTranslation;
+  const composeStyle = fitBuiltInStyle(modernStyle(pickedComposeStyle, composeBilingual), composeBilingual);
+  const matchingBuiltInStyle = BUILT_IN_SUBTITLE_STYLE_PRESETS.find((preset) =>
+    subtitleStylesEqual({ ...builtInStyle(preset, composeBilingual), alignment: composeStyle.alignment }, composeStyle));
+  const matchingUserStyle = subtitleStylePresets.find((preset) => subtitleStylesEqual(modernStyle(preset.style, composeBilingual), composeStyle));
+  const composeStylePresetValue = matchingBuiltInStyle?.id ?? matchingUserStyle?.id ?? "snapshot";
   const bilingualOrder = translationContentMode === "target-and-source" ? "target-first" : "source-first";
   const composeVerticalPosition = composeStyle.alignment >= 7
     ? "top"
@@ -2001,6 +2007,7 @@ export default function HomePage() {
                 label={t("home.composeStyle")}
                 htmlFor="pipeline-subtitle-style"
                 action={<button type="button" className="text-link text-xs" onClick={() => navigate("/subtitle-merge")}>{t("home.manageComposeStyles")}</button>}
+                hint={matchingBuiltInStyle && t(matchingBuiltInStyle.hintKey)}
               >
                 <Select id="pipeline-subtitle-style" data-testid="pipeline-subtitle-style" value={composeStylePresetValue} onChange={(event) => handleComposeStyleChange(event.target.value)}>
                   {!matchingBuiltInStyle && !matchingUserStyle && <option value="snapshot">{t("home.composeEmbeddedStyle")}</option>}

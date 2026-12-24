@@ -1,14 +1,9 @@
 import type { ComposeAudioMode } from "../../lib/compose";
-import { DEFAULT_SUBTITLE_STYLE } from "../../lib/subtitleStyles";
+import { BUILT_IN_SUBTITLE_STYLE_PRESETS, DEFAULT_SUBTITLE_STYLE, builtInStyle, modernStyle } from "../../lib/subtitleStyles";
 import type { SubtitleStyle, VideoEncoderMode } from "../../lib/tauri";
 
-/** 存在磁盘上的草稿，字段名和旧版本一致，升级后还能接着上次的工作。 */
-export interface ComposeDraft {
-  videoPath: string;
-  subtitlePath: string;
-  audioPath: string;
-  outputPath: string;
-  activePresetId: string | null;
+/** 旧版本把样式一项项拆开存在草稿里 */
+interface OldDraftStyle {
   fontName: string;
   fontSize: number;
   fontColor: string;
@@ -19,6 +14,17 @@ export interface ComposeDraft {
   opaqueBackground: boolean;
   alignment: number;
   marginV: number;
+}
+
+/** 存在磁盘上的草稿，字段名和旧版本一致，升级后还能接着上次的工作。 */
+export interface ComposeDraft extends Partial<OldDraftStyle> {
+  videoPath: string;
+  subtitlePath: string;
+  audioPath: string;
+  outputPath: string;
+  activePresetId: string | null;
+  /** 旧草稿没有这一项 */
+  style?: SubtitleStyle;
   crf: number;
   encodingPreset: string;
   encoderMode: VideoEncoderMode;
@@ -32,31 +38,30 @@ export interface ComposeDraft {
   interrupted: boolean;
 }
 
-export const styleFields = (style: SubtitleStyle) => ({
-  fontName: style.font_name,
-  fontSize: style.font_size,
-  fontColor: style.font_color,
-  outlineColor: style.outline_color,
-  outlineWidth: style.outline_width,
-  shadow: style.shadow,
-  backgroundColor: style.background_color,
-  opaqueBackground: style.opaque_background,
-  alignment: style.alignment,
-  marginV: style.margin_v,
+const oldDraftStyle = (old: OldDraftStyle): SubtitleStyle => ({
+  ...DEFAULT_SUBTITLE_STYLE,
+  canvas_height: 0,
+  font_name: old.fontName,
+  font_size: old.fontSize,
+  font_color: old.fontColor,
+  outline_color: old.outlineColor,
+  outline_width: old.outlineWidth,
+  shadow: old.shadow,
+  shadow_blur: 0,
+  shadow_color: "&H00000000",
+  background_color: old.backgroundColor,
+  opaque_background: old.opaqueBackground,
+  alignment: old.alignment,
+  margin_v: old.marginV,
+  latin_scale: 100,
 });
 
-export const draftStyle = (draft: ComposeDraft): SubtitleStyle => ({
-  font_name: draft.fontName,
-  font_size: draft.fontSize,
-  font_color: draft.fontColor,
-  outline_color: draft.outlineColor,
-  outline_width: draft.outlineWidth,
-  shadow: draft.shadow,
-  background_color: draft.backgroundColor,
-  opaque_background: draft.opaqueBackground,
-  alignment: draft.alignment,
-  margin_v: draft.marginV,
-});
+/** 现在该用的样式：选着内置样式就用这个版本给它的样子，自己调过的用草稿里存的。 */
+export function draftStyle(draft: ComposeDraft, bilingual: boolean): SubtitleStyle {
+  const builtIn = BUILT_IN_SUBTITLE_STYLE_PRESETS.find((preset) => preset.id === draft.activePresetId);
+  if (builtIn) return builtInStyle(builtIn, bilingual);
+  return modernStyle(draft.style ? { ...DEFAULT_SUBTITLE_STYLE, ...draft.style } : oldDraftStyle(draft as OldDraftStyle), bilingual);
+}
 
 export const newDraft = (subtitleTitle: string, audioTitle: string): ComposeDraft => ({
   videoPath: "",
@@ -64,7 +69,7 @@ export const newDraft = (subtitleTitle: string, audioTitle: string): ComposeDraf
   audioPath: "",
   outputPath: "",
   activePresetId: "builtin:classic",
-  ...styleFields(DEFAULT_SUBTITLE_STYLE),
+  style: DEFAULT_SUBTITLE_STYLE,
   crf: 20,
   encodingPreset: "medium",
   encoderMode: "auto",
@@ -78,16 +83,28 @@ export const newDraft = (subtitleTitle: string, audioTitle: string): ComposeDraf
   interrupted: false,
 });
 
-const STRINGS = ["videoPath", "subtitlePath", "outputPath", "fontName", "fontColor", "outlineColor", "backgroundColor", "encodingPreset", "audioPath", "subtitleLanguage", "subtitleTitle", "audioLanguage", "audioTitle", "result"];
-const NUMBERS = ["fontSize", "outlineWidth", "shadow", "alignment", "marginV", "crf"];
-const BOOLEANS = ["softSubtitle", "opaqueBackground", "interrupted"];
+const STRINGS = ["videoPath", "subtitlePath", "outputPath", "encodingPreset", "audioPath", "subtitleLanguage", "subtitleTitle", "audioLanguage", "audioTitle", "result"];
+const BOOLEANS = ["softSubtitle", "interrupted"];
+const OLD_STYLE: Record<keyof OldDraftStyle, string> = {
+  fontName: "string", fontSize: "number", fontColor: "string", outlineColor: "string", outlineWidth: "number",
+  shadow: "number", backgroundColor: "string", opaqueBackground: "boolean", alignment: "number", marginV: "number",
+};
+
+function validStyle(draft: Record<string, unknown>): boolean {
+  if (draft.style === undefined) return Object.entries(OLD_STYLE).every(([key, type]) => typeof draft[key] === type);
+  return Boolean(draft.style) && Object.entries(DEFAULT_SUBTITLE_STYLE).every(([key, sample]) => {
+    const value = (draft.style as Record<string, unknown>)[key];
+    return value === undefined || typeof value === typeof sample;
+  });
+}
 
 export function validComposeDraft(value: unknown): value is ComposeDraft {
   if (!value || typeof value !== "object") return false;
   const draft = value as Record<string, unknown>;
   return STRINGS.every((key) => typeof draft[key] === "string")
-    && NUMBERS.every((key) => Number.isFinite(draft[key]))
     && BOOLEANS.every((key) => typeof draft[key] === "boolean")
+    && Number.isFinite(draft.crf)
+    && validStyle(draft)
     && (draft.activePresetId === null || typeof draft.activePresetId === "string")
     && ["auto", "cpu", "hardware"].includes(String(draft.encoderMode))
     && ["keep", "replace", "mix", "add-track"].includes(String(draft.audioMode));
