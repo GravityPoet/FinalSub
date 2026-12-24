@@ -563,7 +563,17 @@ export interface DubbingCue {
   alignment_action: DubbingAlignmentAction | null;
   resynthesized: boolean;
   wav_path: string | null;
+  /** wav_path 是用哪个声音念的 */
+  audio_voice: string | null;
+  /** 是第几个人说的，从 0 起；没区分过是空的 */
+  speaker: number | null;
   error: string | null;
+}
+
+/** 原声里的一个人。声音按来源分开记（local:模型 / cloud:服务），空字符串表示跟着整体声音走 */
+export interface DubbingSpeaker {
+  gender: "female" | "male" | null;
+  voices: Record<string, string>;
 }
 
 export interface DubbingRateCalibration {
@@ -576,6 +586,7 @@ export interface UpdateDubbingCueRequest {
   cue_index: number;
   text?: string;
   voice_id?: string;
+  speaker?: number;
 }
 
 /** 双语字幕念哪一半：上面一行、下面一行，或都念 */
@@ -594,10 +605,11 @@ export interface DubbingSession {
   updated_at: string;
   source_changed: boolean;
   subtitle_dirty: boolean;
-  calibration: DubbingRateCalibration;
-  calibration_scope: string | null;
+  calibrations: Record<string, DubbingRateCalibration>;
   /** 只有双语字幕才有：上下各是什么语言（分不清时为空），现在念哪一半 */
   bilingual: { upper: string; lower: string; spoken: SpokenHalf } | null;
+  /** 原声里有哪些人；空的是还没区分过 */
+  speakers: DubbingSpeaker[];
 }
 
 export interface DubbingSubtitleWriteResult {
@@ -609,7 +621,9 @@ export interface DubbingSynthesizeCueRequest {
   session_id: string;
   cue_index: number;
   engine: DubbingEngineSelection;
+  /** 这一句用的声音 */
   voice: string;
+  overall_voice: string;
   global_speed: number;
   local_concurrency?: number;
   reference_audio_path?: string;
@@ -658,6 +672,8 @@ export interface PipelineDubbingConfig {
   reference_audio_path?: string;
   reference_text?: string;
   num_steps?: number;
+  /** 不同的人用不同的声音 */
+  by_speaker?: boolean;
 }
 
 export interface SubtitleStyle {
@@ -1015,6 +1031,53 @@ export async function setDubbingSpokenHalf(sessionId: string, spoken: SpokenHalf
   return invoke("set_dubbing_spoken_half", { sessionId, spoken });
 }
 
+export const DUBBING_SPEAKERS_PROGRESS_EVENT = "dubbing-speakers-progress";
+export interface DubbingSpeakersProgress { session_id: string; progress: number; }
+/** 听一遍原声，分清每句是谁说的，并给每个人配好声音。people 是有几个人，不知道就不填 */
+export async function distinguishDubbingSpeakers(
+  sessionId: string,
+  engine: DubbingEngineSelection,
+  voice: string,
+  people?: number,
+): Promise<DubbingSession> {
+  return invoke("distinguish_dubbing_speakers", { sessionId, engine, voice, people: people ?? null });
+}
+
+export async function cancelDistinguishDubbingSpeakers(): Promise<void> {
+  return invoke("cancel_distinguish_dubbing_speakers");
+}
+
+/** 换了配音模型，给每个人在新模型里也配上声音 */
+export async function castDubbingSpeakers(sessionId: string, engine: DubbingEngineSelection, voice: string): Promise<DubbingSession> {
+  return invoke("cast_dubbing_speakers", { sessionId, engine, voice });
+}
+
+/** 给一个人换声音；voice 是空的就跟着整体声音走 */
+export async function setDubbingSpeakerVoice(
+  sessionId: string,
+  speaker: number,
+  engine: DubbingEngineSelection,
+  voice: string,
+): Promise<DubbingSession> {
+  return invoke("set_dubbing_speaker_voice", { sessionId, speaker, engine, voice });
+}
+
+/** 区分说话人用的声纹模型，第一次用时下载；进度走 model-download-updated 事件 */
+export const SPEAKER_MODEL_ID = "speaker-voiceprint";
+export interface SpeakerModelInfo { id: string; size_bytes: number; installed: boolean; download_url: string; }
+export async function speakerModelInfo(): Promise<SpeakerModelInfo> {
+  return invoke("speaker_model_info");
+}
+export async function downloadSpeakerModel(): Promise<void> {
+  return invoke("download_speaker_model");
+}
+export async function cancelSpeakerModelDownload(): Promise<void> {
+  return invoke("cancel_speaker_model_download");
+}
+export async function deleteSpeakerModel(): Promise<void> {
+  return invoke("delete_speaker_model");
+}
+
 export async function exportDubbingSubtitle(
   sessionId: string,
   outputPath: string,
@@ -1158,6 +1221,7 @@ export interface TaskRecipePipelineSnapshot {
   dubbing_voice: string;
   dubbing_speed: number;
   local_concurrency: number;
+  dubbing_by_speaker?: boolean;
   compose_soft_subtitle: boolean;
   compose_audio_mode: "keep" | "replace" | "mix" | "add-track";
   compose_encoder_mode: "auto" | "cpu" | "hardware";
@@ -1973,6 +2037,22 @@ function mockWaveform(seconds: number): number[] {
   });
 }
 let mockDubbingSessionState: DubbingSession | null = null;
+let mockSpeakerModelInstalled = false;
+
+/** 演示里的几位说话人按顺序轮流开口，各配一个声音，头一位跟着整体声音走。 */
+function mockTellSpeakers(session: DubbingSession, engine: DubbingEngineSelection, people: number): DubbingSession {
+  const key = engine.kind === "local" ? `local:${engine.model_id}` : `cloud:${engine.provider_id}`;
+  const voices = ["", "70", "24", "88", "41", "95"];
+  return {
+    ...session,
+    updated_at: new Date().toISOString(),
+    speakers: Array.from({ length: people }, (_, at) => ({
+      gender: at % 2 === 0 ? "female" as const : "male" as const,
+      voices: people > 1 && engine.kind === "local" ? { [key]: voices[at % voices.length] } : {},
+    })),
+    cues: session.cues.map((cue) => ({ ...cue, speaker: cue.index % people })),
+  };
+}
 let mockLogsState: LogEntry[] = [
   {
     timestamp: new Date(Date.now() - 12_000).toISOString(),
@@ -2040,6 +2120,8 @@ function createMockDubbingSession(subtitlePath = "<HOME>/Subtitles/demo.srt"): D
       alignment_action: null,
       resynthesized: false,
       wav_path: null,
+      audio_voice: null,
+      speaker: null,
       error: null,
     })),
     last_config: null,
@@ -2048,12 +2130,9 @@ function createMockDubbingSession(subtitlePath = "<HOME>/Subtitles/demo.srt"): D
     updated_at: now,
     source_changed: false,
     subtitle_dirty: false,
-    calibration: {
-      total_estimated_ms: 0,
-      total_measured_equivalent_ms: 0,
-    },
-    calibration_scope: null,
+    calibrations: {},
     bilingual: bilingual ? { upper: "en", lower: "zh", spoken: "lower" } : null,
+    speakers: [],
   };
 }
 
@@ -2780,16 +2859,61 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
           ...cue,
           text: request.text ?? cue.text,
           voice_id: request.voice_id?.trim() ? request.voice_id.trim() : request.voice_id === undefined ? cue.voice_id : null,
+          speaker: request.speaker ?? cue.speaker,
           status: "pending" as const,
           synthesized_ms: null,
           applied_speed: null,
           ratio: null,
           wav_path: null,
+          audio_voice: null,
           error: null,
         } : cue),
       };
       return mockDubbingSessionState;
     }
+    case "distinguish_dubbing_speakers":
+      mockDubbingSessionState ??= createMockDubbingSession();
+      mockSpeakerModelInstalled = true;
+      mockDubbingSessionState = mockTellSpeakers(
+        mockDubbingSessionState,
+        args?.engine as DubbingEngineSelection,
+        Number(args?.people ?? 0) || 2,
+      );
+      return mockDubbingSessionState;
+    case "cast_dubbing_speakers":
+      mockDubbingSessionState ??= createMockDubbingSession();
+      mockDubbingSessionState = mockTellSpeakers(
+        mockDubbingSessionState,
+        args?.engine as DubbingEngineSelection,
+        mockDubbingSessionState.speakers.length,
+      );
+      return mockDubbingSessionState;
+    case "set_dubbing_speaker_voice": {
+      mockDubbingSessionState ??= createMockDubbingSession();
+      const engine = args?.engine as DubbingEngineSelection;
+      const key = engine.kind === "local" ? `local:${engine.model_id}` : `cloud:${engine.provider_id}`;
+      mockDubbingSessionState = {
+        ...mockDubbingSessionState,
+        speakers: mockDubbingSessionState.speakers.map((speaker, at) => at === args?.speaker
+          ? { ...speaker, voices: { ...speaker.voices, [key]: String(args?.voice ?? "") } }
+          : speaker),
+      };
+      return mockDubbingSessionState;
+    }
+    case "cancel_distinguish_dubbing_speakers":
+    case "cancel_speaker_model_download":
+      return null;
+    case "speaker_model_info":
+      return {
+        id: SPEAKER_MODEL_ID,
+        size_bytes: 28_281_165,
+        installed: mockSpeakerModelInstalled,
+        download_url: "https://github.com/k2-fsa/sherpa-onnx/releases",
+      } satisfies SpeakerModelInfo;
+    case "download_speaker_model":
+    case "delete_speaker_model":
+      mockSpeakerModelInstalled = command === "download_speaker_model";
+      return null;
     case "set_dubbing_spoken_half":
       mockDubbingSessionState ??= createMockDubbingSession();
       mockDubbingSessionState = {
@@ -2823,7 +2947,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
         ...mockDubbingSessionState,
         last_config: request ? {
           engine: request.engine,
-          voice: request.voice,
+          voice: request.overall_voice,
           global_speed: request.global_speed,
           local_concurrency: request.local_concurrency ?? 1,
           reference_audio_path: request.reference_audio_path ?? null,
@@ -2842,6 +2966,7 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
           alignment_action: cueIndex === 1 ? "manual-review" as const : "resynthesized" as const,
           resynthesized: cueIndex !== 1,
           wav_path: `<HOME>/FinalSub/dubbing/cue-${cueIndex + 1}.wav`,
+          audio_voice: request?.voice ?? null,
           error: null,
         } : cue),
       };

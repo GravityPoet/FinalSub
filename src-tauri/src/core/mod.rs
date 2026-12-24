@@ -10,6 +10,7 @@ pub mod recipes;
 pub mod retired_models;
 pub mod secrets;
 pub mod settings;
+pub mod speakers;
 pub mod style_presets;
 pub mod subtitle;
 pub mod task_queue;

@@ -1,5 +1,6 @@
 mod bilingual;
-mod download;
+mod casting;
+pub(crate) mod download;
 mod dubbing;
 mod engine;
 mod models;
@@ -11,14 +12,17 @@ mod volcengine_clone;
 mod worker;
 
 pub use bilingual::SpokenHalf;
+pub use casting::{
+    cast_dubbing_speakers, set_dubbing_speaker_voice, set_dubbing_speakers, DubbingSpeaker,
+};
 pub(crate) use download::download_model_impl;
 pub use engine::{LocalTtsSynthesisRequest, TtsSynthesisResult};
-pub(crate) use models::find_spec;
 pub use models::{
     delete_managed_model, list_models, register_external_model, remove_external_registration,
     resolved_models_root, set_models_root, TtsModelFamily, TtsModelInfo, TtsModelLocation,
     TtsModelSpec, TtsModelStatus, TtsVoice,
 };
+pub(crate) use models::{find_spec, managed_models_root};
 pub use providers::{
     delete_provider, list_cloud_voices, list_providers, save_provider, synthesize_cloud,
     CloudTtsSynthesisRequest, CloudVoiceSummary, SaveTtsProviderRequest, TtsProviderProfile,

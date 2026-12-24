@@ -71,6 +71,7 @@ import {
   type VideoMetadata,
 } from "../lib/tauri";
 import { checkTranslationService, providerDisplayName, type TranslationServiceStatus } from "../lib/translationProviders";
+import { SpeakerSwitch } from "./dubbing/SpeakerSwitch";
 import { LanguageNotice, VoiceOptions } from "./dubbing/VoiceSettings";
 import { fluency, voiceFor } from "./dubbing/voice";
 import { RecipeMenu, type BuiltInRecipe } from "./home/RecipeMenu";
@@ -258,6 +259,7 @@ export default function HomePage() {
   const [pickedVoice, setPickedVoice] = useState(AUTO_VOICE);
   const [dubbingSpeed, setDubbingSpeed] = useState(1);
   const [dubbingConcurrency, setDubbingConcurrency] = useState(1);
+  const [dubbingBySpeaker, setDubbingBySpeaker] = useState(false);
   const [composeSoftSubtitle, setComposeSoftSubtitle] = useState(false);
   const [composeAudioMode, setComposeAudioMode] = useState<"replace" | "mix" | "add-track">("replace");
   const [composeEncoderMode, setComposeEncoderMode] = useState<"auto" | "cpu" | "hardware">("auto");
@@ -724,6 +726,9 @@ export default function HomePage() {
   const dubbingVoice = localTts && !(pickedVoice.id && pickedVoice.language === spokenLanguage)
     ? voiceFor(localTts, spokenLanguage, pickedVoice.id)
     : pickedVoice.id;
+  // 要有原声可听、有别的声音可挑，才能按人配音
+  const canDubBySpeaker = taskType !== "translate-only" && (localTts?.voices.length ?? 0) > 1;
+  const bySpeaker = canDubBySpeaker && dubbingBySpeaker;
   const matchingBuiltInStyle = BUILT_IN_SUBTITLE_STYLE_PRESETS.find((preset) => subtitleStylesEqual(preset.style, composeStyle));
   const matchingUserStyle = subtitleStylePresets.find((preset) => subtitleStylesEqual(preset.style, composeStyle));
   const composeStylePresetValue = matchingBuiltInStyle?.id ?? matchingUserStyle?.id ?? "snapshot";
@@ -1034,6 +1039,7 @@ export default function HomePage() {
             voice: dubbingVoice,
             global_speed: dubbingSpeed,
             local_concurrency: dubbingConcurrency,
+            by_speaker: bySpeaker,
           } : undefined,
           compose: enableCompose ? {
             soft_subtitle: composeSoftSubtitle,
@@ -1195,6 +1201,7 @@ export default function HomePage() {
       dubbing_voice: dubbingVoice,
       dubbing_speed: dubbingSpeed,
       local_concurrency: dubbingConcurrency,
+      dubbing_by_speaker: bySpeaker,
       compose_soft_subtitle: composeSoftSubtitle,
       compose_audio_mode: enableDubbing ? composeAudioMode : "keep",
       compose_encoder_mode: composeEncoderMode,
@@ -1302,6 +1309,7 @@ export default function HomePage() {
       }
       setDubbingSpeed(recipePipeline.dubbing_speed);
       setDubbingConcurrency(recipePipeline.local_concurrency ?? 1);
+      setDubbingBySpeaker(recipePipeline.dubbing_by_speaker ?? false);
       setComposeSoftSubtitle(recipePipeline.compose_soft_subtitle);
       if (recipePipeline.compose_audio_mode !== "keep") {
         setComposeAudioMode(recipePipeline.compose_audio_mode);
@@ -1521,6 +1529,7 @@ export default function HomePage() {
   const dubSummary = [
     (dubbingEngine === "local" ? selectedTtsModel && modelDisplayName(selectedTtsModel, locale) : selectedTtsProvider?.name) ?? t("home.dubbingNoEngine"),
     voiceLabel,
+    bySpeaker && t("home.dubbingBySpeakerShort"),
     `${dubbingSpeed}×`,
   ].filter(Boolean).join(" · ");
   const styleLabel = matchingBuiltInStyle ? t(matchingBuiltInStyle.nameKey) : matchingUserStyle?.name ?? t("home.composeEmbeddedStyle");
@@ -1944,6 +1953,7 @@ export default function HomePage() {
           </Field>
         </div>
         {localTts && <LanguageNotice model={localTts} voice={dubbingVoice} language={spokenLanguage} />}
+        {canDubBySpeaker && <SpeakerSwitch checked={dubbingBySpeaker} onChange={setDubbingBySpeaker} active={active} />}
         {dubbingEngine === "local" && (
           <Field label={t("dubbing.localConcurrency")} hint={t("dubbing.localConcurrencyHint")}>
             <Segmented

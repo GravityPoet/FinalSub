@@ -39,3 +39,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+---
+
+## 2. Speaker voiceprint model (downloaded on demand)
+
+Telling speakers apart uses a voiceprint model that is **not bundled** with FinalSub. The app downloads it from the upstream release the first time the feature is used, and checks its size and SHA-256 before every use.
+
+- **File**: `3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx`
+- **Model**: [CAM++ Chinese-English speaker verification](https://www.modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced) from [3D-Speaker](https://github.com/modelscope/3D-Speaker), licensed under the Apache License 2.0
+- **ONNX export and hosting**: [sherpa-onnx speaker recognition models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models)

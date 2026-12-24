@@ -1,6 +1,6 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useMemo, type CSSProperties, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { ChevronDown, FolderOpen, RefreshCw } from "lucide-react";
+import { FolderOpen } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Field } from "../../components/ui/Field";
 import { Input, Select, Textarea } from "../../components/ui/Input";
@@ -11,6 +11,7 @@ import { languageLabelKey } from "../../lib/languages";
 import { modelDisplayName, voiceDisplayName } from "../../lib/modelNames";
 import { openDialog, type DubbingSession, type SpokenHalf, type TtsModelInfo, type TtsVoice } from "../../lib/tauri";
 import { baseName } from "../../lib/files";
+import { FoldSection } from "./FoldSection";
 import { fitLanguage, fluency, pickSource, readyCloneModel, type ResolvedVoice, type VoiceCatalog, type VoiceChoice } from "./voice";
 
 /** 声音多的模型按语言分组，不用在上百个名字里翻。 */
@@ -88,12 +89,11 @@ interface VoiceSettingsProps {
   bilingual: DubbingSession["bilingual"];
   onSpokenHalf: (half: SpokenHalf) => void;
   disabled: boolean;
-  /** 已经用别的声音生成过的句数，大于 0 时给出重做按钮 */
-  redoCount: number;
-  onRedo: () => void;
+  /** 排在“声音”和“速度”中间：给每个人配声音 */
+  children: ReactNode;
 }
 
-export function VoiceSettings({ catalog, choice, resolved, onChange, language, bilingual, onSpokenHalf, disabled, redoCount, onRedo }: VoiceSettingsProps) {
+export function VoiceSettings({ catalog, choice, resolved, onChange, language, bilingual, onSpokenHalf, disabled, children }: VoiceSettingsProps) {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
   const { models, providers, profiles } = catalog;
@@ -103,9 +103,6 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, language, b
   const usable = speaking.length > 0 || Boolean(cloneModel) || providers.length > 0;
   const set = (patch: Partial<VoiceChoice>) => onChange({ ...choice, ...patch });
   const reference = !profile && model?.clone_only;
-  // 窄窗里声音设置在字幕表上方，选好了就收成一行，不挡着字幕
-  const [unfolded, setUnfolded] = useState(false);
-  const folded = !unfolded && !problem;
   const spoken = !profile && model && !model.clone_only ? model.voices.find((voice) => voice.id === choice.voice) : undefined;
   const summary = [
     profile?.name ?? (model ? modelDisplayName(model, locale) : provider?.name),
@@ -128,127 +125,123 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, language, b
   }
 
   return (
-    <fieldset className="voice-fold inspector-section min-w-0" data-folded={folded} disabled={disabled}>
-      <h2 className="section-title max-lg:hidden">{t("dubbing.voiceTitle")}</h2>
-      <button type="button" className="voice-fold-head lg:hidden" aria-expanded={!folded} onClick={() => setUnfolded(folded)}>
-        <span className="section-title">{t("dubbing.voiceTitle")}</span>
-        <span className="min-w-0 flex-1 truncate text-[13px] text-text-secondary">{summary}</span>
-        <ChevronDown size={16} className={`flex-none text-text-tertiary transition-transform ${folded ? "" : "rotate-180"}`} aria-hidden="true" />
-      </button>
+    <>
+      <FoldSection title={t("dubbing.voiceTitle")} summary={summary} open={Boolean(problem)} disabled={disabled}>
+        {bilingual && <SpokenLanguage bilingual={bilingual} onChange={onSpokenHalf} />}
 
-      {bilingual && <SpokenLanguage bilingual={bilingual} onChange={onSpokenHalf} />}
-
-      <Field
-        label={t("dubbing.source")}
-        htmlFor="dubbing-source"
-        hint={provider ? t("dubbing.cloudHint") : model ? t("dubbing.localHint") : undefined}
-      >
-        <Select id="dubbing-source" value={choice.source} onChange={(event) => onChange(fitLanguage(pickSource(choice, event.target.value, catalog), catalog, language))}>
-          {!choice.source && <option value="">{t("dubbing.chooseSource")}</option>}
-          {profiles.length > 0 && (
-            <optgroup label={t("nav.voices")}>
-              {profiles.map((item) => <option key={item.id} value={`voice:${item.id}`}>{item.name}</option>)}
-            </optgroup>
-          )}
-          {(speaking.length > 0 || cloneModel) && (
-            <optgroup label={t("dubbing.sourceLocal")}>
-              {speaking.map((item) => <option key={item.id} value={`local:${item.id}`}>{modelDisplayName(item, locale)}</option>)}
-              {cloneModel && <option value={`local:${cloneModel.id}`}>{t("dubbing.sourceReference")}</option>}
-            </optgroup>
-          )}
-          {providers.length > 0 && (
-            <optgroup label={t("dubbing.sourceCloud")}>
-              {providers.map((item) => <option key={item.id} value={`cloud:${item.id}`}>{item.name}</option>)}
-            </optgroup>
-          )}
-        </Select>
-      </Field>
-
-      {problem && choice.source && problem !== "dubbing.cloneReferenceRequired" && (
-        <Notice tone="warning" action={<Button size="sm" onClick={() => navigate(problem === "dubbing.cloneEngineUnavailable" ? "/models?show=tts" : "/voices")}>{t("dubbing.goFix")}</Button>}>
-          {t(problem)}
-        </Notice>
-      )}
-
-      {!profile && model && !model.clone_only && (
-        <Field label={t("dubbing.voice")} htmlFor="dubbing-voice">
-          <Select id="dubbing-voice" value={choice.voice} onChange={(event) => set({ voice: event.target.value })}>
-            <VoiceOptions voices={model.voices} />
+        <Field
+          label={t("dubbing.source")}
+          htmlFor="dubbing-source"
+          hint={provider ? t("dubbing.cloudHint") : model ? t("dubbing.localHint") : undefined}
+        >
+          <Select id="dubbing-source" value={choice.source} onChange={(event) => onChange(fitLanguage(pickSource(choice, event.target.value, catalog), catalog, language))}>
+            {!choice.source && <option value="">{t("dubbing.chooseSource")}</option>}
+            {profiles.length > 0 && (
+              <optgroup label={t("nav.voices")}>
+                {profiles.map((item) => <option key={item.id} value={`voice:${item.id}`}>{item.name}</option>)}
+              </optgroup>
+            )}
+            {(speaking.length > 0 || cloneModel) && (
+              <optgroup label={t("dubbing.sourceLocal")}>
+                {speaking.map((item) => <option key={item.id} value={`local:${item.id}`}>{modelDisplayName(item, locale)}</option>)}
+                {cloneModel && <option value={`local:${cloneModel.id}`}>{t("dubbing.sourceReference")}</option>}
+              </optgroup>
+            )}
+            {providers.length > 0 && (
+              <optgroup label={t("dubbing.sourceCloud")}>
+                {providers.map((item) => <option key={item.id} value={`cloud:${item.id}`}>{item.name}</option>)}
+              </optgroup>
+            )}
           </Select>
         </Field>
-      )}
 
-      {model && <LanguageNotice model={model} voice={resolved.voice} language={language} />}
+        {problem && choice.source && problem !== "dubbing.cloneReferenceRequired" && (
+          <Notice tone="warning" action={<Button size="sm" onClick={() => navigate(problem === "dubbing.cloneEngineUnavailable" ? "/models?show=tts" : "/voices")}>{t("dubbing.goFix")}</Button>}>
+            {t(problem)}
+          </Notice>
+        )}
 
-      {!profile && provider && (
-        <Field label={t("dubbing.voiceId")} htmlFor="dubbing-voice" hint={provider.protocol === "edge-tts" ? t("dubbing.edgeFallbackTip") : undefined}>
-          <Input id="dubbing-voice" value={choice.voice} onChange={(event) => set({ voice: event.target.value })} placeholder={provider.voice} spellCheck={false} />
-        </Field>
-      )}
-
-      {reference && (
-        <>
-          <Field label={t("dubbing.referenceLabel")} hint={t("dubbing.referenceAudio")}>
-            <Button onClick={() => void chooseReference()} className="justify-start! overflow-hidden">
-              <FolderOpen size={15} className="flex-none" />
-              <span className="truncate">{choice.referenceAudio ? baseName(choice.referenceAudio) : t("dubbing.chooseReference")}</span>
-            </Button>
+        {!profile && model && !model.clone_only && (
+          <Field label={t("dubbing.voice")} htmlFor="dubbing-voice">
+            <Select id="dubbing-voice" value={choice.voice} onChange={(event) => set({ voice: event.target.value })}>
+              <VoiceOptions voices={model.voices} />
+            </Select>
           </Field>
-          <Field
-            label={t("dubbing.referenceTextLabel")}
-            htmlFor="dubbing-reference-text"
-            hint={<>{t("dubbing.referenceText")} <button type="button" className="text-link" onClick={() => navigate("/voices?show=new")}>{t("dubbing.createSavedVoice")}</button></>}
-          >
-            <Textarea id="dubbing-reference-text" value={choice.referenceText} onChange={(event) => set({ referenceText: event.target.value })} rows={3} />
-          </Field>
-        </>
-      )}
+        )}
 
-      {model?.clone_only && (
-        <Field label={t("dubbing.cloneQuality")}>
-          <Segmented
-            label={t("dubbing.cloneQuality")}
-            value={choice.quality}
-            onChange={(quality) => set({ quality })}
-            options={[
-              { value: "standard", label: t("dubbing.cloneStandard") },
-              { value: "high", label: t("dubbing.cloneHigh") },
-            ]}
+        {model && <LanguageNotice model={model} voice={resolved.voice} language={language} />}
+
+        {!profile && provider && (
+          <Field label={t("dubbing.voiceId")} htmlFor="dubbing-voice" hint={provider.protocol === "edge-tts" ? t("dubbing.edgeFallbackTip") : undefined}>
+            <Input id="dubbing-voice" value={choice.voice} onChange={(event) => set({ voice: event.target.value })} placeholder={provider.voice} spellCheck={false} />
+          </Field>
+        )}
+
+        {reference && (
+          <>
+            <Field label={t("dubbing.referenceLabel")} hint={t("dubbing.referenceAudio")}>
+              <Button onClick={() => void chooseReference()} className="justify-start! overflow-hidden">
+                <FolderOpen size={15} className="flex-none" />
+                <span className="truncate">{choice.referenceAudio ? baseName(choice.referenceAudio) : t("dubbing.chooseReference")}</span>
+              </Button>
+            </Field>
+            <Field
+              label={t("dubbing.referenceTextLabel")}
+              htmlFor="dubbing-reference-text"
+              hint={<>{t("dubbing.referenceText")} <button type="button" className="text-link" onClick={() => navigate("/voices?show=new")}>{t("dubbing.createSavedVoice")}</button></>}
+            >
+              <Textarea id="dubbing-reference-text" value={choice.referenceText} onChange={(event) => set({ referenceText: event.target.value })} rows={3} />
+            </Field>
+          </>
+        )}
+
+        {model?.clone_only && (
+          <Field label={t("dubbing.cloneQuality")}>
+            <Segmented
+              label={t("dubbing.cloneQuality")}
+              value={choice.quality}
+              onChange={(quality) => set({ quality })}
+              options={[
+                { value: "standard", label: t("dubbing.cloneStandard") },
+                { value: "high", label: t("dubbing.cloneHigh") },
+              ]}
+            />
+          </Field>
+        )}
+      </FoldSection>
+
+      {children}
+
+      <FoldSection
+        title={t("dubbing.paceTitle")}
+        summary={[`${choice.speed.toFixed(2)}×`, model && `${t("dubbing.localConcurrency")} ${t("dubbing.lines", { count: choice.concurrency })}`].filter(Boolean).join(" · ")}
+        disabled={disabled}
+      >
+        <Field label={t("dubbing.globalSpeed")} htmlFor="dubbing-speed" action={<span className="text-[12.5px] tabular-nums text-text-secondary">{choice.speed.toFixed(2)}×</span>}>
+          <input
+            id="dubbing-speed"
+            type="range"
+            min="0.5"
+            max="2"
+            step="0.05"
+            value={choice.speed}
+            onChange={(event) => set({ speed: Number(event.target.value) })}
+            className="scrubber w-full"
+            style={{ "--fill": `${((choice.speed - 0.5) / 1.5) * 100}%` } as CSSProperties}
           />
         </Field>
-      )}
 
-      <Field label={t("dubbing.globalSpeed")} htmlFor="dubbing-speed" action={<span className="text-[12.5px] tabular-nums text-text-secondary">{choice.speed.toFixed(2)}×</span>}>
-        <input
-          id="dubbing-speed"
-          type="range"
-          min="0.5"
-          max="2"
-          step="0.05"
-          value={choice.speed}
-          onChange={(event) => set({ speed: Number(event.target.value) })}
-          className="scrubber w-full"
-          style={{ "--fill": `${((choice.speed - 0.5) / 1.5) * 100}%` } as CSSProperties}
-        />
-      </Field>
-
-      {model && (
-        <Field label={t("dubbing.localConcurrency")} hint={t("dubbing.localConcurrencyHint")}>
-          <Segmented
-            label={t("dubbing.localConcurrency")}
-            value={String(choice.concurrency)}
-            onChange={(count) => set({ concurrency: Number(count) })}
-            options={["1", "2", "3"].map((count) => ({ value: count, label: t("dubbing.lines", { count }) }))}
-          />
-        </Field>
-      )}
-
-      {redoCount > 0 && !problem && (
-        <Button onClick={onRedo}>
-          <RefreshCw size={14} />
-          {t("dubbing.redoAll", { count: redoCount })}
-        </Button>
-      )}
-    </fieldset>
+        {model && (
+          <Field label={t("dubbing.localConcurrency")} hint={t("dubbing.localConcurrencyHint")}>
+            <Segmented
+              label={t("dubbing.localConcurrency")}
+              value={String(choice.concurrency)}
+              onChange={(count) => set({ concurrency: Number(count) })}
+              options={["1", "2", "3"].map((count) => ({ value: count, label: t("dubbing.lines", { count }) }))}
+            />
+          </Field>
+        )}
+      </FoldSection>
+    </>
   );
 }

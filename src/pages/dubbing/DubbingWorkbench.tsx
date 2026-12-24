@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowLeft, AudioLines, Check, Clapperboard, Download, Ellipsis, FileCheck2, FolderOpen, LoaderCircle, Square } from "lucide-react";
+import { ArrowLeft, AudioLines, Check, Clapperboard, Download, Ellipsis, FileCheck2, FolderOpen, LoaderCircle, RefreshCw, Square } from "lucide-react";
 import { PageToolbar } from "../../components/PageToolbar";
 import { ActionMenu } from "../../components/ui/ActionMenu";
 import { Button } from "../../components/ui/Button";
@@ -19,6 +19,7 @@ import {
   acceptDubbingOverflow,
   approveTask,
   cancelLocalTts,
+  castDubbingSpeakers,
   exportDubbingAudio,
   exportDubbingSubtitle,
   freeOutputPath,
@@ -38,10 +39,11 @@ import {
 import VideoPlayer from "../proofread/subtitle/VideoPlayer";
 import { useVideoPlayer } from "../proofread/useVideoPlayer";
 import { DubbingCueRow, type CueRowHandlers } from "./DubbingCueRow";
+import { SpeakerCast, useSpeakerCast } from "./SpeakerCast";
 import { VoiceOptions, VoiceSettings } from "./VoiceSettings";
 import { exportPath, isQueueSubtitle, sessionName } from "./session";
 import { useDubAudio } from "./useDubAudio";
-import { fitLanguage, madeWith, numSteps, ownVoice, resolveVoice, spokenLanguage, type VoiceCatalog, type VoiceChoice } from "./voice";
+import { fitLanguage, needsCasting, numSteps, outdatedCues, ownVoice, resolveVoice, spokenLanguage, voiceOf, type VoiceCatalog, type VoiceChoice } from "./voice";
 
 const WINDOW_STEP = 150;
 
@@ -110,11 +112,17 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
   // 队列正在给这份字幕配音：只看不改，每做完一句就刷新
   const inQueue = Boolean(task && ["running", "pending"].includes(task.status) && ["dub", "subtitle-review"].includes(task.pipeline?.current_stage ?? ""));
   const generating = progress !== null || runningCues.length > 0;
-  const locked = generating || working !== null || inQueue;
+  const occupied = generating || working !== null || inQueue;
+  const cast = useSpeakerCast({ session, onSession, resolved, active, locked: occupied });
+  const locked = occupied || cast.running;
+  // 模仿录音的模型只有一个声音，分了人也没用
+  const canCast = Boolean(session.video_path && resolved.engine && !resolved.model?.clone_only);
+  const people = canCast && session.speakers.length > 1 ? session.speakers.length : 0;
   const finished = cues.length > 0 && counts.ready === cues.length;
   const waiting = cues.filter((cue) => cue.status !== "overlong" && !MATCHES.ready(cue));
-  const redoable = session.last_config && !madeWith(session.last_config, choice, resolved) ? cues.filter((cue) => cue.wav_path) : [];
-  busyRef.current = generating || working !== null;
+  const redoable = resolved.problem ? [] : outdatedCues(session, choice, resolved, catalog);
+  const busy = generating || working !== null || cast.running;
+  busyRef.current = busy;
   // 工具栏右边永远只给下一步
   const next = generating ? "stop"
     : waiting.length > 0 ? "generate"
@@ -138,6 +146,27 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
     const cue = cues.find((item) => nowMs >= item.start_ms && nowMs < item.end_ms);
     return cue ? cue.text.split("\n") : [];
   }, [cues, nowMs]);
+
+  // 听一个人本来的声音：放他最长的那一句，放完就停，再换回刚才听的那条声音
+  const sample = useRef<{ cue: DubbingCue; dubbed: boolean } | null>(null);
+  const listenTo = (cue: DubbingCue) => {
+    sample.current = { cue, dubbed: sample.current?.dubbed ?? dubbed };
+    setDubbed(false);
+    handlers.current.seek(cue);
+    void player.playerRef.current?.play().catch(() => undefined);
+  };
+  const endSample = () => {
+    if (sample.current) setDubbed(sample.current.dubbed);
+    sample.current = null;
+  };
+  useEffect(() => {
+    const cue = sample.current?.cue;
+    if (!cue || (nowMs > cue.start_ms - 500 && nowMs < cue.end_ms)) return;
+    // 中途跳到别处去了就接着放
+    if (nowMs >= cue.end_ms && nowMs < cue.end_ms + 1000) player.playerRef.current?.pause();
+    else endSample();
+  }, [nowMs]);
+  useEffect(() => { if (!player.isPlaying) endSample(); }, [player.isPlaying]);
 
   const shown = useMemo(() => cues.filter(MATCHES[filter]), [cues, filter]);
   useEffect(() => {
@@ -177,6 +206,7 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
     cue_index: cue.index,
     engine,
     voice,
+    overall_voice: resolved.voice,
     global_speed: choice.speed,
     local_concurrency: choice.concurrency,
     reference_audio_path: resolved.referenceAudio || undefined,
@@ -188,8 +218,17 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
     const { engine, problem } = resolved;
     if (!engine || problem) { showToast("error", t(problem ?? "dubbing.noEngine")); return; }
     if (targets.length === 0) return;
+    let { speakers } = session;
+    if (needsCasting(speakers, resolved)) {
+      try {
+        ({ speakers } = await castDubbingSpeakers(session.id, engine, resolved.voice));
+      } catch (error) {
+        showToast("error", String(error));
+        return;
+      }
+    }
     // 先定好每句用谁的声音，免得做到一半整体声音变了
-    const queue = targets.map((cue) => ({ cue, voice: ownVoice(cue, resolved, catalog) || resolved.voice }));
+    const queue = targets.map((cue) => ({ cue, voice: voiceOf(cue, speakers, resolved, catalog) }));
     let failed = 0;
     let reason = "";
     stopped.current = false;
@@ -239,7 +278,7 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
   };
 
   // ---- 改字、换声音 ----
-  const update = async (cue: DubbingCue, change: { text?: string; voice_id?: string }) => {
+  const update = async (cue: DubbingCue, change: { text?: string; voice_id?: string; speaker?: number }) => {
     try {
       onSession(await updateDubbingCue({ session_id: session.id, cue_index: cue.index, ...change }));
     } catch (error) {
@@ -266,12 +305,18 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
     return own?.name ?? (builtIn ? voiceDisplayName(builtIn, locale) : id);
   }, [catalog, resolved, locale]);
 
+  /** 不单独指定时，这一句是谁的声音 */
+  const plainVoice = (cue: DubbingCue | null) => (people > 0 && cue && cue.speaker !== null
+    ? t("dubbing.useSpeakerVoice", { n: cue.speaker + 1 })
+    : t("dubbing.useGlobalVoice"));
+
   const handlers = useRef<CueRowHandlers>(null!);
   handlers.current = {
     seek: (cue) => { skipScroll.current = true; player.handleSubtitleClick(cue.index); },
     changeText: (cue, text) => void update(cue, { text }),
     chooseVoice: (cue) => { setVoiceDraft(ownVoice(cue, resolved, catalog)); setVoiceCue(cue); },
     clearVoice: (cue) => void update(cue, { voice_id: "" }),
+    chooseSpeaker: (cue, speaker) => void update(cue, { speaker }),
     generate: (cue) => void generate([cue]),
     accept: (cue) => void accept([cue]),
     listen: toggleSolo,
@@ -351,7 +396,7 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
         route="/dubbing"
         title={
           <>
-            <button type="button" onClick={onBack} disabled={generating || working !== null} className="toolbar-icon-btn -ml-1.5 disabled:opacity-40" aria-label={t("proofread.list.back")} title={t("proofread.list.back")}>
+            <button type="button" onClick={onBack} disabled={busy} className="toolbar-icon-btn -ml-1.5 disabled:opacity-40" aria-label={t("proofread.list.back")} title={t("proofread.list.back")}>
               <ArrowLeft size={17} />
             </button>
             <h1 className="truncate" title={session.subtitle_path}>{name}</h1>
@@ -457,6 +502,7 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
                 sounding={soloIndex === cue.index}
                 voiceName={voiceName(cue)}
                 canChooseVoice={!resolved.model?.clone_only}
+                people={people}
                 handlers={handlers}
               />
             ))}
@@ -506,9 +552,17 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
               bilingual={session.bilingual}
               onSpokenHalf={(half) => (hasDub ? setAskHalf(half) : void speakHalf(half))}
               disabled={locked}
-              redoCount={redoable.length}
-              onRedo={() => void generate(redoable)}
-            />
+            >
+              {canCast && <SpeakerCast cast={cast} session={session} resolved={resolved} disabled={occupied} onListen={listenTo} />}
+            </VoiceSettings>
+            {redoable.length > 0 && (
+              <div className="inspector-section">
+                <Button onClick={() => void generate(redoable)} disabled={locked}>
+                  <RefreshCw size={14} />
+                  {t("dubbing.redoAll", { count: redoable.length })}
+                </Button>
+              </div>
+            )}
           </div>
         </aside>
       </div>
@@ -529,11 +583,11 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
       >
         {resolved.model ? (
           <Select value={voiceDraft} onChange={(event) => setVoiceDraft(event.target.value)} aria-label={t("dubbing.voice")}>
-            <option value="">{t("dubbing.useGlobalVoice")}</option>
+            <option value="">{plainVoice(voiceCue)}</option>
             <VoiceOptions voices={resolved.model.voices} />
           </Select>
         ) : (
-          <Input value={voiceDraft} onChange={(event) => setVoiceDraft(event.target.value)} placeholder={resolved.voice || t("dubbing.voiceId")} aria-label={t("dubbing.voiceId")} spellCheck={false} />
+          <Input value={voiceDraft} onChange={(event) => setVoiceDraft(event.target.value)} placeholder={plainVoice(voiceCue)} aria-label={t("dubbing.voiceId")} spellCheck={false} />
         )}
         <p className="field-hint mt-2">{t("dubbing.ownVoiceHint")}</p>
       </Modal>

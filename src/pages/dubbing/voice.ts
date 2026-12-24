@@ -4,6 +4,7 @@ import type {
   DubbingEngineSelection,
   DubbingRunConfig,
   DubbingSession,
+  DubbingSpeaker,
   TtsModelInfo,
   TtsProviderProfile,
   VoiceProfile,
@@ -175,19 +176,8 @@ export function resolveVoice(choice: VoiceChoice, { models, providers, profiles 
 
 export const numSteps = (choice: VoiceChoice) => (choice.quality === "high" ? 8 : 4);
 
-/** 已经生成的句子是不是就用的这套声音；不是的话可以一键重做。 */
-export function madeWith(config: DubbingRunConfig, choice: VoiceChoice, resolved: ResolvedVoice): boolean {
-  const { engine } = resolved;
-  if (!engine || engine.kind !== config.engine.kind) return false;
-  const sameEngine = engine.kind === "local" && config.engine.kind === "local"
-    ? engine.model_id === config.engine.model_id
-    : engine.kind === "cloud" && config.engine.kind === "cloud" && engine.provider_id === config.engine.provider_id;
-  return sameEngine
-    && resolved.voice === config.voice
-    && Math.abs(choice.speed - config.global_speed) < 0.005
-    && resolved.referenceAudio === (config.reference_audio_path ?? "")
-    && (!resolved.model?.clone_only || numSteps(choice) === (config.num_steps ?? 4));
-}
+/** 和后端给说话人记声音时的写法一致 */
+export const engineKey = (engine: DubbingEngineSelection) => (engine.kind === "local" ? `local:${engine.model_id}` : `cloud:${engine.provider_id}`);
 
 /** 单独给这一句指定的声音。换了引擎、对不上号的不算，照整体的来。 */
 export function ownVoice(cue: DubbingCue, { model, provider }: ResolvedVoice, { models }: VoiceCatalog): string {
@@ -195,4 +185,33 @@ export function ownVoice(cue: DubbingCue, { model, provider }: ResolvedVoice, { 
   const has = (item: TtsModelInfo) => item.voices.some((voice) => voice.id === id);
   if (model) return !model.clone_only && has(model) ? id : "";
   return provider && !models.some(has) ? id : "";
+}
+
+/** 这一句该用谁的声音：单独指定的最优先，其次是说话人的，都没有就用整体的。 */
+export function voiceOf(cue: DubbingCue, speakers: DubbingSpeaker[], resolved: ResolvedVoice, catalog: VoiceCatalog): string {
+  const { engine, voice } = resolved;
+  const speaker = cue.speaker === null || !engine ? "" : speakers[cue.speaker]?.voices[engineKey(engine)];
+  return (ownVoice(cue, resolved, catalog) || speaker || voice).trim();
+}
+
+/** 换了本机模型，有的人在这个模型里还没有声音 */
+export function needsCasting(speakers: DubbingSpeaker[], { engine, model }: ResolvedVoice): boolean {
+  if (engine?.kind !== "local" || model?.clone_only || speakers.length < 2) return false;
+  const key = engineKey(engine);
+  return speakers.some(({ voices }) => !(key in voices));
+}
+
+/** 已经生成的句子里，和现在的设置对不上的那些；可以一键重做。 */
+export function outdatedCues({ cues, speakers, last_config: config }: DubbingSession, choice: VoiceChoice, resolved: ResolvedVoice, catalog: VoiceCatalog): DubbingCue[] {
+  const made = cues.filter((cue) => cue.wav_path);
+  if (!config) return [];
+  const { engine } = resolved;
+  const sameSettings = engine !== null
+    && engineKey(engine) === engineKey(config.engine)
+    && Math.abs(choice.speed - config.global_speed) < 0.005
+    && resolved.referenceAudio === (config.reference_audio_path ?? "")
+    && (!resolved.model?.clone_only || numSteps(choice) === (config.num_steps ?? 4));
+  if (!sameSettings) return made;
+  // 以前生成的没记下是谁的声音，那时只有单独指定的和整体的
+  return made.filter((cue) => (cue.audio_voice ?? (ownVoice(cue, resolved, catalog) || config.voice)) !== voiceOf(cue, speakers, resolved, catalog));
 }

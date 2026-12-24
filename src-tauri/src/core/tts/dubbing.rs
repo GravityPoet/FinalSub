@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sherpa_onnx::Wave;
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,6 +12,7 @@ use crate::core::subtitle::{Cue, SubtitleTrack};
 use crate::error::{FinalSubError, Result};
 
 use super::bilingual::{self, BilingualDubbing, SpokenHalf};
+use super::casting::DubbingSpeaker;
 use super::models::{find_spec, TtsModelFamily};
 use super::openai_realtime::is_realtime_model;
 use super::providers::{find_provider, TtsProviderProfile, TtsProviderProtocol};
@@ -94,6 +96,12 @@ pub struct DubbingCue {
     #[serde(default)]
     pub resynthesized: bool,
     pub wav_path: Option<String>,
+    /// `wav_path` 是用哪个声音念的，用来看换过声音之后要不要重做
+    #[serde(default)]
+    pub audio_voice: Option<String>,
+    /// 是第几个人说的；没区分过就空着
+    #[serde(default)]
+    pub speaker: Option<u32>,
     pub error: Option<String>,
 }
 
@@ -113,16 +121,18 @@ pub struct DubbingSession {
     pub source_changed: bool,
     #[serde(default)]
     pub subtitle_dirty: bool,
+    /// 每个声音实际念得多快，各记各的：几个人轮流说话时不会互相冲掉
     #[serde(default)]
-    pub calibration: DubbingRateCalibration,
-    #[serde(default)]
-    pub calibration_scope: Option<String>,
+    pub calibrations: BTreeMap<String, DubbingRateCalibration>,
     /// 旧版本会把整体声音抄进每一句的 `voice_id`；为真表示只剩单独指定的声音。
     #[serde(default)]
     pub own_voices_only: bool,
     /// 双语字幕念哪一半；`cues` 里始终是完整的两种文字，写回时不会丢。
     #[serde(default)]
     pub bilingual: Option<BilingualDubbing>,
+    /// 原声里有哪些人；空的是还没区分过
+    #[serde(default)]
+    pub speakers: Vec<DubbingSpeaker>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -136,7 +146,10 @@ pub struct DubbingSynthesizeCueRequest {
     pub session_id: String,
     pub cue_index: u32,
     pub engine: DubbingEngineSelection,
+    /// 这一句用的声音
     pub voice: String,
+    /// 整体声音；没有单独指定声音、也不属于某个说话人的句子用它
+    pub overall_voice: String,
     pub global_speed: f32,
     #[serde(default = "default_local_concurrency")]
     pub local_concurrency: u8,
@@ -155,6 +168,9 @@ pub struct UpdateDubbingCueRequest {
     pub cue_index: u32,
     pub text: Option<String>,
     pub voice_id: Option<String>,
+    /// 改成是第几个人说的
+    #[serde(default)]
+    pub speaker: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -225,7 +241,7 @@ fn session_path(app_config_dir: &Path, session_id: &str) -> Result<PathBuf> {
     Ok(session_dir(app_config_dir, session_id)?.join("session.json"))
 }
 
-fn save_session(app_config_dir: &Path, session: &DubbingSession) -> Result<()> {
+pub(super) fn save_session(app_config_dir: &Path, session: &DubbingSession) -> Result<()> {
     let path = session_path(app_config_dir, &session.id)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -270,7 +286,7 @@ fn track_differs_from_session(track: &SubtitleTrack, session: &DubbingSession) -
             })
 }
 
-fn refresh_source_state(session: &mut DubbingSession) {
+pub(super) fn refresh_source_state(session: &mut DubbingSession) {
     match read_subtitle(Path::new(&session.subtitle_path)) {
         Ok((bytes, track)) => {
             session.source_changed = hash_bytes(&bytes) != session.subtitle_hash;
@@ -496,6 +512,8 @@ fn build_cues(track: SubtitleTrack) -> Vec<DubbingCue> {
                 alignment_action: None,
                 resynthesized: false,
                 wav_path: None,
+                audio_voice: None,
+                speaker: None,
                 error: None,
             }
         })
@@ -543,10 +561,10 @@ pub fn create_dubbing_session(
         updated_at: now,
         source_changed: false,
         subtitle_dirty: false,
-        calibration: DubbingRateCalibration::default(),
-        calibration_scope: None,
+        calibrations: BTreeMap::new(),
         own_voices_only: true,
         bilingual,
+        speakers: Vec::new(),
     };
     let cues_dir = session_dir(app_config_dir, &session.id)?.join("cues");
     std::fs::create_dir_all(cues_dir)?;
@@ -608,6 +626,7 @@ fn load_session_raw_with_recovery(
             {
                 cue.status = DubbingCueStatus::Pending;
                 cue.wav_path = None;
+                cue.audio_voice = None;
                 cue.synthesized_ms = None;
                 cue.applied_speed = None;
                 cue.ratio = None;
@@ -619,7 +638,7 @@ fn load_session_raw_with_recovery(
     Ok(session)
 }
 
-fn load_session_raw(app_config_dir: &Path, session_id: &str) -> Result<DubbingSession> {
+pub(super) fn load_session_raw(app_config_dir: &Path, session_id: &str) -> Result<DubbingSession> {
     load_session_raw_with_recovery(app_config_dir, session_id, true)
 }
 
@@ -734,8 +753,10 @@ pub fn get_dubbing_session(app_config_dir: &Path, session_id: &str) -> Result<Du
 }
 
 fn validate_run_config(request: &DubbingSynthesizeCueRequest) -> Result<DubbingRunConfig> {
-    if request.voice.trim().len() > 200 || request.voice.chars().any(char::is_control) {
-        return Err(FinalSubError::Validation("配音音色 ID 无效".into()));
+    for voice in [&request.voice, &request.overall_voice] {
+        if voice.trim().len() > 200 || voice.chars().any(char::is_control) {
+            return Err(FinalSubError::Validation("配音音色 ID 无效".into()));
+        }
     }
     if !request.global_speed.is_finite() || !(0.5..=2.0).contains(&request.global_speed) {
         return Err(FinalSubError::Validation(
@@ -779,7 +800,7 @@ fn validate_cue_text(value: &str) -> Result<String> {
     Ok(text.to_string())
 }
 
-fn validate_cue_voice(value: &str) -> Result<Option<String>> {
+pub(super) fn validate_cue_voice(value: &str) -> Result<Option<String>> {
     let voice = value.trim();
     if voice.is_empty() {
         return Ok(None);
@@ -810,6 +831,7 @@ fn discard_cue_audio(cue: &mut DubbingCue, cues_dir: &Path) -> Result<()> {
     cue.alignment_action = None;
     cue.resynthesized = false;
     cue.wav_path = None;
+    cue.audio_voice = None;
     cue.error = None;
     Ok(())
 }
@@ -837,13 +859,20 @@ pub fn set_dubbing_spoken_half(
         }
         session.bilingual = Some(after);
         // 换了语言，之前量出来的语速和导出的音频都不算数了。
-        session.calibration = DubbingRateCalibration::default();
+        session.calibrations.clear();
         session.output_path = None;
         session.updated_at = chrono::Utc::now().to_rfc3339();
         save_session(app_config_dir, &session)?;
     }
     refresh_source_state(&mut session);
     Ok(session)
+}
+
+/// 照上次生成时的设置，这一句该用哪个声音。还没生成过就没有。
+fn last_voice(session: &DubbingSession, position: usize) -> Option<String> {
+    let config = session.last_config.as_ref()?;
+    let cue = session.cues.get(position)?;
+    Some(session.voice_for(cue, &config.engine, &config.voice))
 }
 
 pub fn update_dubbing_cue(
@@ -859,7 +888,14 @@ pub fn update_dubbing_cue(
         .map(validate_cue_voice)
         .transpose()?
         .flatten();
+    if request
+        .speaker
+        .is_some_and(|speaker| speaker as usize >= session.speakers.len())
+    {
+        return Err(FinalSubError::Validation("没有这个说话人".into()));
+    }
     let cues_dir = session_dir(app_config_dir, &session.id)?.join("cues");
+    let voice_before = last_voice(&session, cue_position);
     let bilingual = session.bilingual.as_ref();
     let cue = session
         .cues
@@ -872,7 +908,8 @@ pub fn update_dubbing_cue(
     }
     let text_changed = next_text.as_ref().is_some_and(|text| text != &cue.text);
     let voice_changed = request.voice_id.is_some() && next_voice != cue.voice_id;
-    if !text_changed && !voice_changed {
+    let speaker_changed = request.speaker.is_some() && request.speaker != cue.speaker;
+    if !text_changed && !voice_changed && !speaker_changed {
         return Ok(session);
     }
     let spoken_before = spoken_text(bilingual, &cue.text);
@@ -882,9 +919,13 @@ pub fn update_dubbing_cue(
     if request.voice_id.is_some() {
         cue.voice_id = next_voice;
     }
+    if speaker_changed {
+        cue.speaker = request.speaker;
+    }
     // 双语字幕只改了不念的那一半，声音还是对的，不用重做。
-    if voice_changed || spoken_text(bilingual, &cue.text) != spoken_before {
-        discard_cue_audio(cue, &cues_dir)?;
+    let spoken_changed = spoken_text(bilingual, &cue.text) != spoken_before;
+    if voice_changed || spoken_changed || last_voice(&session, cue_position) != voice_before {
+        discard_cue_audio(&mut session.cues[cue_position], &cues_dir)?;
         session.output_path = None;
     }
     if text_changed {
@@ -1237,14 +1278,13 @@ pub fn prepare_dubbing_cue(
     if source_cue.text.trim().is_empty() {
         return Err(FinalSubError::Validation("配音字幕行文本为空".into()));
     }
-    let scope = calibration_scope(&config);
-    if session.calibration_scope.as_deref() != Some(scope.as_str()) {
-        session.calibration = DubbingRateCalibration::default();
-        session.calibration_scope = Some(scope);
-    }
+    let calibration = session
+        .calibrations
+        .get(&calibration_scope(&config))
+        .copied()
+        .unwrap_or_default();
     let text = spoken_text(session.bilingual.as_ref(), &source_cue.text);
-    let estimated_natural_ms =
-        calibrated_estimate_ms(estimate_duration_ms(&text), session.calibration);
+    let estimated_natural_ms = calibrated_estimate_ms(estimate_duration_ms(&text), calibration);
     let estimated_at_global_speed = (estimated_natural_ms as f64 / config.global_speed as f64)
         .round()
         .max(1.0) as u64;
@@ -1275,15 +1315,9 @@ pub fn prepare_dubbing_cue(
     cue.resynthesized = false;
     cue.slot_ms = slot_ms;
     cue.ratio = Some(estimated_at_global_speed as f32 / slot_ms.max(1) as f32);
-    // 单独指定的声音只属于这一句，不能顶掉记下的整体声音。
-    let own_voice = cue.voice_id.as_deref() == Some(config.voice.as_str());
-    let overall_voice = session
-        .last_config
-        .as_ref()
-        .filter(|last| own_voice && last.engine == config.engine)
-        .map_or_else(|| config.voice.clone(), |last| last.voice.clone());
+    // 单独指定的、说话人的声音只管他们自己的句子，记下的始终是整体声音。
     session.last_config = Some(DubbingRunConfig {
-        voice: overall_voice,
+        voice: request.overall_voice.trim().to_string(),
         ..config.clone()
     });
     // 之前导出的音频里还是旧声音，要重新导出才算数。
@@ -1459,16 +1493,19 @@ pub async fn complete_dubbing_cue(
     cue.alignment_action = Some(action);
     cue.resynthesized = resynthesized;
     cue.wav_path = Some(prepared.output_path.clone());
+    cue.audio_voice = Some(prepared.config.voice.clone());
     cue.error = None;
     let equivalent_ms = (calibration_source_ms as f64 * prepared.synthesis_speed as f64)
         .round()
         .clamp(0.0, u64::MAX as f64) as u64;
-    session.calibration.total_estimated_ms = session
-        .calibration
+    let calibration = session
+        .calibrations
+        .entry(calibration_scope(&prepared.config))
+        .or_default();
+    calibration.total_estimated_ms = calibration
         .total_estimated_ms
         .saturating_add(prepared.estimated_natural_ms);
-    session.calibration.total_measured_equivalent_ms = session
-        .calibration
+    calibration.total_measured_equivalent_ms = calibration
         .total_measured_equivalent_ms
         .saturating_add(equivalent_ms);
     session.updated_at = chrono::Utc::now().to_rfc3339();
@@ -1671,7 +1708,9 @@ pub async fn export_dubbing_audio(
 
 #[cfg(test)]
 mod tests {
+    use super::super::casting::{set_dubbing_speaker_voice, set_dubbing_speakers};
     use super::*;
+    use crate::core::speakers::Speakers;
     use tempfile::TempDir;
 
     fn prepared(slot_ms: u64, can_resynthesize: bool) -> PreparedDubbingCue {
@@ -1809,6 +1848,7 @@ mod tests {
             "cue_index": 0,
             "engine": { "kind": "local", "model_id": "kokoro-multi-lang-v1_1" },
             "voice": "af_heart",
+            "overall_voice": "af_heart",
             "global_speed": 1.0,
             "reference_audio_path": null,
             "reference_text": null,
@@ -2011,6 +2051,7 @@ mod tests {
                 cue_index: 0,
                 text: Some("你好".into()),
                 voice_id: Some("zh-CN-XiaoxiaoNeural".into()),
+                speaker: None,
             },
         )
         .unwrap();
@@ -2043,6 +2084,7 @@ mod tests {
                 model_id: "kokoro-multi-lang-v1_1".into(),
             },
             voice: voice.into(),
+            overall_voice: voice.into(),
             global_speed: 1.0,
             local_concurrency: 1,
             reference_audio_path: None,
@@ -2093,6 +2135,7 @@ mod tests {
                     cue_index: 0,
                     text: Some(text.into()),
                     voice_id: None,
+                    speaker: None,
                 },
             )
             .unwrap()
@@ -2176,12 +2219,17 @@ mod tests {
                 cue_index: 1,
                 text: None,
                 voice_id: Some("own".into()),
+                speaker: None,
             },
         )
         .unwrap();
 
         prepare_dubbing_cue(config.path(), &cue_request(&id, 0, "first")).unwrap();
-        prepare_dubbing_cue(config.path(), &cue_request(&id, 1, "own")).unwrap();
+        let own = DubbingSynthesizeCueRequest {
+            overall_voice: "first".into(),
+            ..cue_request(&id, 1, "own")
+        };
+        prepare_dubbing_cue(config.path(), &own).unwrap();
         let session = load_session_raw(config.path(), &id).unwrap();
         assert_eq!(session.cues[0].voice_id, None);
         assert_eq!(session.cues[1].voice_id.as_deref(), Some("own"));
@@ -2191,6 +2239,73 @@ mod tests {
         let session = load_session_raw(config.path(), &id).unwrap();
         assert_eq!(session.cues[0].voice_id, None);
         assert_eq!(session.last_config.unwrap().voice, "second");
+    }
+
+    #[test]
+    fn a_line_given_to_someone_else_is_redone_only_when_the_voice_changes() {
+        let config = TempDir::new().unwrap();
+        let id = two_line_session(&config).id;
+        let engine = cue_request(&id, 0, "10").engine;
+        let people = Speakers {
+            of_line: vec![0, 1],
+            genders: vec![None, None],
+        };
+        set_dubbing_speakers(config.path(), &id, &people, &engine, "10").unwrap();
+        prepare_dubbing_cue(config.path(), &cue_request(&id, 1, "10")).unwrap();
+        let give_to = |speaker: u32| {
+            let mut session = load_session_raw(config.path(), &id).unwrap();
+            let wav = session_dir(config.path(), &id)
+                .unwrap()
+                .join("cues/00001.wav");
+            std::fs::write(&wav, b"wav").unwrap();
+            session.cues[0].status = DubbingCueStatus::Ready;
+            session.cues[0].wav_path = Some(wav.to_string_lossy().to_string());
+            save_session(config.path(), &session).unwrap();
+            update_dubbing_cue(
+                config.path(),
+                UpdateDubbingCueRequest {
+                    session_id: id.clone(),
+                    cue_index: 0,
+                    text: None,
+                    voice_id: None,
+                    speaker: Some(speaker),
+                },
+            )
+        };
+        let moved = give_to(1).unwrap();
+        assert_eq!(moved.cues[0].speaker, Some(1));
+        assert!(moved.cues[0].wav_path.is_none());
+
+        // 两个人用同一个声音时，换了人也不用重做
+        set_dubbing_speaker_voice(config.path(), &id, 0, &engine, "20").unwrap();
+        set_dubbing_speaker_voice(config.path(), &id, 1, &engine, "20").unwrap();
+        let moved = give_to(0).unwrap();
+        assert_eq!(moved.cues[0].speaker, Some(0));
+        assert!(moved.cues[0].wav_path.is_some());
+        assert!(give_to(2).is_err());
+    }
+
+    #[test]
+    fn each_voice_keeps_its_own_measured_speed() {
+        let config = TempDir::new().unwrap();
+        let id = two_line_session(&config).id;
+        let prepare =
+            |voice: &str| prepare_dubbing_cue(config.path(), &cue_request(&id, 0, voice)).unwrap();
+        let plain = prepare("slow").estimated_natural_ms;
+        let mut session = load_session_raw(config.path(), &id).unwrap();
+        session.calibrations.insert(
+            calibration_scope(&prepare("slow").config),
+            DubbingRateCalibration {
+                total_estimated_ms: 10_000,
+                total_measured_equivalent_ms: 20_000,
+            },
+        );
+        save_session(config.path(), &session).unwrap();
+        // 两个声音轮流念，量好的语速都还在
+        for _ in 0..2 {
+            assert_eq!(prepare("other").estimated_natural_ms, plain);
+            assert_eq!(prepare("slow").estimated_natural_ms, plain * 2);
+        }
     }
 
     #[test]
@@ -2248,6 +2363,7 @@ mod tests {
                 cue_index: 0,
                 text: Some("  ".into()),
                 voice_id: None,
+                speaker: None,
             },
         )
         .is_err());
@@ -2258,6 +2374,7 @@ mod tests {
                 cue_index: 0,
                 text: None,
                 voice_id: Some("bad\nvoice".into()),
+                speaker: None,
             },
         )
         .is_err());
@@ -2278,6 +2395,7 @@ mod tests {
                 cue_index: u32::MAX,
                 text: Some("你好".into()),
                 voice_id: None,
+                speaker: None,
             },
         )
         .is_err());
@@ -2297,6 +2415,7 @@ mod tests {
                 cue_index: 0,
                 text: Some("你好，世界".into()),
                 voice_id: None,
+                speaker: None,
             },
         )
         .unwrap();
@@ -2332,6 +2451,7 @@ mod tests {
                 cue_index: 0,
                 text: Some("已安全写回".into()),
                 voice_id: None,
+                speaker: None,
             },
         )
         .unwrap();
@@ -2364,6 +2484,7 @@ mod tests {
                 cue_index: 0,
                 text: Some("Session edit".into()),
                 voice_id: None,
+                speaker: None,
             },
         )
         .unwrap();

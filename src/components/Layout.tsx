@@ -317,7 +317,7 @@ function Frame() {
   const openPalette = useCallback(() => setPaletteOpen(true), []);
 
   return (
-    <div className="app-frame flex-col overflow-hidden sm:flex-row" data-overlay-titlebar={overlay}>
+    <div className="app-frame flex-col sm:flex-row" data-overlay-titlebar={overlay}>
       <LightField />
       <Sidebar collapsed={collapsed} overlay={overlay} onToggle={toggleCollapsed} onSearch={openPalette} />
 

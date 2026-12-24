@@ -20,10 +20,12 @@ interface LocalModelListProps<T extends ListedModel> {
   /** 存放位置；听写模型分两处放时会有两行 */
   places: string[];
   renderRow: (model: T, installed: boolean, askRemove: () => void) => ReactNode;
+  /** 不能单独用、只给别的功能帮忙的模型 */
+  helpers?: ReactNode;
 }
 
 /** 本机模型列表：已经有的排在前面，没有的排在后面。听写和配音共用。 */
-export function LocalModelList<T extends ListedModel>({ title, local, models, isInstalled, firstPick, places, renderRow }: LocalModelListProps<T>) {
+export function LocalModelList<T extends ListedModel>({ title, local, models, isInstalled, firstPick, places, renderRow, helpers }: LocalModelListProps<T>) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const [removing, setRemoving] = useState<T | null>(null);
@@ -55,6 +57,7 @@ export function LocalModelList<T extends ListedModel>({ title, local, models, is
             {local.ready && models.length > 0 && installed.length === 0 && <Notice>{firstPick}</Notice>}
             {group(t("models.groupInstalled"), installed, true)}
             {group(t("models.groupAvailable"), available, false)}
+            {helpers}
             {places.length > 0 && (
               <section>
                 <h3 className="list-title">{t("models.places")}</h3>

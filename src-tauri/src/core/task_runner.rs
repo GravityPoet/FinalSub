@@ -19,6 +19,7 @@ use crate::core::asr::{speech_map, AsrEngine, AsrModelRef, ProgressUpdate, Trans
 use crate::core::glossary::{
     build_glossary_prompt_block, match_glossary_entries, resolve_enabled_glossaries,
 };
+use crate::core::speakers;
 use crate::core::subtitle::{Cue, SubtitleTrack};
 use crate::core::task_queue::{
     PipelineConfig, PipelineDubbingConfig, PipelineStageKind, PipelineStageStatus, Task,
@@ -29,7 +30,7 @@ use crate::core::translation::{
 };
 use crate::core::tts::{
     create_dubbing_session, export_dubbing_audio, fail_dubbing_cue, get_dubbing_session,
-    prepare_dubbing_cue, DubbingEngineSelection, DubbingSynthesizeCueRequest,
+    prepare_dubbing_cue, DubbingEngineSelection, DubbingSession, DubbingSynthesizeCueRequest,
 };
 
 const MAX_OUTPUT_FILE_NAME_BYTES: usize = 240;
@@ -43,6 +44,8 @@ const ASR_PROGRESS_END_GENERATE_ONLY: f32 = 0.95;
 const TRANSLATION_PROGRESS_START: f32 = 0.80;
 const TRANSLATION_ONLY_PROGRESS_START: f32 = 0.05;
 const TRANSLATION_PROGRESS_END: f32 = 0.95;
+/// 配音前要先听一遍原声、分清谁在说话时，配音的进度条给它留出前面这一段
+const SPEAKERS_PROGRESS_SHARE: f32 = 0.2;
 const AI_TRANSLATION_MAX_BATCH_CHARS: usize = 4_000;
 const ECHO_SIMILARITY_THRESHOLD: f64 = 0.75;
 const ALIGNMENT_REPAIR_MAX_ATTEMPTS: usize = 3;
@@ -2235,6 +2238,51 @@ async fn handle_pipeline_stop(
     }
 }
 
+/// 听原声分清每句是谁说的，并给每个人配好声音。中途被叫停时返回 `None`。
+async fn tell_speakers_apart(
+    context: &PipelineRunContext<'_>,
+    session_id: &str,
+    engine: &DubbingEngineSelection,
+    voice: &str,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> Result<Option<DubbingSession>, String> {
+    let (heard, mut heard_rx) = watch::channel(0_u32);
+    let telling = speakers::distinguish(context.app, session_id, None, engine, voice, |progress| {
+        heard.send_if_modified(|shown| {
+            let percent = (progress * 100.0) as u32;
+            std::mem::replace(shown, percent) != percent
+        });
+    });
+    tokio::pin!(telling);
+    loop {
+        tokio::select! {
+            told = &mut telling => {
+                return told
+                    .map(Some)
+                    .map_err(|error| format!("没能分清谁在说话：{error}"));
+            }
+            Ok(()) = heard_rx.changed() => {
+                let percent = *heard_rx.borrow_and_update();
+                update_pipeline_stage(
+                    context.app,
+                    context.tasks.clone(),
+                    context.task_id,
+                    PipelineStageKind::Dub,
+                    PipelineStageStatus::Running,
+                    percent as f32 / 100.0 * SPEAKERS_PROGRESS_SHARE,
+                    &format!("正在分清每句是谁说的... {percent}%"),
+                )
+                .await;
+            }
+            changed = cancel_rx.changed() => {
+                if changed.is_err() || *cancel_rx.borrow() {
+                    return Ok(None);
+                }
+            }
+        }
+    }
+}
+
 async fn run_dubbing_stage(
     context: &PipelineRunContext<'_>,
     pipeline: &PipelineConfig,
@@ -2295,11 +2343,38 @@ async fn run_dubbing_stage(
     };
     let engine = pipeline_dubbing_engine(dubbing)?;
     let ffmpeg = resolve_sidecar(app, "ffmpeg")?;
-    let session = get_dubbing_session(app_config_dir, &session_id).map_err(|e| e.to_string())?;
+    let mut session =
+        get_dubbing_session(app_config_dir, &session_id).map_err(|e| e.to_string())?;
+    let listening_share = if dubbing.by_speaker {
+        SPEAKERS_PROGRESS_SHARE
+    } else {
+        0.0
+    };
+    // 开始念之前才分人；念过之后就以用户在工作台里改的为准
+    if dubbing.by_speaker
+        && session.speakers.is_empty()
+        && session.cues.iter().all(|cue| cue.wav_path.is_none())
+    {
+        let told =
+            tell_speakers_apart(context, &session_id, &engine, &dubbing.voice, cancel_rx).await?;
+        let Some(told) = told else {
+            return Ok(handle_pipeline_stop(
+                app,
+                tasks,
+                app_config_dir,
+                task_id,
+                PipelineStageKind::Dub,
+                cancel_rx,
+                stale,
+            )
+            .await);
+        };
+        session = told;
+    }
     let total = session.cues.len().max(1);
     let pending_cues = session
         .cues
-        .into_iter()
+        .iter()
         .filter(|cue| {
             !(matches!(
                 cue.status,
@@ -2341,11 +2416,8 @@ async fn run_dubbing_stage(
                 session_id: session_id.clone(),
                 cue_index: cue.index,
                 engine: engine.clone(),
-                voice: cue
-                    .voice_id
-                    .clone()
-                    .filter(|voice| !voice.trim().is_empty())
-                    .unwrap_or_else(|| dubbing.voice.clone()),
+                voice: session.voice_for(cue, &engine, &dubbing.voice),
+                overall_voice: dubbing.voice.clone(),
                 global_speed: dubbing.global_speed,
                 local_concurrency: dubbing.local_concurrency,
                 reference_audio_path: dubbing.reference_audio_path.clone(),
@@ -2411,7 +2483,7 @@ async fn run_dubbing_stage(
                 task_id,
                 PipelineStageKind::Dub,
                 PipelineStageStatus::Running,
-                (completed as f32 / total as f32).clamp(0.0, 1.0),
+                listening_share + (1.0 - listening_share) * completed as f32 / total as f32,
                 &format!("正在配音... ({completed}/{total})"),
             )
             .await;

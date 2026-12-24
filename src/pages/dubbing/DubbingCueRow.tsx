@@ -1,15 +1,17 @@
 import { memo, useEffect, useState, type CSSProperties, type RefObject } from "react";
-import { AudioLines, Ellipsis, LoaderCircle, Pause, Play, RefreshCw, UserRound } from "lucide-react";
+import { AudioLines, Ellipsis, LoaderCircle, Pause, Play, RefreshCw, RotateCcw } from "lucide-react";
 import { ActionMenu } from "../../components/ui/ActionMenu";
 import { Badge } from "../../components/ui/Badge";
 import { useI18n, type TranslationKey } from "../../lib/i18n";
 import { fileAssetUrl, type DubbingAlignmentAction, type DubbingCue } from "../../lib/tauri";
+import { SpeakerIcon, SpeakerTag } from "./SpeakerCast";
 
 export interface CueRowHandlers {
   seek: (cue: DubbingCue) => void;
   changeText: (cue: DubbingCue, text: string) => void;
   chooseVoice: (cue: DubbingCue) => void;
   clearVoice: (cue: DubbingCue) => void;
+  chooseSpeaker: (cue: DubbingCue, speaker: number) => void;
   generate: (cue: DubbingCue) => void;
   accept: (cue: DubbingCue) => void;
   listen: (cue: DubbingCue) => void;
@@ -26,6 +28,8 @@ interface DubbingCueRowProps {
   voiceName: string;
   /** 模仿录音的模型没有别的声音可换 */
   canChooseVoice: boolean;
+  /** 有几个人各用各的声音；不分人时是 0 */
+  people: number;
   handlers: RefObject<CueRowHandlers>;
 }
 
@@ -48,7 +52,7 @@ export function clock(ms: number): string {
 }
 
 /** 一句一行：文字直接改，右边的条表示念完要占掉多少时间。 */
-export const DubbingCueRow = memo(function DubbingCueRow({ cue, current, locked, generating, sounding, voiceName, canChooseVoice, handlers }: DubbingCueRowProps) {
+export const DubbingCueRow = memo(function DubbingCueRow({ cue, current, locked, generating, sounding, voiceName, canChooseVoice, people, handlers }: DubbingCueRowProps) {
   const { t } = useI18n();
   const [draft, setDraft] = useState(cue.text);
   useEffect(() => setDraft(cue.text), [cue.text]);
@@ -60,6 +64,7 @@ export const DubbingCueRow = memo(function DubbingCueRow({ cue, current, locked,
   const speed = cue.applied_speed ?? 1;
   const hasAudio = Boolean(cue.wav_path && fileAssetUrl(cue.wav_path));
   const redo = Boolean(cue.wav_path);
+  const speaker = people > 0 ? cue.speaker : null;
 
   const commit = () => {
     const text = draft.trim();
@@ -77,11 +82,14 @@ export const DubbingCueRow = memo(function DubbingCueRow({ cue, current, locked,
   ].filter(Boolean).join(" · ");
 
   return (
-    <div id={`dub-cue-${cue.index}`} className="dub-row" data-current={current || undefined} data-stage="dub">
+    <div id={`dub-cue-${cue.index}`} className="dub-row" data-current={current || undefined} data-speaker={speaker !== null || undefined} data-stage="dub">
       <button type="button" className="cue-index" onClick={() => handlers.current.seek(cue)} aria-label={t("dubbing.seekCue", { index: cue.index + 1 })}>
         {cue.index + 1}
       </button>
-      <button type="button" className="cue-time" onClick={() => handlers.current.seek(cue)} tabIndex={-1}>{clock(cue.start_ms)}</button>
+      <div className="dub-when">
+        <button type="button" className="cue-time" onClick={() => handlers.current.seek(cue)} tabIndex={-1}>{clock(cue.start_ms)}</button>
+        {speaker !== null && <SpeakerTag speaker={speaker} />}
+      </div>
 
       <div className="dub-text">
         <div className="cue-text" data-value={draft}>
@@ -102,7 +110,7 @@ export const DubbingCueRow = memo(function DubbingCueRow({ cue, current, locked,
         </div>
         {(voiceName || cue.overlap) && (
           <div className="flex flex-wrap gap-1.5 px-2 pb-1">
-            {voiceName && <Badge stage="dub"><UserRound size={12} />{voiceName}</Badge>}
+            {voiceName && <Badge stage="dub"><AudioLines size={12} />{voiceName}</Badge>}
             {cue.overlap && <Badge title={t("dubbing.overlapDesc")}>{t("dubbing.overlap")}</Badge>}
           </div>
         )}
@@ -158,8 +166,16 @@ export const DubbingCueRow = memo(function DubbingCueRow({ cue, current, locked,
             variant="ghost"
             className="h-[30px] w-[30px] px-0!"
             items={[
-              { label: t("dubbing.chooseOwnVoice"), icon: <UserRound size={15} />, disabled: locked, action: () => handlers.current.chooseVoice(cue) },
-              ...(voiceName ? [{ label: t("dubbing.useGlobalVoice"), disabled: locked, action: () => handlers.current.clearVoice(cue) }] : []),
+              { label: t("dubbing.chooseOwnVoice"), icon: <AudioLines size={15} />, disabled: locked, action: () => handlers.current.chooseVoice(cue) },
+              ...(voiceName ? [{
+                label: speaker === null ? t("dubbing.useGlobalVoice") : t("dubbing.useSpeakerVoice", { n: speaker + 1 }),
+                icon: <RotateCcw size={15} />,
+                disabled: locked,
+                action: () => handlers.current.clearVoice(cue),
+              }] : []),
+              ...Array.from({ length: people }, (_, at) => at).filter((at) => at !== speaker).map((at, position) => ({
+                label: t("dubbing.assignSpeaker", { n: at + 1 }), icon: <SpeakerIcon speaker={at} size={15} />, disabled: locked, separated: position === 0, action: () => handlers.current.chooseSpeaker(cue, at),
+              })),
             ]}
           >
             <Ellipsis size={16} />

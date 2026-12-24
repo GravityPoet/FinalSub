@@ -55,6 +55,7 @@
   --color-stage-subtitle: #6d3fc7;
   --color-stage-dub: #0a6f66;
   --color-stage-compose: #b32566;
+  --color-olive: #596700;
   --stage-mix: 15%;
   --stage-edge: 34%;
 
@@ -136,6 +137,7 @@
   --color-stage-subtitle: #b99bff;
   --color-stage-dub: #45cdbb;
   --color-stage-compose: #ff8fb8;
+  --color-olive: #c2cf58;
   --stage-mix: 25%;
   --stage-edge: 42%;
 
@@ -355,6 +357,10 @@ summary::-webkit-details-marker {
     gap: var(--gutter);
     isolation: isolate;
     padding: var(--gutter);
+    /* 框架自己绝不能滚动：hidden 仍会被取得焦点、露出某一行之类的动作推走，
+       顶栏切掉一截后没有滚动条可以拉回来；clip 不会 */
+    overflow: hidden;
+    overflow: clip;
     background: var(--color-app-bg);
   }
 
@@ -1513,6 +1519,40 @@ summary::-webkit-details-marker {
   .tag[data-stage] {
     color: var(--stage);
     background: color-mix(in srgb, var(--stage) 15%, transparent);
+  }
+
+  /* 说话人：一人一种颜色，避开表示提醒和出错的琥珀与红 */
+  .speaker-ink {
+    --who: var(--color-brand);
+    color: var(--who);
+  }
+
+  .speaker-ink[data-who="1"] {
+    --who: var(--color-stage-compose);
+  }
+
+  .speaker-ink[data-who="2"] {
+    --who: var(--color-stage-dub);
+  }
+
+  .speaker-ink[data-who="3"] {
+    --who: var(--color-stage-subtitle);
+  }
+
+  .speaker-ink[data-who="4"] {
+    --who: var(--color-olive);
+  }
+
+  .speaker-ink[data-who="5"] {
+    --who: var(--color-stage-source);
+  }
+
+  /* relative：里面有只念给读屏软件听的隐藏文字，不兜住会跑出滚动区，把窗口框架撑高。
+     底色不透明：正在播放的那行本身带色，叠上去字就看不清了 */
+  .speaker-tag {
+    position: relative;
+    font-variant-numeric: tabular-nums;
+    background: color-mix(in srgb, var(--who) 13%, var(--color-surface));
   }
 
   .notice {
@@ -2956,6 +2996,17 @@ summary::-webkit-details-marker {
     scroll-margin-block: 90px;
   }
 
+  /* 分了人以后，时间右边多一个说话人的编号 */
+  .dub-row[data-speaker] {
+    grid-template-columns: 34px 96px minmax(0, 1fr) 128px 94px;
+  }
+
+  .dub-when {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
   .dub-text {
     min-width: 0;
   }
@@ -2986,6 +3037,10 @@ summary::-webkit-details-marker {
   @container cues (max-width: 620px) {
     .dub-row {
       grid-template-columns: 34px 52px minmax(0, 1fr) 94px;
+    }
+
+    .dub-row[data-speaker] {
+      grid-template-columns: 34px 96px minmax(0, 1fr) 94px;
     }
 
     .dub-row > .dub-fit {
@@ -3302,7 +3357,8 @@ summary::-webkit-details-marker {
     grid-area: 1 / 2;
   }
 
-  .dub-row {
+  .dub-row,
+  .dub-row[data-speaker] {
     grid-template-columns: 30px minmax(0, 1fr) 94px;
   }
 

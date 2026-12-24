@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
+use tokio::sync::mpsc::Receiver;
 
 pub use super::vad::SpeechSpan;
 
@@ -82,8 +83,28 @@ pub async fn listen(
     ffmpeg: &Path,
     vad_model: &Path,
     audio: &Path,
-    mut on_progress: impl FnMut(u64),
+    on_progress: impl FnMut(u64),
 ) -> Result<Vec<SpeechSpan>, String> {
+    let vad_model = vad_model.to_path_buf();
+    play_to(ffmpeg, audio, on_progress, move |mut sound| {
+        let mut timer = SpeechTimer::new(&vad_model)?;
+        while let Some(pcm) = sound.blocking_recv() {
+            timer.push(&pcm);
+        }
+        Ok(timer.finish())
+    })
+    .await
+}
+
+/// 把 `audio` 解成 16 kHz 单声道 s16le，一截截交给另一个线程上的 `hear`，直到放完。
+///
+/// `hear` 要一直收到没有为止；丢掉这个 future，它就收不到新的声音了。
+pub(crate) async fn play_to<T: Send + 'static>(
+    ffmpeg: &Path,
+    audio: &Path,
+    mut on_progress: impl FnMut(u64),
+    hear: impl FnOnce(Receiver<Vec<u8>>) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     let mut child = tokio::process::Command::new(ffmpeg)
         .args(["-nostdin", "-v", "error", "-i"])
         .arg(audio)
@@ -109,15 +130,8 @@ pub async fn listen(
         String::from_utf8_lossy(&kept).trim().to_string()
     });
 
-    let (sender, mut receiver) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
-    let vad_model = vad_model.to_path_buf();
-    let detector = tokio::task::spawn_blocking(move || {
-        let mut timer = SpeechTimer::new(&vad_model)?;
-        while let Some(pcm) = receiver.blocking_recv() {
-            timer.push(&pcm);
-        }
-        Ok::<_, String>(timer.finish())
-    });
+    let (sender, receiver) = tokio::sync::mpsc::channel(8);
+    let hearing = tokio::task::spawn_blocking(move || hear(receiver));
 
     let bytes_per_ms = SAMPLE_RATE as u64 * 2 / 1_000;
     let mut heard = 0_u64;
@@ -127,7 +141,7 @@ pub async fn listen(
             .await
             .map_err(|_| "读取声音超时".to_string())?
             .map_err(|error| format!("读取声音失败：{error}"))?;
-        // 发不出去说明检测线程已经出错退出，原因在下面取
+        // 发不出去说明听的那边已经出错退出，原因在下面取
         if read == 0 || sender.send(buffer[..read].to_vec()).await.is_err() {
             break;
         }
@@ -135,7 +149,7 @@ pub async fn listen(
         on_progress(heard / bytes_per_ms);
     }
     drop(sender);
-    let spans = detector.await.map_err(|error| error.to_string())??;
+    let heard_out = hearing.await.map_err(|error| error.to_string())??;
     let status = child.wait().await.map_err(|error| error.to_string())?;
     if !status.success() {
         let reason = error_text.await.unwrap_or_default();
@@ -144,7 +158,7 @@ pub async fn listen(
         }
         return Err(format!("读取声音失败：{reason}"));
     }
-    Ok(spans)
+    Ok(heard_out)
 }
 
 #[cfg(test)]

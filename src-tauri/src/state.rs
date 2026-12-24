@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
 
 use crate::core::models::AsrModelInfo;
+use crate::core::speakers::LineVoice;
 use crate::core::task_queue::Task;
 use crate::core::tts::VoiceProfile;
 
@@ -28,6 +29,14 @@ pub struct AppState {
     pub tts_controls: Arc<RwLock<std::collections::HashMap<String, Arc<AtomicBool>>>>,
     /// 校对页正在听的那个视频。丢掉它就停下
     pub(crate) speech_check: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// 配音工作台正在区分说话人的那一次。丢掉它就停下
+    pub(crate) speaker_check: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// 上一次听出来的声纹和它属于哪份配音。只留在内存里，改人数时不用重听
+    pub(crate) line_voices: Mutex<Option<(String, Arc<Vec<LineVoice>>)>>,
+    /// 下载、核对声纹模型时占着，免得两处同时写一个文件
+    pub(crate) speaker_model: Mutex<()>,
+    /// 拨到 `true` 就停下正在进行的声纹模型下载
+    pub(crate) speaker_model_stop: tokio::sync::watch::Sender<bool>,
     pub(crate) tts_worker: crate::core::tts::TtsWorkerManager,
     pub(crate) proofread_io: Arc<Mutex<()>>,
     pub(crate) dubbing_session_io: Arc<Mutex<()>>,
@@ -97,6 +106,10 @@ impl AppState {
             burn_controls: Arc::new(RwLock::new(std::collections::HashMap::new())),
             tts_controls: Arc::new(RwLock::new(std::collections::HashMap::new())),
             speech_check: Mutex::new(None),
+            speaker_check: Mutex::new(None),
+            line_voices: Mutex::new(None),
+            speaker_model: Mutex::new(()),
+            speaker_model_stop: tokio::sync::watch::Sender::new(false),
             tts_worker: crate::core::tts::TtsWorkerManager::default(),
             proofread_io: Arc::new(Mutex::new(())),
             dubbing_session_io: Arc::new(Mutex::new(())),

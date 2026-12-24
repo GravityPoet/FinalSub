@@ -14,6 +14,7 @@ use crate::core::logs::{self, LogEntry, LogQuery};
 use crate::core::models::{self, AsrModelInfo, ModelStatus};
 use crate::core::recipes::{self, SaveTaskRecipeRequest, TaskRecipe};
 use crate::core::settings::{self, Settings};
+use crate::core::speakers::{self, model::SpeakerModelInfo};
 use crate::core::style_presets::{self, SaveSubtitleStylePresetRequest, SubtitleStylePreset};
 use crate::core::subtitle::{review as subtitle_review, SubtitleTrack};
 use crate::core::task_queue::{
@@ -955,6 +956,125 @@ pub async fn set_dubbing_spoken_half(
         .map_err(|error| error.to_string())
 }
 
+#[derive(Clone, serde::Serialize)]
+struct SpeakersProgress {
+    session_id: String,
+    progress: f32,
+}
+
+async fn ensure_not_dubbing(state: &AppState) -> Result<(), String> {
+    if state.tts_controls.read().await.is_empty() {
+        Ok(())
+    } else {
+        Err("配音合成正在运行，请完成或取消后再改说话人".into())
+    }
+}
+
+/// 听一遍原声，分清每句是谁说的，并给每个人配好声音。`people` 是有几个人，不知道就空着。
+#[tauri::command]
+pub async fn distinguish_dubbing_speakers(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    session_id: String,
+    engine: DubbingEngineSelection,
+    voice: String,
+    people: Option<usize>,
+) -> Result<DubbingSession, String> {
+    ensure_not_dubbing(state.inner()).await?;
+    let (cancel_tx, cancel_rx) = tokio::sync::oneshot::channel();
+    // 换一份配音来区分，前一份就不用再听了
+    *state.speaker_check.lock().await = Some(cancel_tx);
+
+    let mut reported = std::time::Instant::now();
+    let telling = speakers::distinguish(&app, &session_id, people, &engine, &voice, |progress| {
+        if reported.elapsed() >= Duration::from_millis(200) {
+            reported = std::time::Instant::now();
+            let _ = app.emit(
+                "dubbing-speakers-progress",
+                SpeakersProgress {
+                    session_id: session_id.clone(),
+                    progress,
+                },
+            );
+        }
+    });
+    tokio::select! {
+        session = telling => session,
+        _ = cancel_rx => Err(speakers::CANCELLED.into()),
+    }
+}
+
+#[tauri::command]
+pub async fn cancel_distinguish_dubbing_speakers(state: State<'_, AppState>) -> Result<(), String> {
+    state.speaker_check.lock().await.take();
+    Ok(())
+}
+
+/// 换了配音模型，给每个人在新模型里也配上声音。
+#[tauri::command]
+pub async fn cast_dubbing_speakers(
+    state: State<'_, AppState>,
+    session_id: String,
+    engine: DubbingEngineSelection,
+    voice: String,
+) -> Result<DubbingSession, String> {
+    ensure_not_dubbing(state.inner()).await?;
+    let _session_io = state.dubbing_session_io.lock().await;
+    crate::core::tts::cast_dubbing_speakers(&state.app_config_dir, &session_id, &engine, &voice)
+        .map_err(|error| error.to_string())
+}
+
+/// 给一个人换声音；`voice` 是空的就跟着整体声音走。
+#[tauri::command]
+pub async fn set_dubbing_speaker_voice(
+    state: State<'_, AppState>,
+    session_id: String,
+    speaker: u32,
+    engine: DubbingEngineSelection,
+    voice: String,
+) -> Result<DubbingSession, String> {
+    ensure_not_dubbing(state.inner()).await?;
+    let _session_io = state.dubbing_session_io.lock().await;
+    crate::core::tts::set_dubbing_speaker_voice(
+        &state.app_config_dir,
+        &session_id,
+        speaker,
+        &engine,
+        &voice,
+    )
+    .map_err(|error| error.to_string())
+}
+
+/// 区分说话人用的声纹模型在不在、有多大。
+#[tauri::command]
+pub fn speaker_model_info(state: State<'_, AppState>) -> Result<SpeakerModelInfo, String> {
+    speakers::model::info(&state.app_config_dir).map_err(|error| error.to_string())
+}
+
+/// 提前下载声纹模型；进度和结果走 `model-download-updated` 事件。
+#[tauri::command]
+pub async fn download_speaker_model(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    speakers::model::ready(&app, &state.app_config_dir)
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn cancel_speaker_model_download(state: State<'_, AppState>) {
+    state.speaker_model_stop.send_replace(true);
+}
+
+#[tauri::command]
+pub async fn delete_speaker_model(state: State<'_, AppState>) -> Result<(), String> {
+    speakers::model::delete(state.inner())
+        .await
+        .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 pub async fn export_dubbing_subtitle(
     state: State<'_, AppState>,
@@ -1636,6 +1756,12 @@ fn normalize_pipeline_config(
             .reference_text
             .map(|text| text.trim().to_string())
             .filter(|text| !text.is_empty());
+        // 没有原声可听、或者没有别的声音可挑，就分不了人
+        value.by_speaker = value.by_speaker
+            && task_type != TaskType::TranslateOnly
+            && value.engine == "local"
+            && crate::core::tts::find_spec(&value.model_or_provider_id)
+                .is_ok_and(|spec| spec.voices.len() > 1);
         value
     });
     let normalized_compose = config.compose.map(|mut value| {
@@ -6017,6 +6143,7 @@ mod tests {
                     reference_audio_path: None,
                     reference_text: None,
                     num_steps: None,
+                    by_speaker: false,
                 }),
                 Some(task_queue::PipelineComposeConfig {
                     soft_subtitle: false,
@@ -6317,6 +6444,7 @@ mod tests {
                     reference_audio_path: None,
                     reference_text: None,
                     num_steps: None,
+                    by_speaker: false,
                 }),
                 Some(task_queue::PipelineComposeConfig {
                     soft_subtitle: false,
@@ -6394,10 +6522,30 @@ mod tests {
                 reference_audio_path: None,
                 reference_text: None,
                 num_steps: None,
+                by_speaker: true,
             }),
             None,
         );
-        assert!(normalize_pipeline_config(TaskType::TranslateOnly, Some(dub_only_config)).is_ok());
+        // 只翻译字幕时没有原声，分不了人
+        let by_speaker = |task_type, model: &str| {
+            let mut config = dub_only_config.clone();
+            config.dubbing.as_mut().unwrap().model_or_provider_id = model.into();
+            normalize_pipeline_config(task_type, Some(config))
+                .unwrap()
+                .unwrap()
+                .dubbing
+                .unwrap()
+                .by_speaker
+        };
+        assert!(!by_speaker(
+            TaskType::TranslateOnly,
+            "kokoro-multi-lang-v1_1"
+        ));
+        assert!(by_speaker(TaskType::GenerateOnly, "kokoro-multi-lang-v1_1"));
+        assert!(!by_speaker(
+            TaskType::GenerateOnly,
+            "zipvoice-distill-zh-en"
+        ));
     }
 
     #[test]
@@ -6457,6 +6605,7 @@ mod tests {
                 reference_audio_path: None,
                 reference_text: None,
                 num_steps: None,
+                by_speaker: true,
             }),
             None,
         );

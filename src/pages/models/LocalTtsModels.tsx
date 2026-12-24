@@ -1,9 +1,13 @@
+import { useState } from "react";
 import { ExternalLink, FolderInput, Trash2, Unlink } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { useI18n, type TranslationKey } from "../../lib/i18n";
 import { openUrl, type TtsModelFamily, type TtsModelInfo } from "../../lib/tauri";
+import { reasonText } from "../../lib/useProblem";
+import { useSpeakerModel } from "../../lib/useSpeakerModel";
 import { LocalModelList } from "./LocalModelList";
 import { ModelRow } from "./ModelRow";
+import { RemoveDialog } from "./RemoveDialog";
 import type { LocalModels } from "./useLocalModels";
 
 const SUMMARIES: Record<TtsModelFamily, TranslationKey> = {
@@ -22,6 +26,7 @@ export function LocalTtsModels({ local }: { local: LocalModels }) {
       isInstalled={(model) => model.status === "ready"}
       firstPick={t("models.firstTts")}
       places={local.layout ? [local.layout.tts_models.path] : []}
+      helpers={<SpeakerModelRow onError={local.report} />}
       renderRow={(model, installed, askRemove) => (
         <ModelRow
           key={model.id}
@@ -52,5 +57,48 @@ export function LocalTtsModels({ local }: { local: LocalModels }) {
         </ModelRow>
       )}
     />
+  );
+}
+
+/** 声纹模型：按人配音时用来听出每句是谁说的。 */
+function SpeakerModelRow({ onError }: { onError: (message: string) => void }) {
+  const { t } = useI18n();
+  const { info, progress, megabytes, download, pause, remove } = useSpeakerModel();
+  const [asking, setAsking] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  if (!info) return null;
+  const confirm = async () => {
+    setRemoving(true);
+    onError("");
+    try {
+      await remove();
+    } catch (reason) {
+      onError(reasonText(reason));
+    }
+    setRemoving(false);
+    setAsking(false);
+  };
+  return (
+    <section>
+      <h3 className="list-title">{t("models.groupHelpers")}</h3>
+      <div className="list-group">
+        <ModelRow
+          name={t("models.speakerModel")}
+          summary={t("models.speakerModelHint")}
+          sizeMb={megabytes}
+          installed={info.installed}
+          busy={removing}
+          download={progress ?? undefined}
+          onDownload={() => void download()}
+          onCancel={() => void pause()}
+          menu={[info.installed
+            ? { label: t("models.deleteAction"), icon: <Trash2 size={14} />, tone: "danger", action: () => setAsking(true) }
+            : { label: t("models.ttsOfficialSource"), icon: <ExternalLink size={14} />, action: () => void openUrl(info.download_url) }]}
+        />
+      </div>
+      <RemoveDialog name={asking ? t("models.speakerModel") : ""} busy={removing} onClose={() => setAsking(false)} onConfirm={() => void confirm()}>
+        {t("models.removeDescription")}
+      </RemoveDialog>
+    </section>
   );
 }

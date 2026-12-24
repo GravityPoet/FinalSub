@@ -21,11 +21,11 @@ const GITHUB_PROXY_PREFIX: &str = "https://gh-proxy.com/";
 const MAX_ARCHIVE_ENTRIES: usize = 50_000;
 
 #[derive(Debug, Clone)]
-struct DownloadArtifact {
-    file_name: String,
-    download_url: String,
-    size: u64,
-    sha256: String,
+pub(crate) struct DownloadArtifact {
+    pub file_name: String,
+    pub download_url: String,
+    pub size: u64,
+    pub sha256: String,
 }
 
 impl DownloadArtifact {
@@ -73,7 +73,7 @@ fn artifact_part_path(root: &Path, model_id: &str, file_name: &str) -> PathBuf {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn emit_progress(
+pub(crate) fn emit_progress(
     app: &AppHandle,
     key: &str,
     bytes_downloaded: u64,
@@ -131,7 +131,7 @@ fn checked_download_size(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn download_artifact(
+pub(crate) async fn download_artifact(
     app: &AppHandle,
     client: &reqwest::Client,
     key: &str,
@@ -321,6 +321,29 @@ async fn download_artifact(
     Err(last_error.unwrap_or_else(|| FinalSubError::Validation("TTS 下载失败".into())))
 }
 
+/// 下载模型用的网络客户端；设置里开了代理就走代理。
+pub(crate) fn http_client(app_config_dir: &Path) -> Result<reqwest::Client> {
+    let mut client_builder = reqwest::Client::builder()
+        .user_agent("FinalSub-TTS-ModelManager/1.0")
+        .connect_timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(90))
+        .redirect(reqwest::redirect::Policy::limited(8));
+    if let Ok(settings) = crate::core::settings::load_settings(app_config_dir) {
+        if settings.proxy_enabled {
+            let proxy_url = settings.proxy_url.trim();
+            if !proxy_url.is_empty() {
+                let proxy = reqwest::Proxy::all(proxy_url).map_err(|error| {
+                    FinalSubError::Validation(format!("代理地址格式无效：{error}"))
+                })?;
+                client_builder = client_builder.proxy(proxy);
+            }
+        }
+    }
+    client_builder
+        .build()
+        .map_err(|error| FinalSubError::Validation(format!("初始化 TTS 下载客户端失败：{error}")))
+}
+
 pub async fn download_model_impl(
     app: AppHandle,
     app_config_dir: PathBuf,
@@ -347,25 +370,7 @@ pub async fn download_model_impl(
         )
         .collect::<Vec<_>>();
     let total_bytes = artifacts.iter().map(|artifact| artifact.size).sum();
-    let mut client_builder = reqwest::Client::builder()
-        .user_agent("FinalSub-TTS-ModelManager/1.0")
-        .connect_timeout(Duration::from_secs(30))
-        .read_timeout(Duration::from_secs(90))
-        .redirect(reqwest::redirect::Policy::limited(8));
-    if let Ok(settings) = crate::core::settings::load_settings(&app_config_dir) {
-        if settings.proxy_enabled {
-            let proxy_url = settings.proxy_url.trim();
-            if !proxy_url.is_empty() {
-                let proxy = reqwest::Proxy::all(proxy_url).map_err(|error| {
-                    FinalSubError::Validation(format!("代理地址格式无效：{error}"))
-                })?;
-                client_builder = client_builder.proxy(proxy);
-            }
-        }
-    }
-    let client = client_builder.build().map_err(|error| {
-        FinalSubError::Validation(format!("初始化 TTS 下载客户端失败：{error}"))
-    })?;
+    let client = http_client(&app_config_dir)?;
 
     let mut completed = 0;
     let mut verified_paths = Vec::new();
