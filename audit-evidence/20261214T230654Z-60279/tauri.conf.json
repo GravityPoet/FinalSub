@@ -1,0 +1,68 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "FinalSub",
+  "version": "1.0.15",
+  "identifier": "com.gravitypoet.finalsub",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5173",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "FinalSub",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 360,
+        "minHeight": 600,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": ["'self'"],
+        "connect-src": ["ipc:", "http://ipc.localhost"],
+        "img-src": ["'self'", "asset:", "http://asset.localhost", "data:", "blob:"],
+        "media-src": ["'self'", "asset:", "http://asset.localhost", "data:", "blob:"],
+        "style-src": ["'self'", "'unsafe-inline'"]
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "macOS": {
+      "signingIdentity": "ChordVox Local Code Signing",
+      "hardenedRuntime": true,
+      "entitlements": "Entitlements.plist",
+      "minimumSystemVersion": "12.0"
+    },
+    "externalBin": [
+      "binaries/ffmpeg",
+      "binaries/whisper-cli"
+    ],
+    "resources": [
+      "licenses/ffmpeg-GPLv2.txt",
+      "licenses/ffmpeg-GPLv3.txt",
+      "licenses/ffmpeg-NOTICE.md",
+      "resources/vad/ggml-silero-v5.1.2.bin",
+      "resources/vad/silero_vad.onnx",
+      "resources/parakeet/parakeet_transcribe.py",
+      "licenses/silero-vad-LICENSE.txt",
+      "licenses/silero-vad-NOTICE.md",
+      "licenses/kothok-edge-tts-LICENSE.txt",
+      "licenses/keepawake-LICENSE.txt",
+      "licenses/whisper.cpp-LICENSE.txt",
+      "licenses/whisper-NOTICE.md"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128-at-2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

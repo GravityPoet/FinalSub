@@ -1517,7 +1517,7 @@ dependencies = [
 
 [[package]]
 name = "finalsubtauri"
-version = "1.0.18"
+version = "1.0.19"
 dependencies = [
  "argon2",
  "async-trait",

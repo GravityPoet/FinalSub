@@ -1,0 +1,71 @@
+- generic [ref=e4] [box=0,0,1200,631]:
+  - complementary [ref=e5] [box=11,11,240,609]:
+    - generic [ref=e6] [box=12,12,238,69]:
+      - generic [ref=e8] [box=79,28,102,35]:
+        - heading "FinalSub" [level=1] [ref=e9] [box=79,28,102,23]
+        - paragraph [ref=e10] [box=79,55,102,9]: Subtitle Studio
+      - button "收起侧边栏" [ref=e11] [box=192,25,41,41]
+    - button "任务动态" [ref=e17] [box=24,92,216,38]:
+      - generic [ref=e24] [box=212,103,15,15]: "1"
+    - navigation [ref=e25] [box=12,142,238,412]:
+      - link "新建任务" [ref=e26] [cursor=pointer] [box=24,153,216,45]:
+        - /url: ""
+      - link "任务队列" [ref=e35] [cursor=pointer] [box=24,204,216,45]:
+        - /url: tasks
+      - link "字幕校对" [ref=e41] [cursor=pointer] [box=24,254,216,45]:
+        - /url: proofread
+      - link "翻译管理" [ref=e46] [cursor=pointer] [box=24,305,216,45]:
+        - /url: translation
+      - group [ref=e53] [box=24,356,216,49]:
+        - generic "更多工具" [ref=e54] [cursor=pointer] [box=24,359,216,45]
+      - link "设置" [ref=e62] [cursor=pointer] [box=24,414,216,45]:
+        - /url: settings
+    - button "快速命令" [ref=e69] [box=25,568,212,38]:
+      - generic [ref=e73] [box=199,577,26,20]: ⌘K
+  - main [ref=e74] [box=263,11,926,609]:
+    - generic [ref=e77] [box=297,35,846,925]:
+      - generic [ref=e78] [box=297,35,846,101]:
+        - generic [ref=e79] [box=301,40,292,93]:
+          - generic [ref=e80] [box=301,40,292,16]: 字幕工作台
+          - heading "创建字幕" [level=2] [ref=e83] [box=301,63,292,41]
+          - paragraph [ref=e84] [box=301,111,292,23]: 导入素材，选择交付结果，剩下的交给 FinalSub。
+        - generic [ref=e85] [box=1036,103,103,30]: 工作台已就绪
+      - generic [ref=e89] [box=297,154,846,629]:
+        - generic [ref=e90] [box=297,154,846,425]:
+          - generic "交付目标 → 导入素材 → 确认" [ref=e91] [box=325,181,791,22]:
+            - generic [ref=e92] [box=325,181,72,22]
+            - generic [ref=e96] [box=481,181,72,22]
+            - generic [ref=e100] [box=637,181,50,22]
+          - region "这次要做什么？" [ref=e103] [box=325,226,791,142]:
+            - generic [ref=e104] [box=325,226,791,58]
+            - radiogroup "这次要做什么？" [ref=e109] [box=325,294,791,74]
+            - generic [ref=e138] [box=324,367,1,1]: 交付目标
+            - combobox "交付目标" [ref=e139] [box=324,367,26,15]
+          - generic [ref=e141] [box=325,394,791,158]:
+            - generic [ref=e142] [box=325,394,791,15]
+            - heading "添加素材" [level=3] [ref=e145] [box=325,424,791,28]
+            - generic [ref=e147] [cursor=pointer] [box=344,483,752,49]
+        - generic [ref=e169] [box=297,529,846,56]:
+          - generic "先选择音视频文件。" [ref=e171] [box=330,550,683,15]
+          - button "开始处理" [ref=e172] [box=1025,540,106,35]
+        - group [ref=e176] [box=317,692,806,71]:
+          - generic "输出选项 配音、视频与格式 字幕文件" [ref=e177] [cursor=pointer] [box=317,692,806,71]:
+            - generic [ref=e181] [box=385,709,611,38]
+            - generic [ref=e184] [box=1007,715,66,25]: 字幕文件
+          - option "自动检测 (auto)" [selected] [box=0,0,0,0]
+          - option "英文 (en)" [box=0,0,0,0]
+          - option "SRT" [selected] [box=0,0,0,0]
+      - group [ref=e188] [box=321,825,799,66]:
+        - generic "保存设置 常用配置 下次一键复用。 4" [ref=e189] [cursor=pointer] [box=321,825,799,66]:
+          - generic [ref=e195] [box=373,825,671,66]:
+            - generic [ref=e196] [box=373,830,89,15]: 保存设置
+            - generic [ref=e197] [box=373,851,671,24]: 常用配置
+            - generic [ref=e198] [box=373,877,671,15]: 下次一键复用。
+          - generic [ref=e199] [box=1059,846,28,25]: "4"
+  - generic [ref=e202] [box=758,8,420,71]:
+    - button "跳过引导" [ref=e203] [box=1141,18,26,26]
+    - generic [ref=e207] [box=774,24,388,39]:
+      - generic [ref=e211] [box=819,24,225,39]:
+        - heading "三步开始" [level=2] [ref=e212] [box=819,24,225,19]
+        - paragraph [ref=e213] [box=819,44,225,19]: 选文件 → 选目标 → 开始。
+      - button "开始使用" [ref=e214] [box=1055,26,85,35]

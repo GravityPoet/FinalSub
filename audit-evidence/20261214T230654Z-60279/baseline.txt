@@ -1,0 +1,16 @@
+timestamp_utc=2026-12-14T23:06:54Z
+cwd=/workspace/FinalSub
+git_head=2fb8f32fb007b28c9304ded7f2d2b7f339c9713f
+git_branch=main
+git_status=## main...origin/main ?? audit-evidence/
+audit_evidence_symlink=no
+system=Darwin redacted-host.local 27.3.0 Darwin Kernel Version 27.3.0: Sat Nov 14 16:56:10 PST 2026; root:xnu-13432.61.2~6/RELEASE_ARM64_T8132 arm64
+arch=arm64
+macos=27.3
+node=v26.11.1
+npm=11.20.0
+rustc=rustc 1.94.0 (4a4ef493e 2026-03-02)
+cargo=cargo 1.94.0 (85eff7c80 2026-01-15)
+installed_app_binary_sha256=01352bebd9b55b350d5dc90040f6c14db7ddb4804d5a549a035749b3b2e2d549
+installed_app_version=1.0.15
+installed_app_processes= 5418     1 Tue Dec 15 04:47:28 2026     /Applications/FinalSub.app/Contents/MacOS/finalsubtauri
