@@ -1652,34 +1652,37 @@ Access to the apps the user approved earlier in this session expired after a whi
 
 - 构建安装一完成、用户还在电脑前时，就把需要授权的真机检查一次做完；授权过期后先推进不需要人的步骤（演练打包、离屏检查、发布后匿名复验），不要让发布卡在弹窗上。
 
-### 2026-12-24：临时目录里的 Cargo 依赖路径会被编译进公开程序
+### 2026-12-24：本机文件夹路径会被编译进公开程序
 
 现象：
 
 - 1.0.17 的公开更新包里带着含本机用户名的目录；用临时目录里的依赖构建的本机 1.0.17 程序里能搜到该临时目录路径 2262 处。
+- 1.0.18 打包前把依赖挪到了不含用户名的目录，检查也通过了；发布后复查公开包，主程序里仍有 227 处本机用户目录。泄露的只是文件夹路径，没有密钥或用户内容。
 
 原因：
 
-- Rust 编译会把依赖源码路径写进二进制；临时依赖目录往往含本机用户名，直接打包就会带进公开包。
+- 路径有四个来源：依赖源码（`CARGO_HOME`）、工具链自带的标准库源码（`~/.rustup`，207 处）、仓库自身，以及链接器为 C 依赖记下的目标文件路径（`target/`，20 处）。挪走 `CARGO_HOME` 只解决第一个。
+- 当时的检查只搜已知的临时目录名，没有搜用户目录本身，所以没拦住。
 
 处理：
 
-- 先把离线依赖克隆到不含用户名的固定路径（1.0.18 用 `/private/tmp/finalsub-1018/cargo-home`），打包时设 `CARGO_HOME=<该路径>`、`CARGO_NET_OFFLINE=true`。
-- `package_ok` 用 `tar -xOzf` 取出 `.app.tar.gz` 里的主程序，`LC_ALL=C grep -a claude-501` 应无命中。1.0.18 演练打包通过，本机装好的主程序检查为 0 处。
+- `scripts/run-with-finalsub-bundle-cleanup-macos.sh` 给 rustc 统一加 `--remap-path-prefix`（用户目录、仓库、`CARGO_HOME`）和 `-Cstrip=debuginfo`。本机安装和打包都从这里进，不必再为此克隆依赖目录。
+- `scripts/package-macos-self-signed-release.sh` 打完包直接从更新包里读出程序，搜到用户目录或 `CARGO_HOME` 就停。用公开的 1.0.18 更新包试过，能拦下。
 
 防复发：
 
-- 打包前确认 `CARGO_HOME` 不含用户名；打包后对更新包内的主程序做二进制字符串检查，命中就停。量体积用 `tar -tvzf`，不要解压出 `.app`。
+- 检查要搜用户目录本身，不要只搜某个已知的目录名；新加的检查先拿一个有问题的旧包试一次，确认真的会拦。
+- 绕过上面的入口、直接 `tauri build` 出来的包不能公开。量体积用 `tar -tvzf`，不要解压出 `.app`。
 
 ### 2026-12-24：临时目录里解压出的 FinalSub.app 会让装机检查失败
 
 现象：
 
-- `/private/tmp` 或 `$TMPDIR` 里留着解压出来的 `FinalSub.app` 时，装机脚本会报 `duplicate app bundles` 并失败。
+- `/private/tmp` 或 `$TMPDIR` 里留着解压出来的 `FinalSub.app` 时，装机脚本会报 `FinalSub still has duplicate app bundles on disk` 并失败。
 
 原因：
 
-- 安装入口会在临时目录里找同名应用的副本，找到就拒绝替换，避免装错。
+- 安装脚本换好应用之后，会按 Bundle ID 在 `/Applications`、仓库、`/private/tmp`、`$TMPDIR` 和备份目录里找所有 `*.app`。除了刚装好的那个还有别的，就判为失败，并自动换回原来的版本。
 
 处理：
 
@@ -1689,7 +1692,7 @@ Access to the apps the user approved earlier in this session expired after a whi
 
 防复发：
 
-- 装机和演练打包都只用不解压的方式检查体积；上次量体积留下的解压副本要先清出 `FinalSub*.app` 名字。
+- 量体积一律不解压；装机前先看 `/private/tmp` 和 `$TMPDIR` 里有没有 `FinalSub*.app`，有就先改名。
 
 ### 2026-12-24：README 等公开发布之后再推
 

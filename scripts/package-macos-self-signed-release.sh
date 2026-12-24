@@ -161,6 +161,17 @@ ditto --norsrc --noextattr "$REPO_ROOT/docs/macos-self-signed-install.md" "$INST
 ditto --norsrc --noextattr "$REPO_ROOT/docs/releases/$TAG.md" "$NOTES_PATH"
 bash "$REPO_ROOT/scripts/verify-macos-self-signed-package.sh" "$ARTIFACT_PATH"
 bash "$REPO_ROOT/scripts/verify-macos-self-signed-updater.sh" "$UPDATER_PATH" "$UPDATER_SIGNATURE_PATH"
+# Read the binaries from the archive without unpacking a second FinalSub.app.
+LOCAL_PATHS="$(
+  tar -xzOf "$UPDATER_PATH" FinalSub.app/Contents/MacOS \
+    | { LC_ALL=C grep -aoF -e "$HOME/" -e "${CARGO_HOME:-$HOME/.cargo}/" || true; } \
+    | sort | uniq -c
+)"
+if [ -n "$LOCAL_PATHS" ]; then
+  echo "Release binaries still contain folder paths from this Mac:" >&2
+  printf '%s\n' "$LOCAL_PATHS" >&2
+  exit 1
+fi
 
 (
   cd "$OUTPUT_DIR"

@@ -31,6 +31,21 @@ trap 'exit 143' TERM
 
 cd "$REPO_ROOT"
 bash "$CLEANUP_SCRIPT"
+
+# rustc writes source paths into the program and the linker adds object file
+# paths, so a public build would carry this Mac's user name. Local installs and
+# release packages both build through this script and share target/, so the
+# flags belong here. When several prefixes match, rustc uses the last one.
+RUST_FLAGS="-Cstrip=debuginfo"
+for mapping in \
+  "$HOME=/home" \
+  "$REPO_ROOT=/finalsub" \
+  "${CARGO_HOME:-$HOME/.cargo}=/cargo"
+do
+  RUST_FLAGS="$RUST_FLAGS$(printf '\037')--remap-path-prefix=$mapping"
+done
+export CARGO_ENCODED_RUSTFLAGS="$RUST_FLAGS"
+
 for npm_script in "$@"; do
   npm run "$npm_script"
 done
