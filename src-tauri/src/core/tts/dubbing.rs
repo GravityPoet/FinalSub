@@ -13,7 +13,7 @@ use crate::error::{FinalSubError, Result};
 
 use super::bilingual::{self, BilingualDubbing, SpokenHalf};
 use super::casting::DubbingSpeaker;
-use super::models::{find_spec, TtsModelFamily};
+use super::models::find_spec;
 use super::openai_realtime::is_realtime_model;
 use super::providers::{find_provider, TtsProviderProfile, TtsProviderProtocol};
 
@@ -1160,7 +1160,8 @@ fn engine_alignment_capabilities(
 ) -> Result<EngineAlignmentCapabilities> {
     match engine {
         DubbingEngineSelection::Local { model_id } => {
-            let supports_speed = find_spec(model_id)?.family != TtsModelFamily::Zipvoice;
+            // 克隆模型不能边念边调快，超时的句子念完再变速
+            let supports_speed = !find_spec(model_id)?.clone_only;
             Ok(EngineAlignmentCapabilities {
                 can_precontrol: supports_speed,
                 can_resynthesize: supports_speed,
@@ -1373,7 +1374,8 @@ async fn wait_cancelled(cancelled: Arc<AtomicBool>) {
     }
 }
 
-async fn apply_atempo(
+/// 把念好的声音变快或变慢，音高不变；返回新的时长。
+pub(crate) async fn apply_atempo(
     ffmpeg_path: &Path,
     wav_path: &Path,
     factor: f32,
@@ -1922,7 +1924,7 @@ mod tests {
     }
 
     #[test]
-    fn engine_capabilities_prevent_zipvoice_resynthesis_and_cloud_rebilling() {
+    fn engine_capabilities_prevent_clone_resynthesis_and_cloud_rebilling() {
         let kokoro = engine_alignment_capabilities(
             Path::new("/tmp"),
             &DubbingEngineSelection::Local {
@@ -1937,15 +1939,17 @@ mod tests {
             (0.3, 3.0)
         );
 
-        let zipvoice = engine_alignment_capabilities(
-            Path::new("/tmp"),
-            &DubbingEngineSelection::Local {
-                model_id: "zipvoice-distill-zh-en".into(),
-            },
-        )
-        .unwrap();
-        assert!(!zipvoice.can_precontrol);
-        assert!(!zipvoice.can_resynthesize);
+        for model_id in ["zipvoice-distill-zh-en", "voxcpm2-mlx"] {
+            let clone = engine_alignment_capabilities(
+                Path::new("/tmp"),
+                &DubbingEngineSelection::Local {
+                    model_id: model_id.into(),
+                },
+            )
+            .unwrap();
+            assert!(!clone.can_precontrol);
+            assert!(!clone.can_resynthesize);
+        }
         assert!(!protocol_supports_alignment_precontrol(
             TtsProviderProtocol::Elevenlabs
         ));

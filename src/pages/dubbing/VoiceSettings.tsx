@@ -12,7 +12,10 @@ import { modelDisplayName, voiceDisplayName } from "../../lib/modelNames";
 import { openDialog, type DubbingSession, type SpokenHalf, type TtsModelInfo, type TtsVoice } from "../../lib/tauri";
 import { baseName } from "../../lib/files";
 import { FoldSection } from "./FoldSection";
-import { fitLanguage, fluency, pickSource, readyCloneModel, type ResolvedVoice, type VoiceCatalog, type VoiceChoice } from "./voice";
+import {
+  canSpeakTogether, cloneModelFor, fitLanguage, fluency, needsTranscript, pickCloneModel, pickSource, readyCloneModels,
+  type ResolvedVoice, type VoiceCatalog, type VoiceChoice,
+} from "./voice";
 
 /** 声音多的模型按语言分组，不用在上百个名字里翻。 */
 export function VoiceOptions({ voices }: { voices: TtsVoice[] }) {
@@ -52,7 +55,9 @@ export function LanguageNotice({ model, voice, language }: { model: TtsModelInfo
     </p>
   ) : (
     <Notice tone="warning">
-      {t("dubbing.cannotSpeak", { model: modelDisplayName(model, locale), known: model.languages.map(name).join(AND[locale]), language: name(language) })}
+      {model.languages.length > 3
+        ? t("dubbing.cannotSpeakThis", { model: modelDisplayName(model, locale), language: name(language) })
+        : t("dubbing.cannotSpeak", { model: modelDisplayName(model, locale), known: model.languages.map(name).join(AND[locale]), language: name(language) })}
     </Notice>
   );
 }
@@ -99,10 +104,12 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, language, b
   const { models, providers, profiles } = catalog;
   const { model, provider, profile, problem } = resolved;
   const speaking = models.filter((item) => item.status === "ready" && !item.clone_only);
-  const cloneModel = readyCloneModel(models);
+  const cloneModels = readyCloneModels(models);
+  const cloneModel = cloneModelFor(models, choice.cloneModel);
   const usable = speaking.length > 0 || Boolean(cloneModel) || providers.length > 0;
   const set = (patch: Partial<VoiceChoice>) => onChange({ ...choice, ...patch });
   const reference = !profile && model?.clone_only;
+  const together = model && canSpeakTogether(model);
   const spoken = !profile && model && !model.clone_only ? model.voices.find((voice) => voice.id === choice.voice) : undefined;
   const summary = [
     profile?.name ?? (model ? modelDisplayName(model, locale) : provider?.name),
@@ -155,10 +162,18 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, language, b
           </Select>
         </Field>
 
-        {problem && choice.source && problem !== "dubbing.cloneReferenceRequired" && (
+        {problem && choice.source && !reference && (
           <Notice tone="warning" action={<Button size="sm" onClick={() => navigate(problem === "dubbing.cloneEngineUnavailable" ? "/models?show=tts" : "/voices")}>{t("dubbing.goFix")}</Button>}>
             {t(problem)}
           </Notice>
+        )}
+
+        {model?.clone_only && cloneModels.length > 1 && (
+          <Field label={t("dubbing.cloneModel")} htmlFor="dubbing-clone-model">
+            <Select id="dubbing-clone-model" value={model.id} onChange={(event) => onChange(pickCloneModel(choice, event.target.value))}>
+              {cloneModels.map((item) => <option key={item.id} value={item.id}>{modelDisplayName(item, locale)}</option>)}
+            </Select>
+          </Field>
         )}
 
         {!profile && model && !model.clone_only && (
@@ -179,19 +194,20 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, language, b
 
         {reference && (
           <>
-            <Field label={t("dubbing.referenceLabel")} hint={t("dubbing.referenceAudio")}>
+            <Field
+              label={t("dubbing.referenceLabel")}
+              hint={<>{t("dubbing.referenceAudio")} <button type="button" className="text-link" onClick={() => navigate("/voices?show=new")}>{t("dubbing.createSavedVoice")}</button></>}
+            >
               <Button onClick={() => void chooseReference()} className="justify-start! overflow-hidden">
                 <FolderOpen size={15} className="flex-none" />
                 <span className="truncate">{choice.referenceAudio ? baseName(choice.referenceAudio) : t("dubbing.chooseReference")}</span>
               </Button>
             </Field>
-            <Field
-              label={t("dubbing.referenceTextLabel")}
-              htmlFor="dubbing-reference-text"
-              hint={<>{t("dubbing.referenceText")} <button type="button" className="text-link" onClick={() => navigate("/voices?show=new")}>{t("dubbing.createSavedVoice")}</button></>}
-            >
-              <Textarea id="dubbing-reference-text" value={choice.referenceText} onChange={(event) => set({ referenceText: event.target.value })} rows={3} />
-            </Field>
+            {needsTranscript(model) && (
+              <Field label={t("dubbing.referenceTextLabel")} htmlFor="dubbing-reference-text" hint={t("dubbing.referenceText")}>
+                <Textarea id="dubbing-reference-text" value={choice.referenceText} onChange={(event) => set({ referenceText: event.target.value })} rows={3} />
+              </Field>
+            )}
           </>
         )}
 
@@ -214,7 +230,7 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, language, b
 
       <FoldSection
         title={t("dubbing.paceTitle")}
-        summary={[`${choice.speed.toFixed(2)}×`, model && `${t("dubbing.localConcurrency")} ${t("dubbing.lines", { count: choice.concurrency })}`].filter(Boolean).join(" · ")}
+        summary={[`${choice.speed.toFixed(2)}×`, together && `${t("dubbing.localConcurrency")} ${t("dubbing.lines", { count: choice.concurrency })}`].filter(Boolean).join(" · ")}
         disabled={disabled}
       >
         <Field label={t("dubbing.globalSpeed")} htmlFor="dubbing-speed" action={<span className="text-[12.5px] tabular-nums text-text-secondary">{choice.speed.toFixed(2)}×</span>}>
@@ -231,7 +247,7 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, language, b
           />
         </Field>
 
-        {model && (
+        {together && (
           <Field label={t("dubbing.localConcurrency")} hint={t("dubbing.localConcurrencyHint")}>
             <Segmented
               label={t("dubbing.localConcurrency")}

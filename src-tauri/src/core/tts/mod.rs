@@ -43,7 +43,6 @@ pub use voice_profiles::{
 pub use worker::maybe_run_tts_worker;
 pub(crate) use worker::TtsWorkerManager;
 
-pub(crate) use dubbing::synthesis_speed_for_alignment;
 pub use dubbing::{
     accept_dubbing_overflow, complete_dubbing_cue, create_dubbing_session, delete_dubbing_session,
     export_dubbing_audio, export_dubbing_subtitle, fail_dubbing_cue, get_dubbing_session,
@@ -53,4 +52,5 @@ pub use dubbing::{
     DubbingRunConfig, DubbingSession, DubbingSessionSummary, DubbingSubtitleWriteResult,
     DubbingSynthesizeCueRequest, PreparedDubbingCue, UpdateDubbingCueRequest,
 };
+pub(crate) use dubbing::{apply_atempo, synthesis_speed_for_alignment};
 pub(crate) use models::resolve_ready_model;

@@ -14,7 +14,11 @@ const SUMMARIES: Record<TtsModelFamily, TranslationKey> = {
   kokoro: "models.ttsBestKokoro",
   vits: "models.ttsBestVits",
   zipvoice: "models.ttsBestZipvoice",
+  voxcpm: "models.ttsBestVoxcpm",
 };
+
+/** VoxCPM2 是用户自己准备的：找到了才列出来，这里不下载也不删除 */
+const isBorrowed = (model: TtsModelInfo) => model.family === "voxcpm";
 
 export function LocalTtsModels({ local }: { local: LocalModels }) {
   const { t } = useI18n();
@@ -23,7 +27,7 @@ export function LocalTtsModels({ local }: { local: LocalModels }) {
       title={t("models.localTts")}
       local={local}
       models={local.tts}
-      isInstalled={(model) => model.status === "ready"}
+      isInstalled={(model) => model.status === "ready" || isBorrowed(model)}
       firstPick={t("models.firstTts")}
       places={local.layout ? [local.layout.tts_models.path] : []}
       helpers={<SpeakerModelRow onError={local.report} />}
@@ -31,7 +35,7 @@ export function LocalTtsModels({ local }: { local: LocalModels }) {
         <ModelRow
           key={model.id}
           name={model.name}
-          summary={SUMMARIES[model.family] ? t(SUMMARIES[model.family], { count: model.voices.length }) : model.description}
+          summary={SUMMARIES[model.family] ? t(SUMMARIES[model.family], { count: model.voices.length, languages: model.languages.length }) : model.description}
           sizeMb={model.size_mb}
           tag={installed && model.location === "external" ? <Badge>{t("models.ttsExternal")}</Badge> : undefined}
           installed={installed}
@@ -39,12 +43,12 @@ export function LocalTtsModels({ local }: { local: LocalModels }) {
           download={local.downloads[model.id]}
           onDownload={() => void local.download(model.id)}
           onCancel={() => void local.cancel(model.id)}
-          menu={installed
-            ? model.location === "external"
-              ? [{ label: t("models.ttsForget"), detail: t("models.ttsForgetHint"), icon: <Unlink size={14} />, action: () => void local.forgetFolder(model) }]
-              : [{ label: t("models.deleteAction"), icon: <Trash2 size={14} />, tone: "danger", action: askRemove }]
+          menu={installed && model.location !== "external"
+            ? [{ label: t("models.deleteAction"), icon: <Trash2 size={14} />, tone: "danger", action: askRemove }]
             : [
-              { label: t("models.ttsUseExisting"), icon: <FolderInput size={14} />, action: () => void local.useFolder(model) },
+              ...(!installed ? [{ label: t("models.ttsUseExisting"), icon: <FolderInput size={14} />, action: () => void local.useFolder(model) }] : []),
+              // 自动找到的文件夹“不再使用”也没用，下次扫描还会找到
+              ...(installed && model.registered ? [{ label: t("models.ttsForget"), detail: t("models.ttsForgetHint"), icon: <Unlink size={14} />, action: () => void local.forgetFolder(model) }] : []),
               { label: t("models.ttsOfficialSource"), icon: <ExternalLink size={14} />, action: () => void openUrl(model.download_url) },
             ]}
         >
@@ -52,7 +56,9 @@ export function LocalTtsModels({ local }: { local: LocalModels }) {
             <p className="select-text break-all font-mono text-xs leading-5 text-text-tertiary">{model.path}</p>
           )}
           {model.status === "incomplete" && model.missing_files.length > 0 && (
-            <p className="text-[12.5px] leading-[18px] text-warning">{t("models.ttsMissing", { files: model.missing_files.slice(0, 4).join("、") })}</p>
+            <p className="text-[12.5px] leading-[18px] text-warning">
+              {model.missing_files[0] === "mlx-audio" ? t("models.ttsNeedsRuntime") : t("models.ttsMissing", { files: model.missing_files.slice(0, 4).join("、") })}
+            </p>
           )}
         </ModelRow>
       )}

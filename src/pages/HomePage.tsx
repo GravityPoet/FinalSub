@@ -51,6 +51,7 @@ import {
   listTaskRecipes,
   listTtsModels,
   listTtsProviders,
+  listVoiceProfiles,
   listen,
   listenDragDrop,
   openDialog,
@@ -66,17 +67,19 @@ import {
   type SubtitleStyle,
   type SubtitleStylePreset,
   type TaskRecipe,
+  type TaskRecipePipelineSnapshot,
   type TaskRecipeSnapshot,
   type TranslationContentMode,
   type TtsModelInfo,
   type TtsProviderProfile,
   type UpdateInfo,
   type VideoMetadata,
+  type VoiceProfile,
 } from "../lib/tauri";
 import { checkTranslationService, providerDisplayName, type TranslationServiceStatus } from "../lib/translationProviders";
 import { SpeakerSwitch } from "./dubbing/SpeakerSwitch";
 import { LanguageNotice, VoiceOptions } from "./dubbing/VoiceSettings";
-import { fluency, voiceFor } from "./dubbing/voice";
+import { NO_VOICE, canSpeakTogether, cloneModelFor, fluency, resolveVoice, voiceFor } from "./dubbing/voice";
 import { RecipeMenu, type BuiltInRecipe } from "./home/RecipeMenu";
 
 /** 右侧检查器显示哪条轨道的设置 */
@@ -206,6 +209,7 @@ export default function HomePage() {
   const [models, setModels] = useState<AsrModelInfo[]>([]);
   const [ttsModels, setTtsModels] = useState<TtsModelInfo[]>([]);
   const [ttsProviders, setTtsProviders] = useState<TtsProviderProfile[]>([]);
+  const [voiceProfiles, setVoiceProfiles] = useState<VoiceProfile[]>([]);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [pairedSubtitlePaths, setPairedSubtitlePaths] = useState<string[]>([]);
   const [manualSubtitlePairs, setManualSubtitlePairs] = useState<Record<string, string>>({});
@@ -256,7 +260,8 @@ export default function HomePage() {
   const [enableDubbing, setEnableDubbing] = useState(false);
   const [enableCompose, setEnableCompose] = useState(false);
   const [dubbingReview, setDubbingReview] = useState(false);
-  const [dubbingEngine, setDubbingEngine] = useState<"local" | "cloud">("local");
+  // voice 是“我的音色”里的一个，这时下面的 id 是音色的 id
+  const [dubbingEngine, setDubbingEngine] = useState<TaskRecipePipelineSnapshot["dubbing_engine"]>("local");
   const [dubbingTargetId, setDubbingTargetId] = useState("");
   // 挑好的音色，以及当时是为哪种语言挑的；空着就是自动
   const [pickedVoice, setPickedVoice] = useState(AUTO_VOICE);
@@ -443,6 +448,26 @@ export default function HomePage() {
     [],
   );
 
+  /** 还没挑过时先选好一个能直接用的声音 */
+  const preselectVoice = (models: TtsModelInfo[], providers: TtsProviderProfile[], profiles: VoiceProfile[]) => {
+    const local = models.find((model) => model.status === "ready" && !model.clone_only);
+    const cloud = providers.find((provider) => provider.text_upload_consent);
+    const own = cloneModelFor(models) && profiles.find((profile) => profile.engine === "zipvoice");
+    if (local) {
+      setDubbingEngine("local");
+      setDubbingTargetId(local.id);
+      setPickedVoice(AUTO_VOICE);
+    } else if (cloud) {
+      setDubbingEngine("cloud");
+      setDubbingTargetId(cloud.id);
+      setPickedVoice({ id: cloud.voice, language: "" });
+    } else if (own) {
+      setDubbingEngine("voice");
+      setDubbingTargetId(own.id);
+      setPickedVoice(AUTO_VOICE);
+    }
+  };
+
   const loadWorkspace = useCallback(async () => {
     setBootstrapState("loading");
     const settingsPromise = getSettings();
@@ -457,10 +482,14 @@ export default function HomePage() {
         console.error("Failed to check for updates:", updateError);
       });
     try {
-      const [loadedModels, loadedTtsModels, loadedTtsProviders, settings, loadedRecipes, loadedStylePresets] = await Promise.all([
+      const [loadedModels, loadedTtsModels, loadedTtsProviders, loadedVoices, settings, loadedRecipes, loadedStylePresets] = await Promise.all([
         listAsrModels(),
         listTtsModels(),
         listTtsProviders(),
+        listVoiceProfiles().catch((reason) => {
+          console.error("Failed to load voices:", reason);
+          return [];
+        }),
         settingsPromise,
         listTaskRecipes().catch((reason) => {
           console.error("Failed to load task recipes:", reason);
@@ -499,6 +528,7 @@ export default function HomePage() {
       setModels(loadedModels);
       setTtsModels(loadedTtsModels);
       setTtsProviders(loadedTtsProviders);
+      setVoiceProfiles(loadedVoices);
       setRecipes(loadedRecipes);
       setSubtitleStylePresets(loadedStylePresets);
       setEngineId(nextEngineId);
@@ -525,19 +555,7 @@ export default function HomePage() {
         ? defaultOutputFormatForTranslation(readTranslationContentDefault(), settings.subtitle_output_format)
         : "srt";
       setSelectedOutputFormats([configuredOutputFormat]);
-      const readyLocalTts = loadedTtsModels.find(
-        (model) => model.status === "ready" && !model.clone_only,
-      );
-      const readyCloudTts = loadedTtsProviders.find((provider) => provider.text_upload_consent);
-      if (readyLocalTts) {
-        setDubbingEngine("local");
-        setDubbingTargetId(readyLocalTts.id);
-        setPickedVoice(AUTO_VOICE);
-      } else if (readyCloudTts) {
-        setDubbingEngine("cloud");
-        setDubbingTargetId(readyCloudTts.id);
-        setPickedVoice({ id: readyCloudTts.voice, language: "" });
-      }
+      preselectVoice(loadedTtsModels, loadedTtsProviders, loadedVoices);
       setBootstrapState("ready");
     } catch (workspaceError) {
       console.error("Failed to initialize workspace:", workspaceError);
@@ -552,10 +570,11 @@ export default function HomePage() {
 
   // 去模型页下载、去翻译页填密钥再回来，这里要看到最新状态；已经选好的参数不动。
   const refreshResources = async () => {
-    const [nextModels, nextTtsModels, nextTtsProviders, nextPresets] = await Promise.all([
+    const [nextModels, nextTtsModels, nextTtsProviders, nextVoices, nextPresets] = await Promise.all([
       listAsrModels(),
       listTtsModels(),
       listTtsProviders(),
+      listVoiceProfiles(),
       listSubtitleStylePresets(),
     ]);
     const usable = (list: AsrModelInfo[]) => list.filter((model) => model.status === "downloaded");
@@ -566,22 +585,11 @@ export default function HomePage() {
         setModelId(ready.id);
       }
     }
-    if (!dubbingTargetId) {
-      const localVoice = nextTtsModels.find((model) => model.status === "ready" && !model.clone_only);
-      const cloudVoice = nextTtsProviders.find((provider) => provider.text_upload_consent);
-      if (localVoice) {
-        setDubbingEngine("local");
-        setDubbingTargetId(localVoice.id);
-        setPickedVoice(AUTO_VOICE);
-      } else if (cloudVoice) {
-        setDubbingEngine("cloud");
-        setDubbingTargetId(cloudVoice.id);
-        setPickedVoice({ id: cloudVoice.voice, language: "" });
-      }
-    }
+    if (!dubbingTargetId) preselectVoice(nextTtsModels, nextTtsProviders, nextVoices);
     setModels(nextModels);
     setTtsModels(nextTtsModels);
     setTtsProviders(nextTtsProviders);
+    setVoiceProfiles(nextVoices);
     setSubtitleStylePresets(nextPresets);
   };
   const refreshRef = useRef(refreshResources);
@@ -725,12 +733,18 @@ export default function HomePage() {
   const readyTtsModels = ttsModels.filter((model) => model.status === "ready" && !model.clone_only);
   const selectedTtsModel = ttsModels.find((model) => model.id === dubbingTargetId);
   const selectedTtsProvider = ttsProviders.find((provider) => provider.id === dubbingTargetId);
-  const localTts = dubbingEngine === "local" ? selectedTtsModel : undefined;
+  // 用“我的音色”时，由它决定用哪个模型或服务、照哪段录音念
+  const ownVoice = dubbingEngine === "voice"
+    ? resolveVoice({ ...NO_VOICE, source: `voice:${dubbingTargetId}` }, { models: ttsModels, providers: ttsProviders, profiles: voiceProfiles })
+    : null;
+  const localTts = ownVoice ? ownVoice.model ?? undefined : dubbingEngine === "local" ? selectedTtsModel : undefined;
   // 没有译文就念原文。专门为这种语言挑的音色原样用，其余的要会说才用
   const spokenLanguage = taskType === "generate-only" ? sourceLanguage : targetLanguage;
-  const dubbingVoice = localTts && !(pickedVoice.id && pickedVoice.language === spokenLanguage)
-    ? voiceFor(localTts, spokenLanguage, pickedVoice.id)
-    : pickedVoice.id;
+  const dubbingVoice = ownVoice
+    ? ownVoice.voice
+    : localTts && !(pickedVoice.id && pickedVoice.language === spokenLanguage)
+      ? voiceFor(localTts, spokenLanguage, pickedVoice.id)
+      : pickedVoice.id;
   // 要有原声可听、有别的声音可挑，才能按人配音
   const canDubBySpeaker = taskType !== "translate-only" && (localTts?.voices.length ?? 0) > 1;
   const bySpeaker = canDubBySpeaker && dubbingBySpeaker;
@@ -766,9 +780,11 @@ export default function HomePage() {
     setComposeStyle({ ...composeStyle, alignment: rowStart + horizontalColumn - 1 });
   };
   const dubbingReady = !enableDubbing || (
-    dubbingEngine === "local"
-      ? Boolean(selectedTtsModel?.status === "ready" && !selectedTtsModel.clone_only)
-      : Boolean(selectedTtsProvider?.text_upload_consent)
+    ownVoice
+      ? !ownVoice.problem && (ownVoice.provider?.text_upload_consent ?? true)
+      : dubbingEngine === "local"
+        ? Boolean(selectedTtsModel?.status === "ready" && !selectedTtsModel.clone_only)
+        : Boolean(selectedTtsProvider?.text_upload_consent)
   );
   const subtitlePairing = pairMediaWithSubtitles(
     selectedInputKind === "media" ? selectedPaths : [],
@@ -1014,6 +1030,7 @@ export default function HomePage() {
   };
 
   const submitTasks = async () => {
+    const voiceEngine = ownVoice?.engine;
     const requests = selectedPaths.map((mediaPath, index) => {
       const resolvedOutputName = outputName.trim()
         ? outputName.trim().split("{index}").join(String(index + 1).padStart(2, "0"))
@@ -1043,11 +1060,13 @@ export default function HomePage() {
           subtitle_review: reviewRequired,
           dubbing_review: enableDubbing && dubbingReview,
           dubbing: enableDubbing ? {
-            engine: dubbingEngine,
-            model_or_provider_id: dubbingTargetId,
+            engine: voiceEngine?.kind ?? (dubbingEngine === "cloud" ? "cloud" : "local"),
+            model_or_provider_id: voiceEngine ? (voiceEngine.kind === "local" ? voiceEngine.model_id : voiceEngine.provider_id) : dubbingTargetId,
             voice: dubbingVoice,
+            reference_audio_path: ownVoice?.referenceAudio || undefined,
+            reference_text: ownVoice?.referenceText || undefined,
             global_speed: dubbingSpeed,
-            local_concurrency: dubbingConcurrency,
+            local_concurrency: localTts && !canSpeakTogether(localTts) ? 1 : dubbingConcurrency,
             by_speaker: bySpeaker,
             people: knownPeople,
           } : undefined,
@@ -1208,7 +1227,7 @@ export default function HomePage() {
       dubbing_review: enableDubbing && dubbingReview,
       dubbing_engine: dubbingEngine,
       dubbing_model_or_provider_id: dubbingTargetId,
-      dubbing_voice: dubbingVoice,
+      dubbing_voice: ownVoice ? "" : dubbingVoice,
       dubbing_speed: dubbingSpeed,
       local_concurrency: dubbingConcurrency,
       dubbing_by_speaker: bySpeaker,
@@ -1296,11 +1315,17 @@ export default function HomePage() {
         (provider) => provider.id === recipePipeline.dubbing_model_or_provider_id
           && provider.text_upload_consent,
       );
+      const exactOwn = recipePipeline.dubbing_engine === "voice"
+        && voiceProfiles.find((profile) => profile.id === recipePipeline.dubbing_model_or_provider_id);
       const fallbackLocal = readyTtsModels[0];
       const fallbackCloud = ttsProviders.find((provider) => provider.text_upload_consent);
       if (recipePipeline.enable_dubbing) {
         const language = nextTaskType === "generate-only" ? snapshot.source_language : snapshot.target_language;
-        if (recipePipeline.dubbing_engine === "local" && (exactLocal || fallbackLocal)) {
+        if (exactOwn) {
+          setDubbingEngine("voice");
+          setDubbingTargetId(exactOwn.id);
+          setPickedVoice(AUTO_VOICE);
+        } else if (recipePipeline.dubbing_engine !== "cloud" && (exactLocal || fallbackLocal)) {
           const selected = exactLocal ?? fallbackLocal!;
           setDubbingEngine("local");
           setDubbingTargetId(selected.id);
@@ -1405,6 +1430,8 @@ export default function HomePage() {
     return option ? t(option.labelKey) : value;
   };
 
+  /** 音色自己出了问题：找不到、没训练好；缺模型不算 */
+  const brokenVoice = ownVoice?.problem && ownVoice.problem !== "dubbing.cloneEngineUnavailable";
   /** 挡住开工的那一件事：在哪条轨道、怎么说、怎么修。一次只说一件。 */
   const modelChecking = taskNeedsAsr && engineId === "parakeet-mlx" && activeModel?.status === "downloaded" && !parakeetRuntime;
   const blocker: { panel: Panel; short: string; detail: string; fix?: { label: string; run: () => void } } | null =
@@ -1445,9 +1472,11 @@ export default function HomePage() {
             : !dubbingReady
               ? {
                   panel: "dub",
-                  short: t("home.blockTts"),
-                  detail: pipelinePrerequisiteHint,
-                  fix: { label: t("home.downloadModel"), run: () => navigate("/models?show=tts") },
+                  short: t(brokenVoice ? "home.blockVoice" : "home.blockTts"),
+                  detail: ownVoice?.problem ? t(ownVoice.problem) : pipelinePrerequisiteHint,
+                  fix: brokenVoice
+                    ? { label: t("dubbing.goFix"), run: () => navigate("/voices") }
+                    : { label: t("home.downloadModel"), run: () => navigate("/models?show=tts") },
                 }
               : !timedSubtitleReady
                 ? {
@@ -1537,9 +1566,9 @@ export default function HomePage() {
         : "home.bilingualSourceFirst",
   );
   const localVoice = localTts?.voices.find((voice) => voice.id === dubbingVoice);
-  const voiceLabel = localVoice ? voiceDisplayName(localVoice, locale) : dubbingVoice;
+  const voiceLabel = ownVoice ? "" : localVoice ? voiceDisplayName(localVoice, locale) : dubbingVoice;
   const dubSummary = [
-    (dubbingEngine === "local" ? selectedTtsModel && modelDisplayName(selectedTtsModel, locale) : selectedTtsProvider?.name) ?? t("home.dubbingNoEngine"),
+    (ownVoice ? ownVoice.profile?.name : dubbingEngine === "local" ? selectedTtsModel && modelDisplayName(selectedTtsModel, locale) : selectedTtsProvider?.name) ?? t("home.dubbingNoEngine"),
     voiceLabel,
     bySpeaker && (knownPeople ? t("home.dubbingBySpeakerCount", { count: knownPeople }) : t("home.dubbingBySpeakerShort")),
     `${dubbingSpeed}×`,
@@ -1925,13 +1954,13 @@ export default function HomePage() {
       </section>
     ) : (
       <section className="inspector-section">
-        <Field label={t("home.dubbingEngine")} htmlFor="pipeline-tts-target">
+        <Field label={t("dubbing.source")} htmlFor="pipeline-tts-target">
           <Select
             id="pipeline-tts-target"
             value={dubbingTargetId ? `${dubbingEngine}:${dubbingTargetId}` : ""}
             onChange={(event) => {
               const separator = event.target.value.indexOf(":");
-              const kind = event.target.value.slice(0, separator) as "local" | "cloud";
+              const kind = event.target.value.slice(0, separator) as typeof dubbingEngine;
               const id = event.target.value.slice(separator + 1);
               setDubbingEngine(kind);
               setDubbingTargetId(id);
@@ -1940,6 +1969,18 @@ export default function HomePage() {
             }}
           >
             {!dubbingTargetId && <option value="">{t("home.dubbingNoEngine")}</option>}
+            {voiceProfiles.length > 0 && (
+              <optgroup label={t("nav.voices")}>
+                {voiceProfiles.map((profile) => {
+                  const service = ttsProviders.find((provider) => provider.id === profile.provider_id);
+                  return (
+                    <option key={profile.id} value={`voice:${profile.id}`}>
+                      {[profile.name, service?.name, service && !service.text_upload_consent && t("home.dubbingNeedsConsent")].filter(Boolean).join(" · ")}
+                    </option>
+                  );
+                })}
+              </optgroup>
+            )}
             <optgroup label={t("home.dubbingLocalModels")}>
               {readyTtsModels.map((model) => <option key={model.id} value={`local:${model.id}`}>{modelDisplayName(model, locale)}</option>)}
             </optgroup>
@@ -1948,16 +1989,18 @@ export default function HomePage() {
             </optgroup>
           </Select>
         </Field>
-        <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-2.5">
-          <Field label={t("home.dubbingVoice")} htmlFor="pipeline-tts-voice">
-            {dubbingEngine === "local" && selectedTtsModel?.voices.length ? (
-              <Select id="pipeline-tts-voice" value={dubbingVoice} onChange={(event) => setPickedVoice({ id: event.target.value, language: spokenLanguage })}>
-                <VoiceOptions voices={selectedTtsModel.voices} />
-              </Select>
-            ) : (
-              <Input id="pipeline-tts-voice" value={dubbingVoice} onChange={(event) => setPickedVoice({ id: event.target.value, language: spokenLanguage })} placeholder={t("home.dubbingVoicePlaceholder")} />
-            )}
-          </Field>
+        <div className={ownVoice ? undefined : "grid grid-cols-[minmax(0,1fr)_6rem] gap-2.5"}>
+          {!ownVoice && (
+            <Field label={t("home.dubbingVoice")} htmlFor="pipeline-tts-voice">
+              {dubbingEngine === "local" && selectedTtsModel?.voices.length ? (
+                <Select id="pipeline-tts-voice" value={dubbingVoice} onChange={(event) => setPickedVoice({ id: event.target.value, language: spokenLanguage })}>
+                  <VoiceOptions voices={selectedTtsModel.voices} />
+                </Select>
+              ) : (
+                <Input id="pipeline-tts-voice" value={dubbingVoice} onChange={(event) => setPickedVoice({ id: event.target.value, language: spokenLanguage })} placeholder={t("home.dubbingVoicePlaceholder")} />
+              )}
+            </Field>
+          )}
           <Field label={t("home.dubbingSpeed")} htmlFor="pipeline-tts-speed">
             <Select id="pipeline-tts-speed" value={String(dubbingSpeed)} onChange={(event) => setDubbingSpeed(Number(event.target.value))}>
               {[...new Set([0.85, 1, 1.15, 1.3, dubbingSpeed])].sort((a, b) => a - b).map((speed) => <option key={speed} value={String(speed)}>{speed.toFixed(2)}×</option>)}
@@ -1966,7 +2009,7 @@ export default function HomePage() {
         </div>
         {localTts && <LanguageNotice model={localTts} voice={dubbingVoice} language={spokenLanguage} />}
         {canDubBySpeaker && <SpeakerSwitch checked={dubbingBySpeaker} onChange={setDubbingBySpeaker} people={dubbingPeople} onPeople={setDubbingPeople} active={active} />}
-        {dubbingEngine === "local" && (
+        {localTts && canSpeakTogether(localTts) && (
           <Field label={t("dubbing.localConcurrency")} hint={t("dubbing.localConcurrencyHint")}>
             <Segmented
               label={t("dubbing.localConcurrency")}

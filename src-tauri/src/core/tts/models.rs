@@ -6,6 +6,10 @@ use crate::error::{FinalSubError, Result};
 
 const REGISTRY_VERSION: u32 = 1;
 const MAX_SCAN_DEPTH: usize = 3;
+/// mlx-audio 只在 Apple 芯片的 Mac 上能用
+const VOXCPM_SUPPORTED: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+/// 界面靠这个名字说明缺的是运行环境，不是模型文件
+const VOXCPM_RUNTIME: &str = "mlx-audio";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -13,6 +17,8 @@ pub enum TtsModelFamily {
     Kokoro,
     Vits,
     Zipvoice,
+    /// 用户自己准备的 VoxCPM2（MLX 版）：FinalSub 只借来用，不下载也不删除
+    Voxcpm,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +100,8 @@ pub struct TtsModelInfo {
     pub status: TtsModelStatus,
     pub path: Option<String>,
     pub location: Option<TtsModelLocation>,
+    /// 用户亲手选的文件夹；自动找到的为假
+    pub registered: bool,
     pub missing_files: Vec<String>,
 }
 
@@ -101,6 +109,8 @@ pub struct TtsModelInfo {
 pub(crate) struct ReadyTtsModel {
     pub spec: TtsModelSpec,
     pub path: PathBuf,
+    /// 运行 VoxCPM2 的 Python；其他模型由 FinalSub 自己运行，用不到
+    pub runtime: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -299,6 +309,35 @@ pub(crate) fn catalog() -> Vec<TtsModelSpec> {
             voices: aishell3_voices(),
         },
         TtsModelSpec {
+            // 不能叫 voxcpm2-8bit：受管目录里同名的文件夹可能正是用户自己的模型
+            id: "voxcpm2-mlx",
+            family: TtsModelFamily::Voxcpm,
+            name: "VoxCPM2 声音克隆",
+            description: "本地声音克隆，会说 30 种语言；使用本机已有的模型和 mlx-audio 环境",
+            languages: &[
+                "zh", "en", "ja", "ko", "ar", "da", "de", "el", "es", "fi", "fr", "he", "hi", "id",
+                "it", "km", "lo", "ms", "my", "nl", "no", "pl", "pt", "ru", "sv", "sw", "th", "tl",
+                "tr", "vi",
+            ],
+            size_mb: 3_077,
+            archive_name: "",
+            archive_inner_dir: "VoxCPM2-8bit",
+            download_url: "https://huggingface.co/mlx-community/VoxCPM2-8bit",
+            archive_size: 0,
+            archive_sha256: "",
+            extra_files: &[],
+            required_files: &[
+                "model.safetensors",
+                "config.json",
+                "tokenizer.json",
+                "tokenizer_config.json",
+            ],
+            sample_rate: 48_000,
+            default_voice_id: "",
+            clone_only: true,
+            voices: Vec::new(),
+        },
+        TtsModelSpec {
             id: "zipvoice-distill-zh-en",
             family: TtsModelFamily::Zipvoice,
             name: "ZipVoice 中英声音克隆",
@@ -335,7 +374,8 @@ pub(crate) fn find_spec(model_id: &str) -> Result<TtsModelSpec> {
 }
 
 pub(crate) fn missing_files(spec: &TtsModelSpec, path: &Path) -> Vec<String> {
-    spec.required_files
+    let mut missing: Vec<String> = spec
+        .required_files
         .iter()
         .filter(|relative| {
             let candidate = path.join(relative);
@@ -345,7 +385,23 @@ pub(crate) fn missing_files(spec: &TtsModelSpec, path: &Path) -> Vec<String> {
                     .unwrap_or(true)
         })
         .map(|relative| (*relative).to_string())
-        .collect()
+        .collect();
+    // 别的 MLX 语音模型文件名也一样，要看配置里写的到底是哪个模型
+    if missing.is_empty() && spec.family == TtsModelFamily::Voxcpm && !is_voxcpm2(path) {
+        missing.push("VoxCPM2 config.json".into());
+    }
+    missing
+}
+
+fn is_voxcpm2(path: &Path) -> bool {
+    std::fs::read(path.join("config.json"))
+        .ok()
+        .and_then(|content| serde_json::from_slice::<serde_json::Value>(&content).ok())
+        .is_some_and(|config| {
+            ["model_type", "architecture"]
+                .iter()
+                .any(|key| config[*key].as_str() == Some("voxcpm2"))
+        })
 }
 
 fn location_for(path: &Path, models_root: &Path) -> TtsModelLocation {
@@ -377,6 +433,63 @@ fn common_search_roots(models_root: &Path) -> Vec<PathBuf> {
         .into_iter()
         .filter(|root| seen.insert(root.clone()))
         .collect()
+}
+
+/// 找能运行 VoxCPM2 的 Python：只在模型所在的文件夹、常用的模型目录和它们的下一层里找。
+fn voxcpm_runtime(model_path: &Path, models_root: &Path) -> Option<PathBuf> {
+    if !VOXCPM_SUPPORTED {
+        return None;
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let mut places = common_search_roots(models_root);
+    places.extend(
+        model_path
+            .ancestors()
+            .skip(1)
+            .take(2)
+            .map(Path::to_path_buf),
+    );
+    // 个人文件夹和磁盘根部不翻：一碰“桌面”“文稿”或别的磁盘就会弹出系统授权
+    places.retain(|place| {
+        place.components().count() > 2 && !home.as_ref().is_some_and(|home| home.starts_with(place))
+    });
+    runtime_near(places, model_path)
+}
+
+/// 看谁带着装了 mlx-audio 的虚拟环境。只借用现成的，不联网安装；模型文件夹自己里面的不算，
+/// 免得运行跟着模型一起下载来的程序。
+fn runtime_near(places: Vec<PathBuf>, model_path: &Path) -> Option<PathBuf> {
+    let mut inside = Vec::new();
+    for place in &places {
+        let Ok(entries) = std::fs::read_dir(place) else {
+            continue;
+        };
+        let mut folders: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        folders.sort();
+        inside.extend(folders);
+    }
+    places
+        .into_iter()
+        .chain(inside)
+        .filter(|place| place.canonicalize().ok().as_deref() != Some(model_path))
+        .flat_map(|place| [".venv", "venv"].map(|name| place.join(name)))
+        .find(|environment| speaks_voxcpm(environment))
+        .map(|environment| environment.join("bin/python"))
+}
+
+fn speaks_voxcpm(environment: &Path) -> bool {
+    if !environment.join("bin/python").is_file() {
+        return false;
+    }
+    let Ok(versions) = std::fs::read_dir(environment.join("lib")) else {
+        return false;
+    };
+    versions.flatten().any(|version| {
+        version
+            .path()
+            .join("site-packages/mlx_audio/tts/models/voxcpm2/voxcpm2.py")
+            .is_file()
+    })
 }
 
 fn should_skip_dir(path: &Path) -> bool {
@@ -449,7 +562,7 @@ fn model_info(spec: TtsModelSpec, registry: &TtsModelRegistry, models_root: &Pat
             .exists()
             .then_some(configured_candidate.clone())
     });
-    let missing = inspected
+    let mut missing = inspected
         .as_deref()
         .map(|path| missing_files(&spec, path))
         .unwrap_or_else(|| {
@@ -458,6 +571,14 @@ fn model_info(spec: TtsModelSpec, registry: &TtsModelRegistry, models_root: &Pat
                 .map(|item| (*item).to_string())
                 .collect()
         });
+    if spec.family == TtsModelFamily::Voxcpm
+        && missing.is_empty()
+        && discovered
+            .as_deref()
+            .is_some_and(|path| voxcpm_runtime(path, models_root).is_none())
+    {
+        missing.push(VOXCPM_RUNTIME.into());
+    }
     let status = if discovered.is_some() && missing.is_empty() {
         TtsModelStatus::Ready
     } else if inspected.is_some() {
@@ -465,9 +586,11 @@ fn model_info(spec: TtsModelSpec, registry: &TtsModelRegistry, models_root: &Pat
     } else {
         TtsModelStatus::NotInstalled
     };
-    let location = discovered
-        .as_deref()
-        .map(|path| location_for(path, models_root));
+    // VoxCPM2 是用户自己的，就算正好放在受管目录里也不归 FinalSub 删
+    let location = discovered.as_deref().map(|path| match spec.family {
+        TtsModelFamily::Voxcpm => TtsModelLocation::External,
+        _ => location_for(path, models_root),
+    });
 
     TtsModelInfo {
         id: spec.id.into(),
@@ -489,6 +612,7 @@ fn model_info(spec: TtsModelSpec, registry: &TtsModelRegistry, models_root: &Pat
         status,
         path: discovered.map(|path| path.to_string_lossy().to_string()),
         location,
+        registered: registered.is_some(),
         missing_files: missing,
     }
 }
@@ -498,7 +622,10 @@ pub fn list_models(app_config_dir: &Path) -> Result<Vec<TtsModelInfo>> {
     let models_root = PathBuf::from(resolved_models_root(app_config_dir)?.path);
     Ok(catalog()
         .into_iter()
+        .filter(|spec| VOXCPM_SUPPORTED || spec.family != TtsModelFamily::Voxcpm)
         .map(|spec| model_info(spec, &registry, &models_root))
+        // VoxCPM2 不由这里下载，本机没有就不提它
+        .filter(|model| model.path.is_some() || model.family != TtsModelFamily::Voxcpm)
         .collect())
 }
 
@@ -566,6 +693,12 @@ pub(crate) fn finish_managed_install(app_config_dir: &Path, model_id: &str) -> R
 
 pub fn delete_managed_model(app_config_dir: &Path, model_id: &str) -> Result<()> {
     let spec = find_spec(model_id)?;
+    if spec.family == TtsModelFamily::Voxcpm {
+        return Err(FinalSubError::Validation(format!(
+            "{} 是你自己准备的，FinalSub 不会删除它",
+            spec.name
+        )));
+    }
     let root = managed_models_root(app_config_dir)?;
     let target = root.join(spec.id);
     if !target.exists() {
@@ -605,7 +738,19 @@ pub(crate) fn resolve_ready_model(app_config_dir: &Path, model_id: &str) -> Resu
             missing.join("、")
         )));
     }
-    Ok(ReadyTtsModel { spec, path })
+    let runtime = match spec.family {
+        TtsModelFamily::Voxcpm => Some(voxcpm_runtime(&path, &models_root).ok_or_else(|| {
+            FinalSubError::EngineNotReady(
+                "找到了 VoxCPM2 模型，但没找到能运行它的 mlx-audio 环境".into(),
+            )
+        })?),
+        _ => None,
+    };
+    Ok(ReadyTtsModel {
+        spec,
+        path,
+        runtime,
+    })
 }
 
 pub(crate) fn resolve_ready_model_at_path(
@@ -634,6 +779,7 @@ pub(crate) fn resolve_ready_model_at_path(
     Ok(ReadyTtsModel {
         spec,
         path: path.canonicalize()?,
+        runtime: None,
     })
 }
 
@@ -644,18 +790,49 @@ mod tests {
 
     fn materialize(spec: &TtsModelSpec, root: &Path) {
         for relative in spec.required_files {
-            let path = root.join(relative);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).unwrap();
-            }
-            std::fs::write(path, b"test").unwrap();
+            put(&root.join(relative), "test");
         }
+    }
+
+    fn put(path: &Path, content: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+
+    fn voxcpm(root: &Path) -> TtsModelSpec {
+        let spec = find_spec("voxcpm2-mlx").unwrap();
+        materialize(&spec, root);
+        put(
+            &root.join("config.json"),
+            r#"{"architecture":"voxcpm2","model_type":"voxcpm2"}"#,
+        );
+        spec
+    }
+
+    fn python_with(root: &Path, module: &str) -> PathBuf {
+        let python = root.join("bin/python");
+        put(&python, "");
+        put(
+            &root
+                .join("lib/python3.11/site-packages")
+                .join(module)
+                .join("__init__.py"),
+            "",
+        );
+        put(
+            &root
+                .join("lib/python3.11/site-packages")
+                .join(module)
+                .join("voxcpm2.py"),
+            "",
+        );
+        python
     }
 
     #[test]
     fn catalog_exposes_local_synthesis_and_clone_families() {
         let specs = catalog();
-        assert_eq!(specs.len(), 3);
+        assert_eq!(specs.len(), 4);
         assert!(specs
             .iter()
             .any(|spec| spec.family == TtsModelFamily::Kokoro));
@@ -665,9 +842,64 @@ mod tests {
             .any(|spec| spec.family == TtsModelFamily::Zipvoice));
         assert_eq!(specs[0].voices.len(), 103);
         assert_eq!(specs[1].voices.len(), 174);
-        assert_eq!(specs[2].extra_files.len(), 1);
-        assert!(specs.iter().all(|spec| spec.archive_size > 0));
-        assert!(specs.iter().all(|spec| spec.archive_sha256.len() == 64));
+        assert_eq!(specs[3].extra_files.len(), 1);
+        // VoxCPM2 是用户自己的，不在应用里下载
+        for spec in specs {
+            let ours = spec.family != TtsModelFamily::Voxcpm;
+            assert_eq!(spec.archive_size > 0, ours);
+            assert_eq!(spec.archive_sha256.len() == 64, ours);
+        }
+    }
+
+    #[test]
+    fn voxcpm_is_told_apart_by_its_config_and_never_deleted() {
+        let config = TempDir::new().unwrap();
+        let root = TempDir::new().unwrap();
+        set_models_root(config.path(), root.path().to_str().unwrap()).unwrap();
+        // 别的语音模型文件名一模一样，不能当成它
+        let other = root.path().join("another-model");
+        let spec = voxcpm(&other);
+        put(&other.join("config.json"), r#"{"model_type":"qwen3_tts"}"#);
+        assert_eq!(missing_files(&spec, &other), ["VoxCPM2 config.json"]);
+        let mine = root.path().join("VoxCPM2-8bit");
+        voxcpm(&mine);
+        assert!(missing_files(&spec, &mine).is_empty());
+        assert_eq!(
+            discover_model_path(&spec, root.path()).unwrap(),
+            mine.canonicalize().unwrap()
+        );
+
+        // 就算放在受管目录里、文件夹正好和 id 同名，也不归 FinalSub 删
+        let same_name = root.path().join(spec.id);
+        voxcpm(&same_name);
+        let error = delete_managed_model(config.path(), spec.id).unwrap_err();
+        assert!(error.to_string().contains("不会删除"));
+        assert!(same_name.join("model.safetensors").is_file());
+        for name in catalog().iter().map(|spec| spec.archive_inner_dir) {
+            assert!(!name.eq_ignore_ascii_case(spec.id));
+        }
+        let registered =
+            register_external_model(config.path(), spec.id, mine.to_str().unwrap()).unwrap();
+        assert!(registered.registered);
+        assert_eq!(registered.location, Some(TtsModelLocation::External));
+    }
+
+    #[test]
+    fn voxcpm_borrows_a_python_that_has_mlx_audio() {
+        let root = TempDir::new().unwrap();
+        let place = root.path().canonicalize().unwrap();
+        let model = place.join("models/VoxCPM2-8bit");
+        voxcpm(&model);
+        let near = || runtime_near(vec![place.clone(), place.join("models")], &model);
+        const MODULE: &str = "mlx_audio/tts/models/voxcpm2";
+        python_with(&place.join("a-chat/.venv"), "transformers");
+        // 跟着模型一起下载来的程序不能运行
+        python_with(&model.join(".venv"), MODULE);
+        assert_eq!(near(), None);
+        let voice = python_with(&place.join("voice/.venv"), MODULE);
+        assert_eq!(near(), Some(voice));
+        let beside = python_with(&place.join("models/venv"), MODULE);
+        assert_eq!(near(), Some(beside));
     }
 
     #[test]

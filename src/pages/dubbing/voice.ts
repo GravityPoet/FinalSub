@@ -26,6 +26,8 @@ export interface VoiceChoice {
   referenceText: string;
   quality: "standard" | "high";
   concurrency: number;
+  /** 模仿录音用哪个模型；空字符串表示用排在最前的 */
+  cloneModel: string;
 }
 
 export interface ResolvedVoice {
@@ -41,7 +43,7 @@ export interface ResolvedVoice {
 }
 
 export const NO_VOICE: VoiceChoice = {
-  source: "", voice: "", speed: 1, referenceAudio: "", referenceText: "", quality: "standard", concurrency: 1,
+  source: "", voice: "", speed: 1, referenceAudio: "", referenceText: "", quality: "standard", concurrency: 1, cloneModel: "",
 };
 
 const sameLanguage = (left: string, right: string) => left.split("-")[0] === right.split("-")[0];
@@ -83,15 +85,19 @@ export function spokenLanguage({ cues, bilingual }: Pick<DubbingSession, "cues" 
   return bilingual && bilingual.spoken !== "both" ? bilingual[bilingual.spoken] : textLanguage(cues);
 }
 
-export function readyCloneModel(models: TtsModelInfo[]): TtsModelInfo | null {
-  return models.find((model) => model.status === "ready" && model.clone_only) ?? null;
+export const readyCloneModels = (models: TtsModelInfo[]) => models.filter((model) => model.status === "ready" && model.clone_only);
+
+/** 模仿录音用哪个模型：选过的还在就用它，否则用排在最前的。 */
+export function cloneModelFor(models: TtsModelInfo[], picked = ""): TtsModelInfo | null {
+  const ready = readyCloneModels(models);
+  return ready.find(({ id }) => id === picked) ?? ready[0] ?? null;
 }
 
 /** 没配过音时先选好一个能直接用的，优先不联网的。 */
 export function defaultChoice({ models, providers, profiles }: VoiceCatalog): VoiceChoice {
   const local = models.find((model) => model.status === "ready" && !model.clone_only);
   if (local) return { ...NO_VOICE, source: `local:${local.id}`, voice: local.default_voice_id };
-  const clone = readyCloneModel(models);
+  const clone = cloneModelFor(models);
   const own = clone && profiles.find((profile) => profile.engine === "zipvoice");
   if (own) return { ...NO_VOICE, source: `voice:${own.id}` };
   if (clone) return { ...NO_VOICE, source: `local:${clone.id}` };
@@ -105,6 +111,10 @@ export function pickSource(choice: VoiceChoice, source: string, { models, provid
     ? models.find((model) => model.id === id)?.default_voice_id
     : source.startsWith("cloud:") ? providers.find((provider) => provider.id === id)?.voice : "";
   return { ...choice, source, voice: voice ?? "" };
+}
+
+export function pickCloneModel(choice: VoiceChoice, id: string): VoiceChoice {
+  return { ...choice, cloneModel: id, source: choice.source.startsWith("local:") ? `local:${id}` : choice.source };
 }
 
 /** 本机模型的音色要会说这份字幕的语言；我的音色和在线服务不动。 */
@@ -127,6 +137,7 @@ export function choiceFromConfig(config: DubbingRunConfig, { profiles }: VoiceCa
     referenceText: config.reference_text ?? "",
     quality: (config.num_steps ?? 4) >= 8 ? "high" : "standard",
     concurrency: config.local_concurrency ?? 1,
+    cloneModel: engine.kind === "local" ? engine.model_id : "",
   };
 }
 
@@ -140,7 +151,7 @@ export function resolveVoice(choice: VoiceChoice, { models, providers, profiles 
     const profile = profiles.find((item) => item.id === id);
     if (!profile) return empty;
     if (profile.engine === "zipvoice") {
-      const model = readyCloneModel(models);
+      const model = cloneModelFor(models, choice.cloneModel);
       return {
         ...empty, profile, model,
         engine: model && { kind: "local", model_id: model.id },
@@ -161,13 +172,11 @@ export function resolveVoice(choice: VoiceChoice, { models, providers, profiles 
     if (!model) return empty;
     const engine: DubbingEngineSelection = { kind: "local", model_id: model.id };
     if (!model.clone_only) return { ...empty, model, engine, voice: choice.voice, problem: null };
-    return {
-      ...empty, model, engine,
-      voice: model.default_voice_id,
-      referenceAudio: choice.referenceAudio,
-      referenceText: choice.referenceText.trim(),
-      problem: choice.referenceAudio && choice.referenceText.trim() ? null : "dubbing.cloneReferenceRequired",
-    };
+    const referenceText = needsTranscript(model) ? choice.referenceText.trim() : "";
+    const problem = needsTranscript(model)
+      ? choice.referenceAudio && referenceText ? null : "dubbing.cloneReferenceRequired"
+      : choice.referenceAudio ? null : "dubbing.cloneRecordingRequired";
+    return { ...empty, model, engine, voice: model.default_voice_id, referenceAudio: choice.referenceAudio, referenceText, problem };
   }
 
   const provider = choice.source.startsWith("cloud:") && providers.find((item) => item.id === id);
@@ -175,6 +184,12 @@ export function resolveVoice(choice: VoiceChoice, { models, providers, profiles 
 }
 
 export const numSteps = (choice: VoiceChoice) => (choice.quality === "high" ? 8 : 4);
+
+/** ZipVoice 要知道录音里说了什么才学得像，VoxCPM2 光听就行。 */
+export const needsTranscript = (model: TtsModelInfo) => model.family === "zipvoice";
+
+/** 本机模型能不能几句一起念：VoxCPM2 太占内存，只能一句一句来。 */
+export const canSpeakTogether = (model: TtsModelInfo) => model.family !== "voxcpm";
 
 /** 和后端给说话人记声音时的写法一致 */
 export const engineKey = (engine: DubbingEngineSelection) => (engine.kind === "local" ? `local:${engine.model_id}` : `cloud:${engine.provider_id}`);

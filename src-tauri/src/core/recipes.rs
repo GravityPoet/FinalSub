@@ -251,16 +251,19 @@ fn validate_snapshot(snapshot: &TaskRecipeSnapshot) -> Result<(), String> {
             return Err("Task recipe dubbing review requires dubbing".into());
         }
         if pipeline.enable_dubbing {
-            if !matches!(pipeline.dubbing_engine.as_str(), "local" | "cloud") {
+            if !matches!(
+                pipeline.dubbing_engine.as_str(),
+                "local" | "cloud" | "voice"
+            ) {
                 return Err("Task recipe dubbing engine is invalid".into());
             }
             if pipeline.dubbing_model_or_provider_id.trim().is_empty() {
                 return Err("Task recipe dubbing target is missing".into());
             }
-            if pipeline.dubbing_engine == "cloud"
+            if pipeline.dubbing_engine != "local"
                 && Uuid::parse_str(pipeline.dubbing_model_or_provider_id.trim()).is_err()
             {
-                return Err("Task recipe cloud TTS target is invalid".into());
+                return Err("Task recipe dubbing target is invalid".into());
             }
             if !pipeline.dubbing_speed.is_finite() || !(0.5..=2.0).contains(&pipeline.dubbing_speed)
             {
@@ -416,6 +419,14 @@ mod tests {
         let restored: TaskRecipeSnapshot =
             serde_json::from_value(serde_json::to_value(&target_driven).unwrap()).unwrap();
         assert_eq!(restored, target_driven);
+
+        // 用“我的音色”时记的是音色的 id，不是模型的
+        let pipeline = target_driven.pipeline.as_mut().unwrap();
+        pipeline.dubbing_engine = "voice".into();
+        assert!(validate_snapshot(&target_driven).is_err());
+        let pipeline = target_driven.pipeline.as_mut().unwrap();
+        pipeline.dubbing_model_or_provider_id = Uuid::new_v4().to_string();
+        assert!(validate_snapshot(&target_driven).is_ok());
 
         target_driven.pipeline.as_mut().unwrap().enable_dubbing = false;
         assert!(validate_snapshot(&target_driven).is_err());

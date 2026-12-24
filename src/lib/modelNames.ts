@@ -5,6 +5,7 @@ import type { TtsVoice } from "./tauri";
 const TTS_MODEL_NAMES: Record<string, Record<Exclude<Locale, "zh">, string>> = {
   "kokoro-multi-lang-v1_1": { en: "Kokoro Multilingual v1.1", ja: "Kokoro 多言語 v1.1" },
   "vits-zh-aishell3": { en: "VITS Chinese AIShell3", ja: "VITS 中国語 AIShell3" },
+  "voxcpm2-mlx": { en: "VoxCPM2 Voice Cloning", ja: "VoxCPM2 声の複製" },
   "zipvoice-distill-zh-en": { en: "ZipVoice Chinese/English Cloning", ja: "ZipVoice 中国語・英語クローン" },
 };
 

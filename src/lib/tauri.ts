@@ -324,7 +324,7 @@ export interface AsrModelInfo {
   status: "available" | "downloading" | "downloaded" | "not-ready" | { error: string };
 }
 
-export type TtsModelFamily = "kokoro" | "vits" | "zipvoice";
+export type TtsModelFamily = "kokoro" | "vits" | "zipvoice" | "voxcpm";
 export type TtsModelStatus = "ready" | "not-installed" | "incomplete";
 export type TtsModelLocation = "managed" | "external";
 
@@ -353,6 +353,8 @@ export interface TtsModelInfo {
   status: TtsModelStatus;
   path: string | null;
   location: TtsModelLocation | null;
+  /** 用户亲手选的文件夹；自动找到的为 false */
+  registered: boolean;
   missing_files: string[];
 }
 
@@ -1237,7 +1239,8 @@ export interface TaskRecipePipelineSnapshot {
   enable_compose: boolean;
   subtitle_review: boolean;
   dubbing_review: boolean;
-  dubbing_engine: "local" | "cloud";
+  /** voice 是“我的音色”里的一个，下面的 id 就是它的 id */
+  dubbing_engine: "local" | "cloud" | "voice";
   dubbing_model_or_provider_id: string;
   dubbing_voice: string;
   dubbing_speed: number;
@@ -2252,6 +2255,7 @@ function createMockTtsModels(): TtsModelInfo[] {
       status: "ready",
       path: "<HOME>/Local-LLM/tts/kokoro-multi-lang-v1_1",
       location: "external",
+      registered: true,
       missing_files: [],
     },
     {
@@ -2270,6 +2274,7 @@ function createMockTtsModels(): TtsModelInfo[] {
       status: "not-installed",
       path: null,
       location: null,
+      registered: false,
       missing_files: ["model.onnx", "tokens.txt", "lexicon.txt"],
     },
     {
@@ -2288,6 +2293,7 @@ function createMockTtsModels(): TtsModelInfo[] {
       status: "not-installed",
       path: null,
       location: null,
+      registered: false,
       missing_files: ["encoder.int8.onnx", "decoder.int8.onnx", "vocos_24khz.onnx"],
     },
   ];

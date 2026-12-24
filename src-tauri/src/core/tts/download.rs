@@ -351,6 +351,12 @@ pub async fn download_model_impl(
     mut cancel_rx: watch::Receiver<bool>,
 ) -> Result<()> {
     let spec = find_spec(model_id.trim())?;
+    if spec.archive_size == 0 {
+        return Err(FinalSubError::Validation(format!(
+            "{} 不能在这里下载，请从官方来源获取",
+            spec.name
+        )));
+    }
     let key = progress_key(spec.id);
     // 外部登记或自动扫描到的完整模型与受管模型同等可用。即使前端被重复触发，
     // 也先复用本机现有目录，不为同一模型再下载一份受管副本。

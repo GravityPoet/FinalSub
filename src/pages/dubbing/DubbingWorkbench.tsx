@@ -43,7 +43,7 @@ import { SpeakerCast, useSpeakerCast } from "./SpeakerCast";
 import { VoiceOptions, VoiceSettings } from "./VoiceSettings";
 import { exportPath, isQueueSubtitle, sessionName } from "./session";
 import { useDubAudio } from "./useDubAudio";
-import { fitLanguage, needsCasting, numSteps, outdatedCues, ownVoice, resolveVoice, spokenLanguage, voiceOf, type VoiceCatalog, type VoiceChoice } from "./voice";
+import { canSpeakTogether, fitLanguage, needsCasting, numSteps, outdatedCues, ownVoice, resolveVoice, spokenLanguage, voiceOf, type VoiceCatalog, type VoiceChoice } from "./voice";
 
 const WINDOW_STEP = 150;
 
@@ -215,7 +215,7 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
   }));
 
   const generate = async (targets: DubbingCue[]) => {
-    const { engine, problem } = resolved;
+    const { engine, model, problem } = resolved;
     if (!engine || problem) { showToast("error", t(problem ?? "dubbing.noEngine")); return; }
     if (targets.length === 0) return;
     let { speakers } = session;
@@ -246,7 +246,7 @@ export function DubbingWorkbench({ session, onSession, catalog, choice, onChoice
         setProgress((current) => current && { ...current, done: current.done + 1 });
       }
     };
-    await Promise.all(Array.from({ length: engine.kind === "local" ? Math.min(choice.concurrency, targets.length) : 1 }, work));
+    await Promise.all(Array.from({ length: model && canSpeakTogether(model) ? Math.min(choice.concurrency, targets.length) : 1 }, work));
     const latest = await getDubbingSession(session.id).catch(() => null);
     if (latest) onSession(latest);
     if (engine.kind === "local" && targets.length > 1) await releaseLocalTtsBatchWorkers().catch(() => undefined);

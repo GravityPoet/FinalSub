@@ -15,6 +15,7 @@ const MAX_TEXT_BYTES: usize = 20_000;
 const MAX_REFERENCE_TEXT_BYTES: usize = 4_000;
 const MAX_REFERENCE_AUDIO_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_REFERENCE_DURATION_MS: u64 = 30_000;
+const MAX_VOXCPM_CHARS: usize = 500;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalTtsSynthesisRequest {
@@ -107,6 +108,8 @@ fn build_config(model: &ReadyTtsModel) -> OfflineTtsConfig {
                 ..Default::default()
             };
         }
+        // 由 voxcpm_worker.py 运行，synthesize_local 不会拿它来建引擎
+        TtsModelFamily::Voxcpm => {}
     }
     config
 }
@@ -216,11 +219,7 @@ fn generation_config(
         ..Default::default()
     };
     if model.spec.family == TtsModelFamily::Zipvoice {
-        let reference_path = request
-            .reference_audio_path
-            .as_deref()
-            .filter(|value| !value.trim().is_empty())
-            .ok_or_else(|| FinalSubError::Validation("ZipVoice 需要参考音频".into()))?;
+        let wave = read_reference_audio("ZipVoice", request)?;
         let reference_text = request
             .reference_text
             .as_deref()
@@ -232,49 +231,79 @@ fn generation_config(
                 "ZipVoice 参考文本不能包含空字符，且不能超过 {MAX_REFERENCE_TEXT_BYTES} 字节"
             )));
         }
-        let reference_path = PathBuf::from(reference_path.trim());
-        if !reference_path.is_absolute() || !reference_path.is_file() {
-            return Err(FinalSubError::Validation(
-                "ZipVoice 参考音频必须是存在的绝对路径".into(),
-            ));
-        }
-        if !reference_path
-            .extension()
-            .and_then(|value| value.to_str())
-            .is_some_and(|value| value.eq_ignore_ascii_case("wav"))
-        {
-            return Err(FinalSubError::Validation(
-                "ZipVoice 参考音频必须是 WAV 文件".into(),
-            ));
-        }
-        if std::fs::metadata(&reference_path)?.len() > MAX_REFERENCE_AUDIO_BYTES {
-            return Err(FinalSubError::Validation(
-                "ZipVoice 参考音频不能超过 64 MB".into(),
-            ));
-        }
-        let wave = Wave::read(&path_string(&reference_path)).ok_or_else(|| {
-            FinalSubError::Validation(format!(
-                "无法读取 ZipVoice 参考音频：{}",
-                reference_path.display()
-            ))
-        })?;
-        if wave.samples().is_empty() || wave.sample_rate() <= 0 {
-            return Err(FinalSubError::Validation(
-                "ZipVoice 参考音频为空或格式不受支持".into(),
-            ));
-        }
-        let duration_ms =
-            (wave.samples().len() as u128 * 1_000 / wave.sample_rate() as u128) as u64;
-        if duration_ms > MAX_REFERENCE_DURATION_MS {
-            return Err(FinalSubError::Validation(
-                "ZipVoice 参考音频不能超过 30 秒，请先裁剪有效人声片段".into(),
-            ));
-        }
         config.reference_audio = Some(wave.samples().to_vec());
         config.reference_sample_rate = wave.sample_rate();
         config.reference_text = Some(reference_text.to_string());
     }
     Ok(config)
+}
+
+fn read_reference_audio(model: &str, request: &LocalTtsSynthesisRequest) -> Result<Wave> {
+    let path = request
+        .reference_audio_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| FinalSubError::Validation(format!("{model} 需要参考音频")))?;
+    if !path.is_absolute() || !path.is_file() {
+        return Err(FinalSubError::Validation(format!(
+            "{model} 参考音频必须是存在的绝对路径"
+        )));
+    }
+    if !path
+        .extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|value| value.eq_ignore_ascii_case("wav"))
+    {
+        return Err(FinalSubError::Validation(format!(
+            "{model} 参考音频必须是 WAV 文件"
+        )));
+    }
+    if std::fs::metadata(&path)?.len() > MAX_REFERENCE_AUDIO_BYTES {
+        return Err(FinalSubError::Validation(format!(
+            "{model} 参考音频不能超过 64 MB"
+        )));
+    }
+    let wave = Wave::read(&path_string(&path)).ok_or_else(|| {
+        FinalSubError::Validation(format!("无法读取 {model} 参考音频：{}", path.display()))
+    })?;
+    if wave.samples().is_empty() || wave.sample_rate() <= 0 {
+        return Err(FinalSubError::Validation(format!(
+            "{model} 参考音频为空或格式不受支持"
+        )));
+    }
+    let duration_ms = (wave.samples().len() as u128 * 1_000 / wave.sample_rate() as u128) as u64;
+    if duration_ms > MAX_REFERENCE_DURATION_MS {
+        return Err(FinalSubError::Validation(format!(
+            "{model} 参考音频不能超过 30 秒，请先裁剪有效人声片段"
+        )));
+    }
+    Ok(wave)
+}
+
+/// VoxCPM2 由外面的 Python 来念：送过去之前，在这里按同样的标准把关。它只听录音，不需要录音里的文字。
+pub(super) fn prepare_voxcpm_request(
+    request: LocalTtsSynthesisRequest,
+) -> Result<LocalTtsSynthesisRequest> {
+    let text = validate_text(&request.text)?;
+    if text.chars().count() > MAX_VOXCPM_CHARS {
+        return Err(FinalSubError::Validation(format!(
+            "VoxCPM2 一次最多念 {MAX_VOXCPM_CHARS} 个字，请把这条字幕拆短"
+        )));
+    }
+    validate_speed(request.speed)?;
+    read_reference_audio("VoxCPM2", &request)?;
+    let (output, _) = output_paths(&request.output_path)?;
+    Ok(LocalTtsSynthesisRequest {
+        text,
+        output_path: path_string(&output),
+        reference_audio_path: request
+            .reference_audio_path
+            .map(|path| path.trim().to_string()),
+        reference_text: None,
+        ..request
+    })
 }
 
 pub(crate) fn synthesize_local(
@@ -283,6 +312,11 @@ pub(crate) fn synthesize_local(
     request: LocalTtsSynthesisRequest,
     cancelled: Arc<AtomicBool>,
 ) -> Result<TtsSynthesisResult> {
+    if model.spec.family == TtsModelFamily::Voxcpm {
+        return Err(FinalSubError::EngineNotReady(
+            "VoxCPM2 要用 mlx-audio 环境运行".into(),
+        ));
+    }
     let text = validate_text(&request.text)?;
     let speed = validate_speed(request.speed)?;
     let (output, temporary) = output_paths(&request.output_path)?;

@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -11,7 +11,8 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{Mutex, MutexGuard, OwnedSemaphorePermit, Semaphore};
 
 use super::engine::{
-    synthesize_local, LocalTtsSynthesisRequest, TtsEngineCache, TtsSynthesisResult,
+    prepare_voxcpm_request, synthesize_local, LocalTtsSynthesisRequest, TtsEngineCache,
+    TtsSynthesisResult,
 };
 use super::models::{resolve_ready_model_at_path, ReadyTtsModel};
 use crate::error::{FinalSubError, Result};
@@ -23,6 +24,9 @@ const RESPONSE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const WORKER_START_TIMEOUT: Duration = Duration::from_secs(5);
 const WORKER_STOP_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_TTS_WORKERS: usize = 3;
+const VOXCPM_WORKER: &str = include_str!("voxcpm_worker.py");
+/// VoxCPM2 加载后约占 5 GB 内存：同时只开一个，这么久没有新句子就停掉
+const VOXCPM_IDLE: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
@@ -280,27 +284,25 @@ struct TtsWorkerProcess {
     response_too_large: bool,
 }
 
-#[derive(Clone)]
-pub(crate) struct TtsWorkerManager {
-    processes: Arc<Vec<Mutex<Option<TtsWorkerProcess>>>>,
+/// 一组工作进程：用到才启动，都忙着时排队等。
+struct WorkerPool {
+    processes: Vec<Mutex<Option<TtsWorkerProcess>>>,
     capacity: Arc<Semaphore>,
-    next_slot: Arc<AtomicUsize>,
-    executable: Arc<PathBuf>,
+    next_slot: AtomicUsize,
+    /// 念过多少句，用来判断是不是一直闲着
+    spoken: AtomicU64,
 }
 
-impl Default for TtsWorkerManager {
-    fn default() -> Self {
-        let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::new());
-        Self {
-            processes: Arc::new((0..MAX_TTS_WORKERS).map(|_| Mutex::new(None)).collect()),
-            capacity: Arc::new(Semaphore::new(MAX_TTS_WORKERS)),
-            next_slot: Arc::new(AtomicUsize::new(0)),
-            executable: Arc::new(executable),
-        }
+impl WorkerPool {
+    fn new(size: usize) -> Arc<Self> {
+        Arc::new(Self {
+            processes: (0..size).map(|_| Mutex::new(None)).collect(),
+            capacity: Arc::new(Semaphore::new(size)),
+            next_slot: AtomicUsize::new(0),
+            spoken: AtomicU64::new(0),
+        })
     }
-}
 
-impl TtsWorkerManager {
     async fn acquire_capacity(&self, cancelled: &AtomicBool) -> Result<OwnedSemaphorePermit> {
         loop {
             if cancelled.load(Ordering::Relaxed) {
@@ -322,21 +324,22 @@ impl TtsWorkerManager {
         &self,
         cancelled: &AtomicBool,
     ) -> Result<MutexGuard<'_, Option<TtsWorkerProcess>>> {
-        let start = self.next_slot.fetch_add(1, Ordering::Relaxed) % MAX_TTS_WORKERS;
+        let size = self.processes.len();
+        let start = self.next_slot.fetch_add(1, Ordering::Relaxed) % size;
         loop {
             if cancelled.load(Ordering::Relaxed) {
                 return Err(FinalSubError::Validation("配音已取消".into()));
             }
-            for offset in 0..MAX_TTS_WORKERS {
-                let index = (start + offset) % MAX_TTS_WORKERS;
+            for offset in 0..size {
+                let index = (start + offset) % size;
                 if let Ok(guard) = self.processes[index].try_lock() {
                     if guard.is_some() {
                         return Ok(guard);
                     }
                 }
             }
-            for offset in 0..MAX_TTS_WORKERS {
-                let index = (start + offset) % MAX_TTS_WORKERS;
+            for offset in 0..size {
+                let index = (start + offset) % size;
                 if let Ok(guard) = self.processes[index].try_lock() {
                     return Ok(guard);
                 }
@@ -345,6 +348,50 @@ impl TtsWorkerManager {
         }
     }
 
+    /// 停掉闲着的进程，只留前 `keep` 个备用。
+    async fn stop_idle(&self, keep: usize) {
+        for process in self.processes.iter().skip(keep) {
+            if let Ok(mut process) = process.try_lock() {
+                TtsWorkerManager::stop_process(&mut process).await;
+            }
+        }
+        self.next_slot.store(0, Ordering::Relaxed);
+    }
+
+    /// 等手上的句子念完，再把进程全部停掉。
+    async fn stop(&self) {
+        let everyone = self.processes.len() as u32;
+        let Ok(_capacity) = self.capacity.clone().acquire_many_owned(everyone).await else {
+            return;
+        };
+        for process in &self.processes {
+            TtsWorkerManager::stop_process(&mut *process.lock().await).await;
+        }
+        self.next_slot.store(0, Ordering::Relaxed);
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct TtsWorkerManager {
+    /// FinalSub 自己运行的模型
+    native: Arc<WorkerPool>,
+    /// 借用户的 Python 运行的 VoxCPM2
+    voxcpm: Arc<WorkerPool>,
+    executable: Arc<PathBuf>,
+}
+
+impl Default for TtsWorkerManager {
+    fn default() -> Self {
+        let executable = std::env::current_exe().unwrap_or_else(|_| PathBuf::new());
+        Self {
+            native: WorkerPool::new(MAX_TTS_WORKERS),
+            voxcpm: WorkerPool::new(1),
+            executable: Arc::new(executable),
+        }
+    }
+}
+
+impl TtsWorkerManager {
     async fn send_request(
         process: &mut TtsWorkerProcess,
         request: &TtsWorkerRequest,
@@ -404,14 +451,30 @@ impl TtsWorkerManager {
         }
     }
 
-    async fn spawn_worker(&self) -> Result<TtsWorkerProcess> {
+    /// 这个模型由谁来念：VoxCPM2 用用户的 Python，其他模型用 FinalSub 自己。
+    fn worker_command(&self, model: &ReadyTtsModel) -> Result<Command> {
+        if let Some(python) = &model.runtime {
+            let mut command = Command::new(python);
+            // -I 不受用户的环境变量和当前目录影响，-B 不往用户的环境里写缓存
+            command
+                .args(["-I", "-B", "-u", "-c", VOXCPM_WORKER])
+                .env("HF_HUB_OFFLINE", "1")
+                .env("TRANSFORMERS_OFFLINE", "1")
+                .env("TOKENIZERS_PARALLELISM", "false");
+            return Ok(command);
+        }
         if self.executable.as_os_str().is_empty() || !self.executable.is_absolute() {
             return Err(FinalSubError::EngineNotReady(
                 "无法定位 FinalSub 可执行文件，不能启动本地 TTS worker".into(),
             ));
         }
-        let mut child = Command::new(self.executable.as_ref())
-            .arg(TTS_WORKER_ARG)
+        let mut command = Command::new(self.executable.as_ref());
+        command.arg(TTS_WORKER_ARG);
+        Ok(command)
+    }
+
+    async fn spawn_worker(mut command: Command) -> Result<TtsWorkerProcess> {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -458,7 +521,11 @@ impl TtsWorkerManager {
         Ok(process)
     }
 
-    async fn ensure_worker(&self, process: &mut Option<TtsWorkerProcess>) -> Result<()> {
+    async fn ensure_worker(
+        &self,
+        process: &mut Option<TtsWorkerProcess>,
+        model: &ReadyTtsModel,
+    ) -> Result<()> {
         let must_restart = match process.as_mut() {
             Some(worker) => match worker.child.try_wait() {
                 Ok(None) => false,
@@ -468,7 +535,7 @@ impl TtsWorkerManager {
         };
         if must_restart {
             Self::terminate(process).await;
-            *process = Some(self.spawn_worker().await?);
+            *process = Some(Self::spawn_worker(self.worker_command(model)?).await?);
         }
         Ok(())
     }
@@ -488,9 +555,36 @@ impl TtsWorkerManager {
         request: LocalTtsSynthesisRequest,
         cancelled: Arc<AtomicBool>,
     ) -> Result<TtsSynthesisResult> {
-        let _capacity = self.acquire_capacity(&cancelled).await?;
-        let mut process = self.lock_available_process(&cancelled).await?;
-        self.ensure_worker(&mut process).await?;
+        if model.runtime.is_none() {
+            return self.speak(&self.native, model, request, cancelled).await;
+        }
+        let request = prepare_voxcpm_request(request)?;
+        let result = self.speak(&self.voxcpm, model, request, cancelled).await;
+        self.stop_voxcpm_when_idle(VOXCPM_IDLE);
+        result
+    }
+
+    fn stop_voxcpm_when_idle(&self, idle: Duration) {
+        let pool = self.voxcpm.clone();
+        let spoken = pool.spoken.fetch_add(1, Ordering::Relaxed) + 1;
+        tokio::spawn(async move {
+            tokio::time::sleep(idle).await;
+            if pool.spoken.load(Ordering::Relaxed) == spoken {
+                pool.stop_idle(0).await;
+            }
+        });
+    }
+
+    async fn speak(
+        &self,
+        pool: &WorkerPool,
+        model: ReadyTtsModel,
+        request: LocalTtsSynthesisRequest,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<TtsSynthesisResult> {
+        let _capacity = pool.acquire_capacity(&cancelled).await?;
+        let mut process = pool.lock_available_process(&cancelled).await?;
+        self.ensure_worker(&mut process, &model).await?;
         let request_id = uuid::Uuid::new_v4().to_string();
         let worker_request = TtsWorkerRequest::Synthesize {
             protocol_version: PROTOCOL_VERSION,
@@ -583,29 +677,15 @@ impl TtsWorkerManager {
         Self::terminate(process).await;
     }
 
+    /// 一批念完了：自己的模型留一个备用，VoxCPM2 太占内存，直接停掉。
     pub(crate) async fn trim_idle_workers(&self) {
-        for process in self.processes.iter().skip(1) {
-            if let Ok(mut process) = process.try_lock() {
-                Self::stop_process(&mut process).await;
-            }
-        }
-        self.next_slot.store(0, Ordering::Relaxed);
+        self.native.stop_idle(1).await;
+        self.voxcpm.stop_idle(0).await;
     }
 
     pub(crate) async fn stop(&self) {
-        let Ok(_capacity) = self
-            .capacity
-            .clone()
-            .acquire_many_owned(MAX_TTS_WORKERS as u32)
-            .await
-        else {
-            return;
-        };
-        for process in self.processes.iter() {
-            let mut process = process.lock().await;
-            Self::stop_process(&mut process).await;
-        }
-        self.next_slot.store(0, Ordering::Relaxed);
+        self.native.stop().await;
+        self.voxcpm.stop().await;
     }
 }
 
@@ -664,7 +744,140 @@ mod tests {
     #[test]
     fn manager_reserves_three_lazy_worker_slots() {
         let manager = TtsWorkerManager::default();
-        assert_eq!(manager.processes.len(), MAX_TTS_WORKERS);
-        assert_eq!(manager.capacity.available_permits(), MAX_TTS_WORKERS);
+        assert_eq!(manager.native.processes.len(), MAX_TTS_WORKERS);
+        assert_eq!(manager.native.capacity.available_permits(), MAX_TTS_WORKERS);
+        assert_eq!(manager.voxcpm.processes.len(), 1);
+    }
+
+    fn voxcpm_request(folder: &Path) -> LocalTtsSynthesisRequest {
+        let reference = folder.join("reference.wav");
+        assert!(sherpa_onnx::write(
+            &reference.to_string_lossy(),
+            &[0.1; 16_000],
+            16_000
+        ));
+        LocalTtsSynthesisRequest {
+            model_id: "voxcpm2-mlx".into(),
+            text: "你好".into(),
+            voice_id: None,
+            speed: None,
+            output_path: folder.join("line.wav").to_string_lossy().into(),
+            reference_audio_path: Some(reference.to_string_lossy().into()),
+            reference_text: None,
+            num_steps: None,
+        }
+    }
+
+    /// 用一段 shell 冒充 Python，念完把自己的进程号当时长报回来，好看出换没换进程。
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn voxcpm_reuses_one_worker_and_frees_it_when_idle() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::TempDir::new().unwrap();
+        let python = folder.path().join("python");
+        std::fs::write(
+            &python,
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+  result='{"output_path":"line.wav","sample_rate":48000,"duration_ms":'$$'}'
+  printf '{"protocol_version":1,"request_id":"%s","worker_pid":%s,"ok":true,"result":%s,"error":null}\n' "$id" $$ "$result"
+  case "$line" in *'"type":"dispose"'*) exit 0 ;; esac
+done
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let model = ReadyTtsModel {
+            spec: super::super::models::find_spec("voxcpm2-mlx").unwrap(),
+            path: folder.path().into(),
+            runtime: Some(python),
+        };
+        let manager = TtsWorkerManager::default();
+        let speak = || async {
+            manager
+                .synthesize(
+                    model.clone(),
+                    voxcpm_request(folder.path()),
+                    Arc::new(AtomicBool::new(false)),
+                )
+                .await
+                .unwrap()
+                .duration_ms
+        };
+
+        let first = speak().await;
+        assert_eq!(speak().await, first);
+        assert!(manager.native.processes[0].lock().await.is_none());
+
+        // 排好计时以后又念了一句，到点就不该停
+        manager.stop_voxcpm_when_idle(Duration::from_millis(40));
+        manager.voxcpm.spoken.fetch_add(1, Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert_eq!(speak().await, first);
+
+        manager.stop_voxcpm_when_idle(Duration::from_millis(1));
+        while manager.voxcpm.processes[0].lock().await.is_some() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let second = speak().await;
+        assert_ne!(second, first);
+        manager.trim_idle_workers().await;
+        assert!(manager.voxcpm.processes[0].lock().await.is_none());
+    }
+
+    #[test]
+    fn voxcpm_requests_are_checked_before_python_sees_them() {
+        let folder = tempfile::TempDir::new().unwrap();
+        let good = voxcpm_request(folder.path());
+        let sent = prepare_voxcpm_request(LocalTtsSynthesisRequest {
+            text: " 你好\n".into(),
+            reference_text: Some("录音里的话".into()),
+            ..good.clone()
+        })
+        .unwrap();
+        assert_eq!((sent.text.as_str(), sent.reference_text), ("你好", None));
+        for bad in [
+            LocalTtsSynthesisRequest {
+                text: "长".repeat(501),
+                ..good.clone()
+            },
+            LocalTtsSynthesisRequest {
+                reference_audio_path: None,
+                ..good.clone()
+            },
+            LocalTtsSynthesisRequest {
+                reference_audio_path: Some("reference.wav".into()),
+                ..good.clone()
+            },
+            LocalTtsSynthesisRequest {
+                output_path: "line.wav".into(),
+                ..good
+            },
+        ] {
+            assert!(prepare_voxcpm_request(bad).is_err());
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires VoxCPM2, its mlx-audio environment, and FINALSUB_VOXCPM_REFERENCE pointing to a short WAV"]
+    async fn voxcpm_speaks_with_the_model_on_this_mac() {
+        let folder = tempfile::TempDir::new().unwrap();
+        let model =
+            super::super::models::resolve_ready_model(folder.path(), "voxcpm2-mlx").unwrap();
+        let request = LocalTtsSynthesisRequest {
+            text: "我们需要看到通胀继续降温。".into(),
+            reference_audio_path: std::env::var("FINALSUB_VOXCPM_REFERENCE").ok(),
+            ..voxcpm_request(folder.path())
+        };
+        let manager = TtsWorkerManager::default();
+        let result = manager
+            .synthesize(model, request, Arc::new(AtomicBool::new(false)))
+            .await
+            .unwrap();
+        manager.stop().await;
+        assert_eq!(result.sample_rate, 48_000);
+        assert!((1_000..8_000).contains(&result.duration_ms), "{result:?}");
+        assert!(folder.path().join("line.wav").is_file());
     }
 }

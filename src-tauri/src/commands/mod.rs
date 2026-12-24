@@ -30,8 +30,9 @@ use crate::core::tts::{
     DubbingSessionSummary, DubbingSubtitleWriteResult, DubbingSynthesizeCueRequest,
     LinkCloudVoiceProfileRequest, LocalTtsSynthesisRequest, PrepareVoiceSampleRequest,
     PreparedDubbingCue, PreparedVoiceSample, RetrainCloudVoiceProfileRequest,
-    SaveTtsProviderRequest, SpokenHalf, TtsModelInfo, TtsModelStatus, TtsProviderProfile,
-    TtsSynthesisResult, UpdateDubbingCueRequest, VoiceProfile, VoiceSourceInfo, VoiceSubtitleCue,
+    SaveTtsProviderRequest, SpokenHalf, TtsModelFamily, TtsModelInfo, TtsModelStatus,
+    TtsProviderProfile, TtsSynthesisResult, UpdateDubbingCueRequest, VoiceProfile, VoiceSourceInfo,
+    VoiceSubtitleCue,
 };
 use crate::state::AppState;
 use tauri_plugin_fs::FsExt;
@@ -645,14 +646,13 @@ pub async fn set_tts_models_root(
 
 #[tauri::command]
 pub async fn synthesize_local_tts(
+    app: AppHandle,
     state: State<'_, AppState>,
     generation_id: String,
     request: LocalTtsSynthesisRequest,
 ) -> Result<TtsSynthesisResult, String> {
     uuid::Uuid::parse_str(&generation_id).map_err(|_| "配音请求 ID 格式无效".to_string())?;
-    let model =
-        crate::core::tts::resolve_ready_model(&state.app_config_dir, request.model_id.trim())
-            .map_err(|error| error.to_string())?;
+    let ffmpeg = resolve_sidecar(&app, "ffmpeg")?;
     let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     {
         let mut controls = state.tts_controls.write().await;
@@ -662,9 +662,37 @@ pub async fn synthesize_local_tts(
         controls.insert(generation_id.clone(), cancelled.clone());
     }
     let _power_save_lease = state.power_save.acquire(format!("tts:{generation_id}"));
-    let result = state.tts_worker.synthesize(model, request, cancelled).await;
+    let result = speak_locally(state.inner(), &ffmpeg, request, cancelled).await;
     state.tts_controls.write().await.remove(&generation_id);
-    result.map_err(|error| error.to_string())
+    result
+}
+
+/// 用本机模型念一句。VoxCPM2 自己不会调语速，念完再变速。
+async fn speak_locally(
+    state: &AppState,
+    ffmpeg: &Path,
+    request: LocalTtsSynthesisRequest,
+    cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> Result<TtsSynthesisResult, String> {
+    let model =
+        crate::core::tts::resolve_ready_model(&state.app_config_dir, request.model_id.trim())
+            .map_err(|error| error.to_string())?;
+    let left_over = match model.spec.family {
+        TtsModelFamily::Voxcpm => request.speed.unwrap_or(1.0),
+        _ => 1.0,
+    };
+    let mut result = state
+        .tts_worker
+        .synthesize(model, request, cancelled.clone())
+        .await
+        .map_err(|error| error.to_string())?;
+    if (left_over - 1.0).abs() > 0.005 {
+        let wav = Path::new(&result.output_path);
+        result.duration_ms = crate::core::tts::apply_atempo(ffmpeg, wav, left_over, cancelled)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(result)
 }
 
 #[tauri::command]
@@ -829,8 +857,8 @@ async fn speak_with_voice(
         .join(format!("voice-{}.wav", profile.id))
         .to_string_lossy()
         .to_string();
+    let ffmpeg = resolve_sidecar(app, "ffmpeg")?;
     if let Some(provider_id) = profile.provider_id {
-        let ffmpeg = resolve_sidecar(app, "ffmpeg")?;
         let request = CloudTtsSynthesisRequest {
             provider_id,
             text,
@@ -853,8 +881,6 @@ async fn speak_with_voice(
         .find(|model| model.clone_only && model.status == TtsModelStatus::Ready)
         .map(|model| model.id)
         .ok_or_else(|| "请先在“模型管理”下载声音克隆模型".to_string())?;
-    let model = crate::core::tts::resolve_ready_model(&state.app_config_dir, &model_id)
-        .map_err(|error| error.to_string())?;
     let request = LocalTtsSynthesisRequest {
         model_id,
         text,
@@ -865,11 +891,7 @@ async fn speak_with_voice(
         reference_text: Some(profile.reference_text),
         num_steps: None,
     };
-    state
-        .tts_worker
-        .synthesize(model, request, cancelled)
-        .await
-        .map_err(|error| error.to_string())
+    speak_locally(state, &ffmpeg, request, cancelled).await
 }
 
 /// 让界面能播放一个打开过的音视频文件。对话框和拖放直接选中的文件由 Tauri 自动放行，
@@ -1111,8 +1133,6 @@ async fn synthesize_prepared_dubbing_once(
 ) -> Result<TtsSynthesisResult, String> {
     match &prepared.config.engine {
         DubbingEngineSelection::Local { model_id } => {
-            let model = crate::core::tts::resolve_ready_model(&state.app_config_dir, model_id)
-                .map_err(|error| error.to_string())?;
             let request = LocalTtsSynthesisRequest {
                 model_id: model_id.clone(),
                 text: prepared.text.clone(),
@@ -1124,11 +1144,7 @@ async fn synthesize_prepared_dubbing_once(
                 reference_text: prepared.config.reference_text.clone(),
                 num_steps: prepared.config.num_steps,
             };
-            state
-                .tts_worker
-                .synthesize(model, request, cancelled)
-                .await
-                .map_err(|error| error.to_string())
+            speak_locally(state, ffmpeg, request, cancelled).await
         }
         DubbingEngineSelection::Cloud { provider_id } => crate::core::tts::synthesize_cloud(
             &state.app_config_dir,
