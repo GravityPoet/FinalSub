@@ -12,7 +12,7 @@
     <a href="#quick-start"><img src="https://img.shields.io/badge/macOS_12%2B-Apple_Silicon-111827?style=flat-square&logo=apple&logoColor=white" alt="macOS 12+ Apple Silicon" /></a>
   </p>
   <p>
-    <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download v1.0.17 for macOS (Apple Silicon)</strong></a>
+    <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download v1.0.18 for macOS (Apple Silicon)</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#sponsor-finalsub"><strong>☕ Sponsor &amp; Priority Support</strong></a>
   </p>
@@ -50,15 +50,15 @@ Subtitling and dubbing videos today forces an ugly trade-off. Online SaaS studio
 **Run speech recognition, translation, and voice synthesis directly on Apple Silicon—offline after downloading models.** FinalSub bundles Metal-accelerated `Whisper.cpp` v1.9.6 alongside native `sherpa-onnx` engines including zero-Python **Parakeet TDT 0.6B V3 (25 languages)**, **SenseVoice**, **Paraformer**, **Qwen3-ASR**, and **FireRedASR2** (20+ Chinese dialects). Pair them with local **Ollama** for free LLM translation and crash-isolated local TTS workers (**Kokoro** 103 voices, **VITS** 174 speakers, **ZipVoice** zero-shot Chinese/English voice cloning). Need cloud scale on a tight deadline? Switch per task to 8 cloud ASR protocols, 19 translation providers (including free auto-fallback), or 5 cloud TTS engines (including ElevenLabs & Volcengine Doubao V3).
 
 ### 2. Sync-Locked Bilingual Translation & Visual Proofreading
-**Stop fixing broken timestamps and inconsistent names after LLM hallucinations.** FinalSub locks cue indices with strict JSON schemas, injects context-matched terms from up to 64 custom glossaries (10,000 entries), checks source-echo similarity, and retries only drifted cues instead of discarding whole files. Review results in a timeline-linked video proofreader with integer-millisecond precision, built-in quality checks, OpenCC Simplified/Traditional conversion, automatic backup recovery, and Bilibili-safe bilingual `SRT` defaults (plus `VTT`, `ASS/SSA`, `LRC`, and `TXT`).
+**Stop fixing broken timestamps and inconsistent names after LLM hallucinations.** FinalSub locks cue indices with strict JSON schemas, sends cues in spoken order together with the lines around them, injects context-matched terms from up to 64 custom glossaries (10,000 entries), checks source-echo similarity, and retries only drifted cues instead of discarding whole files. Review results in a timeline-linked video proofreader with integer-millisecond precision, built-in quality checks that also point out speech with no subtitle, OpenCC Simplified/Traditional conversion, automatic backup recovery, and Bilibili-safe bilingual `SRT` defaults (plus `VTT`, `ASS/SSA`, `LRC`, and `TXT`).
 
 ### 3. Resumable AI Dubbing & Studio FFmpeg Composition
-**Go from raw footage—or an existing subtitle file—to a dubbed, styled video master in one queue.** Generate and align up to 10,000 cues per resumable session with per-line voice overrides, reusable `.svoice` voice profiles, and automatic `atempo` timing fit (flagging cues over 1.5× for review). Export directly through bundled static FFmpeg with **sidechain auto-ducking** under voiceovers, visual ASS subtitle style presets, lossless soft-muxed `MKV` or hard-burned `MP4`, VideoToolbox hardware H.264 with automatic CPU fallback, idle-sleep prevention, and optional human review gates before dubbing or final render.
+**Go from raw footage—or an existing subtitle file—to a dubbed, styled video master in one queue.** Generate and align up to 10,000 cues per resumable session with a voice for each speaker, per-line voice overrides, reusable `.svoice` voice profiles, and automatic `atempo` timing fit (flagging cues over 1.5× for review). Export directly through bundled static FFmpeg with **sidechain auto-ducking** under voiceovers, visual ASS subtitle style presets, lossless soft-muxed `MKV` or hard-burned `MP4`, VideoToolbox hardware H.264 with automatic CPU fallback, idle-sleep prevention, and optional human review gates before dubbing or final render.
 
 | Video-Linked Bilingual Proofreading | Resumable Line-by-Line AI Dubbing |
 | :---: | :---: |
-| <img src="./docs/screenshots/proofread-en-light.webp" alt="FinalSub proofreading screen: source and translation edited line by line, with the synced picture and subtitle checks on the right" width="100%" /> | <img src="./docs/screenshots/dubbing-en-light.webp" alt="FinalSub dubbing workbench: each line shows how long it takes to speak, a line that runs over offers to speed up, with the synced picture and voice settings on the right" width="100%" /> |
-| *Edit source and translation side by side while the picture follows; lines that are too long or too fast to read are flagged for you.* | *See how long every line takes to speak, fix the ones that run over, and give any single line its own voice.* |
+| <img src="./docs/screenshots/proofread-en-light.webp" alt="FinalSub proofreading screen: source and translation edited line by line, with the synced picture and subtitle checks on the right" width="100%" /> | <img src="./docs/screenshots/dubbing-en-light.webp" alt="FinalSub dubbing workbench: each line shows who says it and how long it takes to speak, with the synced picture and a voice for each speaker on the right" width="100%" /> |
+| *Edit source and translation side by side while the picture follows; lines that are too long or too fast to read are flagged for you.* | *Give each speaker their own voice, see how long every line takes to speak, and fix the ones that run over.* |
 
 ---
 
@@ -66,17 +66,17 @@ Subtitling and dubbing videos today forces an ugly trade-off. Online SaaS studio
 
 **Prerequisites:** macOS 12+ on Apple Silicon (`arm64`), a ~48 MB download that takes about 120 MB once installed, plus disk space for the local models you choose. No Python, Conda, or Homebrew required for bundled native engines (optional `uv` only if you enable Parakeet MLX V2).
 
-1. **Download & verify integrity** — grab `FinalSub-1.0.17-macos-arm64-self-signed.dmg` and its matching `.sha256` file from the [Latest Release](https://github.com/GravityPoet/FinalSub/releases/latest), then verify in Terminal:
+1. **Download & verify integrity** — grab `FinalSub-1.0.18-macos-arm64-self-signed.dmg` and its matching `.sha256` file from the [Latest Release](https://github.com/GravityPoet/FinalSub/releases/latest), then verify in Terminal:
 
 ```bash
 cd ~/Downloads
-shasum -a 256 -c FinalSub-1.0.17-macos-arm64-self-signed.dmg.sha256
+shasum -a 256 -c FinalSub-1.0.18-macos-arm64-self-signed.dmg.sha256
 ```
 
 Expected output:
 
 ```text
-FinalSub-1.0.17-macos-arm64-self-signed.dmg: OK
+FinalSub-1.0.18-macos-arm64-self-signed.dmg: OK
 ```
 
 2. **Install & approve once** — open the DMG, drag `FinalSub.app` into `/Applications`, and launch it. Because Apple Developer ID notarization is pending, macOS prompts once per fresh DMG install: click **Open Anyway** under **System Settings → Privacy & Security → Security** (full steps & pinned certificate fingerprint in [Self-Signed macOS Install Guide](./docs/macos-self-signed-install.md)). Starting with v1.0.12, future releases update inside the app via signed **Install & Restart**.
@@ -114,7 +114,7 @@ If FinalSub saves you recurring SaaS bills or hours of manual editing every mont
 
 ## Privacy, Security & Licensing
 
-- **Explicit Data Boundaries:** Local ASR, Ollama translation, and local TTS keep all media and text on your Mac. Cloud ASR/TTS require explicit upload consent; Cloud ASR chunks audio locally via bundled Silero VAD v5.1.2 before uploading speech segments. Optional crash telemetry is disabled by default.
+- **Explicit Data Boundaries:** Local ASR, Ollama translation, local TTS, and telling speakers apart keep all media and text on your Mac, and voiceprints are never saved. Cloud ASR/TTS require explicit upload consent; Cloud ASR chunks audio locally via bundled Silero VAD v5.1.2 before uploading speech segments. Optional crash telemetry is disabled by default.
 - **Prompt-Free Encrypted Secrets:** On macOS, API keys live in an app-private `XChaCha20-Poly1305` encrypted vault (`OsRng` CSPRNG, owner-only permissions) so you are not nagged by repeated system password popups. Windows and Linux use their native OS credential stores. Plaintext secrets are never returned to the frontend or logged.
 - **Licensing & Credits:** FinalSub's public application source code is open source under **[AGPL-3.0](./LICENSE)**. For closed-source integration without AGPL-3.0 copyleft obligations, contact Entropyhalo&#64;proton.me. Bundled standalone FFmpeg sidecars are distributed unmodified via subprocess aggregation under **GPL-2.0-or-later** (macOS) / **GPL-3.0-or-later** (Windows/Linux)—see [FFmpeg License Notice](./src-tauri/licenses/ffmpeg-NOTICE.md). Early architectural inspiration came from [SmartSub](https://github.com/buxuku/SmartSub) (MIT License, Copyright © 2024 Lin Xiaodong); full dependency notices live in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
 
@@ -129,7 +129,7 @@ If FinalSub saves you recurring SaaS bills or hours of manual editing every mont
 - **Cloud ASR (8 protocols, opt-in):** OpenAI-compatible, ElevenLabs, Deepgram, Gladia, Volcengine, Tencent Cloud, Alibaba Cloud, iFlytek.
 - **Translation (19 providers, 21 target languages / 22 source options):** Local `Ollama`, Free Auto-Fallback (`auto-free`), DeepSeek, Gemini, Qwen, Doubao, Azure OpenAI, SiliconFlow, DeerAPI, Custom OpenAI-compatible, Google, DeepLX, Microsoft Azure, Baidu, Alibaba Cloud, Volcengine, Tencent Cloud, iFlytek, NiuTrans.
 - **Local TTS (3 models, crash-isolated workers):** `Kokoro multi-lang v1.1` (zh/en, 103 voices, 24 kHz), `VITS AIShell3` (zh, 174 speakers, 8 kHz), `ZipVoice distill zh/en` (zero-shot voice cloning, 24 kHz).
-- **Cloud TTS (5 protocols, opt-in):** OpenAI-compatible, Azure Speech, ElevenLabs (with Instant Voice Cloning), Volcengine Doubao V3 (with voice cloning), Edge TTS (no-key free trial; non-commercial notice).
+- **Cloud TTS (5 protocols, opt-in):** OpenAI-compatible (including OpenAI Realtime), Azure Speech, ElevenLabs (with Instant Voice Cloning), Volcengine Doubao V3 (with voice cloning), Edge TTS (no-key free trial; non-commercial notice).
 - **Subtitle & Output Formats:** Import/export `SRT`, `VTT`, `ASS/SSA`, `LRC`; export `TXT`; hard-burned `MP4` / soft-muxed `MKV`; `WAV` / `MP3` dubbed audio; `.svoice` v1 voice profiles.
 
 </details>
@@ -169,5 +169,5 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 ---
 
 <p align="center">
-  <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download FinalSub v1.0.17 for macOS (Apple Silicon)</strong></a>
+  <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download FinalSub v1.0.18 for macOS (Apple Silicon)</strong></a>
 </p>

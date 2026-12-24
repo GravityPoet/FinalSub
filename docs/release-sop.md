@@ -1652,6 +1652,84 @@ Access to the apps the user approved earlier in this session expired after a whi
 
 - 构建安装一完成、用户还在电脑前时，就把需要授权的真机检查一次做完；授权过期后先推进不需要人的步骤（演练打包、离屏检查、发布后匿名复验），不要让发布卡在弹窗上。
 
+### 2026-12-24：临时目录里的 Cargo 依赖路径会被编译进公开程序
+
+现象：
+
+- 1.0.17 的公开更新包里带着含本机用户名的目录；用临时目录里的依赖构建的本机 1.0.17 程序里能搜到该临时目录路径 2262 处。
+
+原因：
+
+- Rust 编译会把依赖源码路径写进二进制；临时依赖目录往往含本机用户名，直接打包就会带进公开包。
+
+处理：
+
+- 先把离线依赖克隆到不含用户名的固定路径（1.0.18 用 `/private/tmp/finalsub-1018/cargo-home`），打包时设 `CARGO_HOME=<该路径>`、`CARGO_NET_OFFLINE=true`。
+- `package_ok` 用 `tar -xOzf` 取出 `.app.tar.gz` 里的主程序，`LC_ALL=C grep -a claude-501` 应无命中。1.0.18 演练打包通过，本机装好的主程序检查为 0 处。
+
+防复发：
+
+- 打包前确认 `CARGO_HOME` 不含用户名；打包后对更新包内的主程序做二进制字符串检查，命中就停。量体积用 `tar -tvzf`，不要解压出 `.app`。
+
+### 2026-12-24：临时目录里解压出的 FinalSub.app 会让装机检查失败
+
+现象：
+
+- `/private/tmp` 或 `$TMPDIR` 里留着解压出来的 `FinalSub.app` 时，装机脚本会报 `duplicate app bundles` 并失败。
+
+原因：
+
+- 安装入口会在临时目录里找同名应用的副本，找到就拒绝替换，避免装错。
+
+处理：
+
+- 量体积不解压：用 `tar -tvzf <app.tar.gz>` 和 `stat -f %z`。
+- 已经解压过的副本改个名，例如加 `.bak`，它就不会再被当成应用；不要删用户的其他文件。
+- 1.0.18 的 `run.sh install` 会先查这两处有没有 `FinalSub*.app`，有就停下。
+
+防复发：
+
+- 装机和演练打包都只用不解压的方式检查体积；上次量体积留下的解压副本要先清出 `FinalSub*.app` 名字。
+
+### 2026-12-24：README 等公开发布之后再推
+
+现象：
+
+- 1.0.17 发版时 README 比正式发布早推了 4 小时 44 分；那段时间 GitHub 首页写着一个还不存在的下载版本。
+
+原因：
+
+- README 提交发生在正式 Release 创建之前，公开页面提前展示了新版本号和下载文件名。
+
+处理：
+
+- 1.0.18 起，顺序固定为 `publish` → `verify` → 更新 README/截图 → `docs` 提交推送。
+
+防复发：
+
+- README、截图和更新说明的提交必须晚于 `verify` 通过；写到一半停下时，公开页面仍只描述已发布的版本。
+
+### 2026-12-24：macOS 自带 bash 把变量名后的中文逗号算进变量名
+
+现象：
+
+```text
+/private/tmp/finalsub-1018/tools/run.sh: line 139: new�: unbound variable
+```
+
+原因：
+
+- macOS `/bin/bash` 3.2.57 在 `LANG=C.UTF-8` 下解析 `$new，` 时，把中文逗号的首字节（0xEF）并进变量名；变量未定义，在 `set -u` 下报 unbound variable。同样的语句在 `LC_ALL=C` 下可运行。
+- 1.0.18 执行 `run.sh commit` 时，提交已经推送，但脚本在打印成功行前中断，`release.sha` 没写；检查远端 `main` 确认与本地同为 `8bc752ee52f7e818b3e2105659b6701d06e9fc0e` 后，才用 `git rev-parse HEAD > release.sha` 补齐。
+
+处理：
+
+- 变量后紧跟中文或全角标点时用 `${var}`。这次改了附件脚本里的 `run.sh`（6 处）和 `verify_public.sh`（1 处），改后 `bash -n` 通过，`run.sh status` 正常。
+
+防复发：
+
+- 写含中文输出的 bash 脚本时，`$var` 后接非 ASCII 字符一律改成 `${var}`；发布前在与执行相同的 locale 下实跑脚本。脚本没打印 `SUCCESS` 时先核对远端和本地状态，不要直接当成失败或成功。
+
 ### 追加模板
 
 后续遇到新问题，按这个格式追加：
