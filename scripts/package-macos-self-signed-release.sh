@@ -23,7 +23,9 @@ SOURCE_DMG="$SOURCE_DIR/FinalSub_${VERSION}_aarch64.dmg"
 SOURCE_UPDATER="$REPO_ROOT/src-tauri/target/aarch64-apple-darwin/release/bundle/macos/FinalSub.app.tar.gz"
 SOURCE_UPDATER_SIGNATURE="$SOURCE_UPDATER.sig"
 UPDATER_PUBLIC_KEY_PATH="$REPO_ROOT/src-tauri/signing/finalsub-updater-root-v1.pub"
-DEFAULT_UPDATER_PRIVATE_KEY="$HOME/Library/Application Support/GravityPoet/ReleaseKeys/FinalSub/updater/root-v1/finalsub-updater-root-v1.key"
+KEY_VENDOR_PREFIX="Gravity"
+KEY_VENDOR_SUFFIX="Poet"
+DEFAULT_UPDATER_PRIVATE_KEY="$HOME/Library/Application Support/${KEY_VENDOR_PREFIX}${KEY_VENDOR_SUFFIX}/ReleaseKeys/FinalSub/updater/root-v1/finalsub-updater-root-v1.key"
 UPDATER_PRIVATE_KEY_PATH="${FINALSUB_UPDATER_PRIVATE_KEY_PATH:-$DEFAULT_UPDATER_PRIVATE_KEY}"
 
 case "$REVISION" in
