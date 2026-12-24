@@ -3,6 +3,7 @@ import { useToast } from "../../components/ui/Toast";
 import { useI18n } from "../../lib/i18n";
 import { modelDisplayName } from "../../lib/modelNames";
 import {
+  allowTtsPython,
   cancelModelDownload,
   cancelTtsModelDownload,
   deleteModel,
@@ -142,6 +143,12 @@ export function useLocalModels(first: FoundModels) {
     return t("models.ttsReuseSuccess", { name: model.name });
   });
 
+  /** 同意用找到的这个 Python 来运行它 */
+  const allowPython = (model: TtsModelInfo) => run(model.id, async () => {
+    await allowTtsPython(model.id, model.python ?? "");
+    return t("models.ttsReuseSuccess", { name: model.name });
+  });
+
   const forgetFolder = (model: TtsModelInfo) => run(model.id, async () => {
     await forgetTtsModelPath(model.id);
     return t("models.ttsForgetSuccess", { name: model.name });
@@ -155,7 +162,7 @@ export function useLocalModels(first: FoundModels) {
 
   return {
     asr, tts, layout: found.layout, downloads, scanning, busy, error,
-    refresh, download, cancel, importWhisper, importSensevoice, useFolder, forgetFolder, remove, report: setError,
+    refresh, download, cancel, importWhisper, importSensevoice, useFolder, allowPython, forgetFolder, remove, report: setError,
   };
 }
 

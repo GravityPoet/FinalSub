@@ -1,7 +1,7 @@
 """驱动用户本机的 VoxCPM2：从标准输入逐行收 JSON 请求，念完存成 WAV，再逐行回 JSON。
 
 FinalSub 用用户自己装好 mlx-audio 的 Python 启动它（python -I -B -u -c），协议和 worker.rs 一致。
-不联网，也不改动那个环境；第一句来了才加载模型，约占 5 GB 内存，闲下来由 FinalSub 停掉。
+不联网，也不改动那个环境；第一句来了才加载模型，最多约占 6 GB 内存，闲下来由 FinalSub 停掉。
 """
 
 import json

@@ -19,6 +19,7 @@ import {
   type TtsProviderProfile, type TtsSynthesisResult, type VoiceProfile, type VoiceProfileLanguage,
 } from "../../lib/tauri";
 import { reasonText } from "../../lib/useProblem";
+import type { CloneGap } from "../dubbing/voice";
 import { QUALITY, issueText } from "./voiceClip";
 
 /** 试听用的话，跟着音色的语言走，和界面语言无关 */
@@ -34,13 +35,14 @@ const safeFileName = (value: string) => value.replace(/[\\/:*?"<>|]/g, "-").trim
 interface VoiceDetailProps {
   profile: VoiceProfile;
   provider?: TtsProviderProfile;
-  cloneModelReady: boolean;
+  /** 还不能用本机音色念时差什么 */
+  gap: CloneGap | null;
   onChanged: (profile: VoiceProfile) => void;
   onRemoved: (id: string) => void;
 }
 
 /** 一个音色：听原来的录音、让它念一句、拿去配音。换一个音色时整个组件重建。 */
-export function VoiceDetail({ profile, provider, cloneModelReady, onChanged, onRemoved }: VoiceDetailProps) {
+export function VoiceDetail({ profile, provider, gap, onChanged, onRemoved }: VoiceDetailProps) {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
   const { showToast } = useToast();
@@ -258,8 +260,8 @@ export function VoiceDetail({ profile, provider, cloneModelReady, onChanged, onR
                 <h3 className="section-title">{t("voices.speakTitle")}</h3>
                 <p className="field-hint">{provider ? t("voices.speakCloudHint", { name: provider.name }) : t("voices.speakHint")}</p>
               </div>
-              {local && !cloneModelReady ? (
-                <Button onClick={() => navigate("/models?show=tts")}>{t("voices.getCloneModel")}</Button>
+              {local && gap ? (
+                <Button onClick={() => navigate("/models?show=tts")}>{t(gap === "voices.cloneWaiting" ? "voices.goAllow" : "voices.getCloneModel")}</Button>
               ) : provider && !provider.text_upload_consent ? (
                 <Button onClick={() => navigate(`/models?show=tts:${provider.id}`)}>{t("voices.allowUpload")}</Button>
               ) : (
@@ -269,7 +271,7 @@ export function VoiceDetail({ profile, provider, cloneModelReady, onChanged, onR
                 </Button>
               )}
             </div>
-            {local && !cloneModelReady && <Notice>{t("voices.cloneModelMissing")}</Notice>}
+            {local && gap && <Notice>{t(gap)}</Notice>}
             {provider && !provider.text_upload_consent && <Notice>{t("voices.uploadNotAllowed", { name: provider.name })}</Notice>}
             <Textarea rows={2} maxLength={200} value={line} aria-label={t("voices.speakLine")} onChange={(event) => setLine(event.target.value)} />
             {failure && <Notice tone="danger">{failure}</Notice>}

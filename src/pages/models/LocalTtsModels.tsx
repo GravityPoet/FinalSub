@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { ExternalLink, FolderInput, Trash2, Unlink } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
+import { Button } from "../../components/ui/Button";
+import { Notice } from "../../components/ui/Notice";
 import { useI18n, type TranslationKey } from "../../lib/i18n";
 import { openUrl, type TtsModelFamily, type TtsModelInfo } from "../../lib/tauri";
 import { reasonText } from "../../lib/useProblem";
@@ -47,13 +49,22 @@ export function LocalTtsModels({ local }: { local: LocalModels }) {
             ? [{ label: t("models.deleteAction"), icon: <Trash2 size={14} />, tone: "danger", action: askRemove }]
             : [
               ...(!installed ? [{ label: t("models.ttsUseExisting"), icon: <FolderInput size={14} />, action: () => void local.useFolder(model) }] : []),
-              // 自动找到的文件夹“不再使用”也没用，下次扫描还会找到
-              ...(installed && model.registered ? [{ label: t("models.ttsForget"), detail: t("models.ttsForgetHint"), icon: <Unlink size={14} />, action: () => void local.forgetFolder(model) }] : []),
+              // 自动找到的文件夹下次扫描还会找到，“不再使用”只对选过的、允许过的有意义
+              ...(installed && (model.registered || (isBorrowed(model) && model.status === "ready")) ? [{ label: t("models.ttsForget"), detail: t("models.ttsForgetHint"), icon: <Unlink size={14} />, action: () => void local.forgetFolder(model) }] : []),
               { label: t("models.ttsOfficialSource"), icon: <ExternalLink size={14} />, action: () => void openUrl(model.download_url) },
             ]}
         >
           {installed && model.location === "external" && model.path && (
             <p className="select-text break-all font-mono text-xs leading-5 text-text-tertiary">{model.path}</p>
+          )}
+          {model.status === "needs-consent" && (
+            <Notice
+              className="mt-2"
+              action={<Button size="sm" variant="primary" disabled={local.busy !== ""} onClick={() => void local.allowPython(model)}>{t("models.ttsAllow")}</Button>}
+            >
+              {t("models.ttsAskPython")}
+              <span className="mt-1 block select-text break-all font-mono text-xs leading-5">{model.python}</span>
+            </Notice>
           )}
           {model.status === "incomplete" && model.missing_files.length > 0 && (
             <p className="text-[12.5px] leading-[18px] text-warning">

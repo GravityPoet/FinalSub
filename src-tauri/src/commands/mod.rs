@@ -615,7 +615,18 @@ pub async fn register_tts_model_path(
     Ok(info)
 }
 
-/// 仅移除外部路径登记；源模型文件永远保留。
+/// 用户同意用找到的这个 Python 运行 VoxCPM2；没同意之前一次都不运行。
+#[tauri::command]
+pub fn allow_tts_python(
+    state: State<'_, AppState>,
+    model_id: String,
+    python: String,
+) -> Result<TtsModelInfo, String> {
+    crate::core::tts::allow_python(&state.app_config_dir, &model_id, &python)
+        .map_err(|error| error.to_string())
+}
+
+/// 仅移除外部路径登记和运行 Python 的许可；源模型文件永远保留。
 #[tauri::command]
 pub async fn forget_tts_model_path(
     state: State<'_, AppState>,
@@ -880,7 +891,7 @@ async fn speak_with_voice(
         .into_iter()
         .find(|model| model.clone_only && model.status == TtsModelStatus::Ready)
         .map(|model| model.id)
-        .ok_or_else(|| "请先在“模型管理”下载声音克隆模型".to_string())?;
+        .ok_or_else(|| "请先在“模型管理”准备好声音克隆模型".to_string())?;
     let request = LocalTtsSynthesisRequest {
         model_id,
         text,

@@ -18,9 +18,9 @@ pub use casting::{
 pub(crate) use download::download_model_impl;
 pub use engine::{LocalTtsSynthesisRequest, TtsSynthesisResult};
 pub use models::{
-    delete_managed_model, list_models, register_external_model, remove_external_registration,
-    resolved_models_root, set_models_root, TtsModelFamily, TtsModelInfo, TtsModelLocation,
-    TtsModelSpec, TtsModelStatus, TtsVoice,
+    allow_python, delete_managed_model, list_models, register_external_model,
+    remove_external_registration, resolved_models_root, set_models_root, TtsModelFamily,
+    TtsModelInfo, TtsModelLocation, TtsModelSpec, TtsModelStatus, TtsVoice,
 };
 pub(crate) use models::{find_spec, managed_models_root};
 pub use providers::{

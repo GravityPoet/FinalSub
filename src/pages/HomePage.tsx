@@ -79,7 +79,7 @@ import {
 import { checkTranslationService, providerDisplayName, type TranslationServiceStatus } from "../lib/translationProviders";
 import { SpeakerSwitch } from "./dubbing/SpeakerSwitch";
 import { LanguageNotice, VoiceOptions } from "./dubbing/VoiceSettings";
-import { NO_VOICE, canSpeakTogether, cloneModelFor, fluency, resolveVoice, voiceFor } from "./dubbing/voice";
+import { NO_VOICE, canSpeakTogether, cloneGap, cloneModelFor, fluency, resolveVoice, voiceFor } from "./dubbing/voice";
 import { RecipeMenu, type BuiltInRecipe } from "./home/RecipeMenu";
 
 /** 右侧检查器显示哪条轨道的设置 */
@@ -874,9 +874,7 @@ export default function HomePage() {
       : t("home.pipelineNeedsVideo"))
     : (!downstreamInputReady
       ? t("home.pipelineNeedsMedia")
-      : (enableDubbing && !dubbingReady
-        ? t("home.pipelineNeedsTts")
-        : (!timedSubtitleReady ? t("home.pipelineNeedsTimedSubtitle") : "")));
+      : (!timedSubtitleReady ? t("home.pipelineNeedsTimedSubtitle") : ""));
 
   const handleSelectMedia = async () => {
     setError("");
@@ -1430,8 +1428,25 @@ export default function HomePage() {
     return option ? t(option.labelKey) : value;
   };
 
-  /** 音色自己出了问题：找不到、没训练好；缺模型不算 */
-  const brokenVoice = ownVoice?.problem && ownVoice.problem !== "dubbing.cloneEngineUnavailable";
+  /** 配音卡在哪：怎么说、去哪里解决 */
+  const dubbingGap = (): { short: TranslationKey; detail: TranslationKey; label: TranslationKey; to: string } => {
+    // 一个声音都没得选时，看用户自己的克隆模型走到哪一步：先允许使用，再建一个音色
+    const clone = cloneGap(ttsModels);
+    const problem = ownVoice?.problem ?? (dubbingTargetId || clone === "voices.cloneModelMissing" ? null : clone ?? "home.needsOwnVoice");
+    switch (problem) {
+      case "voices.cloneWaiting":
+        return { short: "models.sideWaiting", detail: problem, label: "voices.goAllow", to: "/models?show=tts" };
+      case "home.needsOwnVoice":
+        return { short: "home.blockNoVoice", detail: problem, label: "voices.newVoice", to: "/voices?show=new" };
+      case null:
+      case "dubbing.cloneEngineUnavailable":
+        return { short: "home.blockTts", detail: problem ?? "home.pipelineNeedsTts", label: "home.downloadModel", to: "/models?show=tts" };
+      // 其余是音色自己的问题：找不到、没训练好
+      default:
+        return { short: "home.blockVoice", detail: problem, label: "dubbing.goFix", to: "/voices" };
+    }
+  };
+  const dubbingBlock = dubbingReady ? null : dubbingGap();
   /** 挡住开工的那一件事：在哪条轨道、怎么说、怎么修。一次只说一件。 */
   const modelChecking = taskNeedsAsr && engineId === "parakeet-mlx" && activeModel?.status === "downloaded" && !parakeetRuntime;
   const blocker: { panel: Panel; short: string; detail: string; fix?: { label: string; run: () => void } } | null =
@@ -1469,14 +1484,12 @@ export default function HomePage() {
                 detail: pipelinePrerequisiteHint,
                 fix: { label: t("home.turnOffCompose"), run: () => setEnableCompose(false) },
               }
-            : !dubbingReady
+            : dubbingBlock
               ? {
                   panel: "dub",
-                  short: t(brokenVoice ? "home.blockVoice" : "home.blockTts"),
-                  detail: ownVoice?.problem ? t(ownVoice.problem) : pipelinePrerequisiteHint,
-                  fix: brokenVoice
-                    ? { label: t("dubbing.goFix"), run: () => navigate("/voices") }
-                    : { label: t("home.downloadModel"), run: () => navigate("/models?show=tts") },
+                  short: t(dubbingBlock.short),
+                  detail: t(dubbingBlock.detail),
+                  fix: { label: t(dubbingBlock.label), run: () => navigate(dubbingBlock.to) },
                 }
               : !timedSubtitleReady
                 ? {
@@ -1989,8 +2002,8 @@ export default function HomePage() {
             </optgroup>
           </Select>
         </Field>
-        <div className={ownVoice ? undefined : "grid grid-cols-[minmax(0,1fr)_6rem] gap-2.5"}>
-          {!ownVoice && (
+        <div className={ownVoice || !dubbingTargetId ? undefined : "grid grid-cols-[minmax(0,1fr)_6rem] gap-2.5"}>
+          {!ownVoice && dubbingTargetId && (
             <Field label={t("home.dubbingVoice")} htmlFor="pipeline-tts-voice">
               {dubbingEngine === "local" && selectedTtsModel?.voices.length ? (
                 <Select id="pipeline-tts-voice" value={dubbingVoice} onChange={(event) => setPickedVoice({ id: event.target.value, language: spokenLanguage })}>

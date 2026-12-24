@@ -93,6 +93,14 @@ export function cloneModelFor(models: TtsModelInfo[], picked = ""): TtsModelInfo
   return ready.find(({ id }) => id === picked) ?? ready[0] ?? null;
 }
 
+/** 还不能模仿录音时差什么：模型找到了、等用户允许，还是根本没有 */
+export type CloneGap = "voices.cloneWaiting" | "voices.cloneModelMissing";
+
+export function cloneGap(models: TtsModelInfo[]): CloneGap | null {
+  if (cloneModelFor(models)) return null;
+  return models.some((model) => model.clone_only && model.status === "needs-consent") ? "voices.cloneWaiting" : "voices.cloneModelMissing";
+}
+
 /** 没配过音时先选好一个能直接用的，优先不联网的。 */
 export function defaultChoice({ models, providers, profiles }: VoiceCatalog): VoiceChoice {
   const local = models.find((model) => model.status === "ready" && !model.clone_only);
@@ -158,7 +166,7 @@ export function resolveVoice(choice: VoiceChoice, { models, providers, profiles 
         voice: model?.default_voice_id ?? "",
         referenceAudio: profile.reference_audio_path,
         referenceText: profile.reference_text,
-        problem: model ? null : "dubbing.cloneEngineUnavailable",
+        problem: model ? null : cloneGap(models) === "voices.cloneWaiting" ? "voices.cloneWaiting" : "dubbing.cloneEngineUnavailable",
       };
     }
     const provider = providers.find((item) => item.id === profile.provider_id) ?? null;
@@ -168,8 +176,9 @@ export function resolveVoice(choice: VoiceChoice, { models, providers, profiles 
   }
 
   if (choice.source.startsWith("local:")) {
-    const model = models.find((item) => item.id === id && item.status === "ready");
-    if (!model) return empty;
+    const model = models.find((item) => item.id === id);
+    if (model?.status === "needs-consent") return { ...empty, problem: "voices.cloneWaiting" };
+    if (model?.status !== "ready") return empty;
     const engine: DubbingEngineSelection = { kind: "local", model_id: model.id };
     if (!model.clone_only) return { ...empty, model, engine, voice: choice.voice, problem: null };
     const referenceText = needsTranscript(model) ? choice.referenceText.trim() : "";

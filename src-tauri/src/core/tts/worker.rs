@@ -862,9 +862,15 @@ done
     #[tokio::test]
     #[ignore = "requires VoxCPM2, its mlx-audio environment, and FINALSUB_VOXCPM_REFERENCE pointing to a short WAV"]
     async fn voxcpm_speaks_with_the_model_on_this_mac() {
+        use super::super::models::{allow_python, list_models, resolve_ready_model};
         let folder = tempfile::TempDir::new().unwrap();
-        let model =
-            super::super::models::resolve_ready_model(folder.path(), "voxcpm2-mlx").unwrap();
+        let found = list_models(folder.path())
+            .unwrap()
+            .into_iter()
+            .find(|model| model.id == "voxcpm2-mlx")
+            .unwrap();
+        allow_python(folder.path(), &found.id, &found.python.unwrap()).unwrap();
+        let model = resolve_ready_model(folder.path(), &found.id).unwrap();
         let request = LocalTtsSynthesisRequest {
             text: "我们需要看到通胀继续降温。".into(),
             reference_audio_path: std::env::var("FINALSUB_VOXCPM_REFERENCE").ok(),

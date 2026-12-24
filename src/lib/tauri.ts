@@ -325,7 +325,7 @@ export interface AsrModelInfo {
 }
 
 export type TtsModelFamily = "kokoro" | "vits" | "zipvoice" | "voxcpm";
-export type TtsModelStatus = "ready" | "not-installed" | "incomplete";
+export type TtsModelStatus = "ready" | "needs-consent" | "not-installed" | "incomplete";
 export type TtsModelLocation = "managed" | "external";
 
 export interface TtsVoice {
@@ -355,6 +355,8 @@ export interface TtsModelInfo {
   location: TtsModelLocation | null;
   /** 用户亲手选的文件夹；自动找到的为 false */
   registered: boolean;
+  /** 运行它要用的、用户自己电脑上的 Python；只有 VoxCPM2 有 */
+  python: string | null;
   missing_files: string[];
 }
 
@@ -961,6 +963,10 @@ export async function registerTtsModelPath(
   sourcePath: string,
 ): Promise<TtsModelInfo> {
   return invoke("register_tts_model_path", { modelId, sourcePath });
+}
+
+export async function allowTtsPython(modelId: string, python: string): Promise<TtsModelInfo> {
+  return invoke("allow_tts_python", { modelId, python });
 }
 
 export async function forgetTtsModelPath(modelId: string): Promise<void> {
@@ -2256,6 +2262,7 @@ function createMockTtsModels(): TtsModelInfo[] {
       path: "<HOME>/Local-LLM/tts/kokoro-multi-lang-v1_1",
       location: "external",
       registered: true,
+      python: null,
       missing_files: [],
     },
     {
@@ -2275,6 +2282,7 @@ function createMockTtsModels(): TtsModelInfo[] {
       path: null,
       location: null,
       registered: false,
+      python: null,
       missing_files: ["model.onnx", "tokens.txt", "lexicon.txt"],
     },
     {
@@ -2294,6 +2302,7 @@ function createMockTtsModels(): TtsModelInfo[] {
       path: null,
       location: null,
       registered: false,
+      python: null,
       missing_files: ["encoder.int8.onnx", "decoder.int8.onnx", "vocos_24khz.onnx"],
     },
   ];
@@ -2813,6 +2822,11 @@ function mockInvokeResult(command: string, args?: InvokeArgs): unknown {
       ));
       return mockTtsModelsState.find((model) => model.id === modelId);
     }
+    case "allow_tts_python":
+      mockTtsModelsState = currentMockTtsModels().map((model) => (
+        model.id === args?.modelId ? { ...model, status: "ready" as const } : model
+      ));
+      return mockTtsModelsState.find((model) => model.id === args?.modelId);
     case "forget_tts_model_path":
       mockTtsModelsState = currentMockTtsModels().map((model) => (
         model.id === args?.modelId

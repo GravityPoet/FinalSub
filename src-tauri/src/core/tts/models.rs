@@ -32,6 +32,8 @@ pub enum TtsModelLocation {
 #[serde(rename_all = "kebab-case")]
 pub enum TtsModelStatus {
     Ready,
+    /// 都找到了，等用户同意运行他电脑上的 Python
+    NeedsConsent,
     NotInstalled,
     Incomplete,
 }
@@ -102,6 +104,8 @@ pub struct TtsModelInfo {
     pub location: Option<TtsModelLocation>,
     /// 用户亲手选的文件夹；自动找到的为假
     pub registered: bool,
+    /// 运行它要用的 Python；只有 VoxCPM2 有，其他模型由 FinalSub 自己运行
+    pub python: Option<String>,
     pub missing_files: Vec<String>,
 }
 
@@ -109,7 +113,7 @@ pub struct TtsModelInfo {
 pub(crate) struct ReadyTtsModel {
     pub spec: TtsModelSpec,
     pub path: PathBuf,
-    /// 运行 VoxCPM2 的 Python；其他模型由 FinalSub 自己运行，用不到
+    /// 用户同意过、用来运行 VoxCPM2 的 Python；其他模型用不到
     pub runtime: Option<PathBuf>,
 }
 
@@ -119,6 +123,8 @@ struct TtsModelRegistry {
     version: u32,
     models_root: String,
     external_paths: HashMap<String, String>,
+    /// 用户同意过用来运行 VoxCPM2 的 Python
+    allowed_python: Option<String>,
 }
 
 impl Default for TtsModelRegistry {
@@ -127,6 +133,7 @@ impl Default for TtsModelRegistry {
             version: REGISTRY_VERSION,
             models_root: default_models_root().to_string_lossy().to_string(),
             external_paths: HashMap::new(),
+            allowed_python: None,
         }
     }
 }
@@ -435,6 +442,35 @@ fn common_search_roots(models_root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+struct BorrowedPython {
+    path: PathBuf,
+    allowed: bool,
+}
+
+/// 用哪个 Python 运行 VoxCPM2。用户同意过的还在就一直用它；没同意过，或者那个已经不在了，
+/// 就给出找到的这个，等用户看过、同意了才运行。
+fn borrowed_python(
+    registry: &TtsModelRegistry,
+    model_path: &Path,
+    models_root: &Path,
+) -> Option<BorrowedPython> {
+    let allowed = registry
+        .allowed_python
+        .as_deref()
+        .map(PathBuf::from)
+        .filter(|python| python.ancestors().nth(2).is_some_and(speaks_voxcpm));
+    if let Some(path) = allowed {
+        return Some(BorrowedPython {
+            path,
+            allowed: true,
+        });
+    }
+    voxcpm_runtime(model_path, models_root).map(|path| BorrowedPython {
+        path,
+        allowed: false,
+    })
+}
+
 /// 找能运行 VoxCPM2 的 Python：只在模型所在的文件夹、常用的模型目录和它们的下一层里找。
 fn voxcpm_runtime(model_path: &Path, models_root: &Path) -> Option<PathBuf> {
     if !VOXCPM_SUPPORTED {
@@ -474,6 +510,8 @@ fn runtime_near(places: Vec<PathBuf>, model_path: &Path) -> Option<PathBuf> {
         .filter(|place| place.canonicalize().ok().as_deref() != Some(model_path))
         .flat_map(|place| [".venv", "venv"].map(|name| place.join(name)))
         .find(|environment| speaks_voxcpm(environment))
+        // 同意的是真正的位置，换掉路上的快捷方式就要重新问
+        .and_then(|environment| environment.canonicalize().ok())
         .map(|environment| environment.join("bin/python"))
 }
 
@@ -571,15 +609,16 @@ fn model_info(spec: TtsModelSpec, registry: &TtsModelRegistry, models_root: &Pat
                 .map(|item| (*item).to_string())
                 .collect()
         });
-    if spec.family == TtsModelFamily::Voxcpm
-        && missing.is_empty()
-        && discovered
-            .as_deref()
-            .is_some_and(|path| voxcpm_runtime(path, models_root).is_none())
-    {
+    let borrowed = discovered
+        .as_deref()
+        .filter(|_| spec.family == TtsModelFamily::Voxcpm && missing.is_empty());
+    let python = borrowed.and_then(|path| borrowed_python(registry, path, models_root));
+    if borrowed.is_some() && python.is_none() {
         missing.push(VOXCPM_RUNTIME.into());
     }
-    let status = if discovered.is_some() && missing.is_empty() {
+    let status = if python.as_ref().is_some_and(|python| !python.allowed) {
+        TtsModelStatus::NeedsConsent
+    } else if discovered.is_some() && missing.is_empty() {
         TtsModelStatus::Ready
     } else if inspected.is_some() {
         TtsModelStatus::Incomplete
@@ -613,6 +652,7 @@ fn model_info(spec: TtsModelSpec, registry: &TtsModelRegistry, models_root: &Pat
         path: discovered.map(|path| path.to_string_lossy().to_string()),
         location,
         registered: registered.is_some(),
+        python: python.map(|python| python.path.to_string_lossy().to_string()),
         missing_files: missing,
     }
 }
@@ -660,10 +700,31 @@ pub fn register_external_model(
     Ok(model_info(spec, &registry, &models_root))
 }
 
+/// 用户看过是哪个 Python 之后同意用它来运行 VoxCPM2。
+pub fn allow_python(app_config_dir: &Path, model_id: &str, python: &str) -> Result<TtsModelInfo> {
+    let spec = find_spec(model_id)?;
+    let mut registry = load_registry(app_config_dir)?;
+    let models_root = PathBuf::from(resolved_models_root(app_config_dir)?.path);
+    // 同意的必须是现在找到的这一个，不能借机指定别的程序
+    let found = model_info(spec.clone(), &registry, &models_root).python;
+    if found.as_deref() != Some(python) {
+        return Err(FinalSubError::Validation(
+            "找到的 Python 和刚才显示的不一样了，请重新扫描后再确认".into(),
+        ));
+    }
+    registry.allowed_python = found;
+    save_registry(app_config_dir, &registry)?;
+    Ok(model_info(spec, &registry, &models_root))
+}
+
+/// 不再使用外部模型。VoxCPM2 连同运行 Python 的许可一起收回。
 pub fn remove_external_registration(app_config_dir: &Path, model_id: &str) -> Result<()> {
-    find_spec(model_id)?;
+    let spec = find_spec(model_id)?;
     let mut registry = load_registry(app_config_dir)?;
     registry.external_paths.remove(model_id);
+    if spec.family == TtsModelFamily::Voxcpm {
+        registry.allowed_python = None;
+    }
     save_registry(app_config_dir, &registry)
 }
 
@@ -739,11 +800,19 @@ pub(crate) fn resolve_ready_model(app_config_dir: &Path, model_id: &str) -> Resu
         )));
     }
     let runtime = match spec.family {
-        TtsModelFamily::Voxcpm => Some(voxcpm_runtime(&path, &models_root).ok_or_else(|| {
-            FinalSubError::EngineNotReady(
-                "找到了 VoxCPM2 模型，但没找到能运行它的 mlx-audio 环境".into(),
-            )
-        })?),
+        TtsModelFamily::Voxcpm => {
+            let python = borrowed_python(&registry, &path, &models_root).ok_or_else(|| {
+                FinalSubError::EngineNotReady(
+                    "找到了 VoxCPM2 模型，但没找到能运行它的 mlx-audio 环境".into(),
+                )
+            })?;
+            if !python.allowed {
+                return Err(FinalSubError::EngineNotReady(
+                    "VoxCPM2 要靠你电脑上的 Python 运行，请先在“模型管理”里允许使用".into(),
+                ));
+            }
+            Some(python.path)
+        }
         _ => None,
     };
     Ok(ReadyTtsModel {
@@ -900,6 +969,56 @@ mod tests {
         assert_eq!(near(), Some(voice));
         let beside = python_with(&place.join("models/venv"), MODULE);
         assert_eq!(near(), Some(beside));
+    }
+
+    #[test]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    fn voxcpm_runs_only_the_python_the_user_allowed() {
+        const ID: &str = "voxcpm2-mlx";
+        const MODULE: &str = "mlx_audio/tts/models/voxcpm2";
+        let config = TempDir::new().unwrap();
+        let root = TempDir::new().unwrap();
+        let place = root.path().canonicalize().unwrap();
+        set_models_root(config.path(), place.to_str().unwrap()).unwrap();
+        voxcpm(&place.join("VoxCPM2-8bit"));
+        let first = python_with(&place.join("venv"), MODULE);
+        let allow = |python: &Path| allow_python(config.path(), ID, python.to_str().unwrap());
+        let runs = || {
+            resolve_ready_model(config.path(), ID)
+                .ok()
+                .map(|model| model.runtime.unwrap())
+        };
+        let shown = || {
+            let models = list_models(config.path()).unwrap();
+            let model = models.into_iter().find(|model| model.id == ID).unwrap();
+            (model.status, PathBuf::from(model.python.unwrap()))
+        };
+
+        // 找到了也不运行，只告诉用户是哪一个；同意别的程序不算数
+        assert_eq!(shown(), (TtsModelStatus::NeedsConsent, first.clone()));
+        assert_eq!(runs(), None);
+        assert!(allow(Path::new("/usr/bin/python3")).is_err());
+        assert_eq!(runs(), None);
+        assert_eq!(allow(&first).unwrap().status, TtsModelStatus::Ready);
+        assert_eq!(runs(), Some(first.clone()));
+
+        // 后来又冒出一个排在更前面的，还是用同意过的那个
+        let second = python_with(&place.join(".venv"), MODULE);
+        assert_eq!(shown(), (TtsModelStatus::Ready, first.clone()));
+        assert_eq!(runs(), Some(first.clone()));
+
+        // 同意过的不在了，换一个要重新问
+        std::fs::rename(place.join("venv"), place.join("moved")).unwrap();
+        assert_eq!(shown(), (TtsModelStatus::NeedsConsent, second.clone()));
+        assert_eq!(runs(), None);
+        assert!(allow(&first).is_err());
+        allow(&second).unwrap();
+        assert_eq!(runs(), Some(second.clone()));
+
+        // “不再使用”就是收回
+        remove_external_registration(config.path(), ID).unwrap();
+        assert_eq!(shown(), (TtsModelStatus::NeedsConsent, second));
+        assert_eq!(runs(), None);
     }
 
     #[test]

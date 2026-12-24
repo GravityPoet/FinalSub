@@ -124,11 +124,12 @@ export default function ModelsPage() {
     attempt(() => goTo(`tts:${created.id}`, { tts: created }));
   };
 
-  /** 有模型在下载时显示进度，否则显示有几个能用 */
-  const localDetail = (models: Array<{ id: string }>, ready: number) => {
+  /** 有模型在下载时显示进度，否则显示有几个能用；一个都没有时，有没有在等用户允许的 */
+  const localDetail = (models: Array<{ id: string; status: unknown }>, ready: number) => {
     const running = models.map((model) => local.downloads[model.id]).find((item): item is ModelDownloadProgress => item?.status === "downloading");
     if (running) return t("models.sideDownloading", { percent: Math.round(running.progress * 100) });
-    return ready > 0 ? t("models.sideInstalled", { count: ready }) : t("models.sideNone");
+    if (ready > 0) return t("models.sideInstalled", { count: ready });
+    return t(models.some(({ status }) => status === "needs-consent") ? "models.sideWaiting" : "models.sideNone");
   };
 
   const keyed = (key: Place) => gaps[key] === "" || gaps[key] === "models.needsConsent";

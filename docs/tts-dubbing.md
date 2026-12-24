@@ -9,7 +9,7 @@
 - **本地模型**：文件位于本机，ASR 与 TTS 都可离线运行。
 - **云端服务**：只保存 API endpoint、服务参数和显式上传授权，不下载模型。
 - **本地 ASR**：Whisper、Parakeet、SenseVoice、Paraformer、Qwen3-ASR、FireRedASR2。
-- **本地 TTS**：Kokoro、VITS、ZipVoice。
+- **本地 TTS**：Kokoro、VITS、ZipVoice，以及用户自己准备的 VoxCPM2（只支持 Apple 芯片的 Mac）。
 - **云端 ASR / TTS**：分别维护独立实例和授权，不把服务商模型伪装成本地文件。
 
 本地 TTS 默认受管根目录为 `~/Tools/Local-LLM/tts-models`。列表命令也会有限深度扫描配置目录及 `~/Tools/Local-LLM` 的常见子目录；发现完整模型时直接登记其规范化绝对路径，不复制文件。取消外部登记只删除路径引用，绝不删除源目录。
@@ -19,6 +19,7 @@
 | Kokoro multi-lang v1.1 | `model.int8.onnx`、`voices.bin`、词典、tokens、espeak 数据 | 中英、103 个音色、24 kHz |
 | VITS AIShell3 | `model.onnx`、`tokens.txt`、`lexicon.txt` | 中文、174 个说话人、8 kHz |
 | ZipVoice distill zh/en | encoder、decoder、tokens、词典、espeak 数据、`vocos_24khz.onnx` | 中英零样本克隆、24 kHz |
+| VoxCPM2（MLX 版） | `model.safetensors`、`config.json`、`tokenizer.json`、`tokenizer_config.json`，另需 mlx-audio 环境 | 30 种语言零样本克隆、48 kHz；不由应用下载 |
 
 ZipVoice 的 `vocos_24khz.onnx` 是官方独立声码器工件，不在主模型压缩包内。界面因此分别提供“获取模型包”和“获取声码器”，并要求将两者放入同一模型目录。
 
@@ -47,6 +48,18 @@ ZipVoice 额外要求：
 - 豆包实例是单例，API Key 仍按固定 Endpoint 绑定本地凭据存储；界面明确区分豆包语音 Key 与火山方舟推理 Key，资源版本/音色错配、鉴权失败和并发限流会给出定向提示。官方接口参考：[单向流式语音合成 HTTP](https://www.volcengine.com/docs/6561/2528925)。
 - Edge TTS 不需要 API Key 或模型下载，语言区域可从 voice ID 推断；它使用固定版本的 kothok-edge-tts 访问 Microsoft Edge Read Aloud 非公开 WebSocket，仅作为不承诺稳定性的试用通道。请求同样受超时、取消和 64 MB 音频上限保护，断供错误会引导切换本地模型或 OpenAI 兼容服务。
 - Edge 通道明确标记为在线文本上传；公开或商业发布应优先使用本地模型或 Azure 等服务条款清晰的接口，FinalSub 不把 Edge Read Aloud 当作稳定的商用 API。
+
+## VoxCPM2：借用用户自己的环境
+
+VoxCPM2（[MLX 版](https://huggingface.co/mlx-community/VoxCPM2-8bit)）要靠 mlx-audio 运行。FinalSub 不内置、不下载、不安装它们：电脑上已经有这个模型时才在列表里出现，也只支持 Apple 芯片的 Mac。
+
+- **认模型**：四个必需文件之外，`config.json` 还要写明是 `voxcpm2`。别的 MLX 语音模型文件名一模一样，只看文件名会认错。
+- **找 Python**：只看配音模型目录、它的上一层、`~/Tools/Local-LLM`、模型文件夹的上面两层，以及这些地方的下一层，找名叫 `.venv` 或 `venv`、装着 mlx-audio 的环境。个人文件夹本身和磁盘根部不翻；模型文件夹自己里面的不算，免得运行跟着模型一起下载来的程序。
+- **先同意才运行**：找到以后状态是 `needs-consent`，模型管理页写出这个 Python 的完整位置，用户点了“允许使用”才变成 `ready`。`allow_tts_python` 只接受刚刚找到的那一个；允许过的真实位置记在 `tts/models.json` 的 `allowed_python`。它还在就一直用它，不在了要重新问；“不再使用这个文件夹”连许可一起收回，并停掉正在运行的进程。
+- **怎么运行**：用 `python -I -B -u -c` 启动内置的 `src-tauri/src/core/tts/voxcpm_worker.py`，和其他本地模型用同一套 JSON 协议，取消时直接结束进程。`-I` 不受环境变量和当前目录影响，`-B` 不往用户的环境里写缓存；模型库的联网下载一律关掉。
+- **占内存**：同一时间只开一个、一句一句念，最多约占 6 GB。一批念完马上释放；只试听一句的，闲置两分钟后释放。
+- **把关**：语速、录音和输出路径沿用其他本地模型的检查，一次最多 500 个字；只听录音，不需要逐字文本。模型偶尔收不住尾或漏念，按字数判断念完整没有，最多念三次；首尾静音和过长的停顿会裁掉。
+- **不改动用户的文件**：它永远算外部文件夹，就算正好放在受管目录里，“删除模型”也会拒绝。
 
 ## 受管下载与生命周期
 
@@ -109,7 +122,7 @@ ZipVoice 额外要求：
 
 ## 个人音色与任务流水线
 
-“我的音色”支持麦克风录音，也可以从音频、视频里选一段（应用会先转成 WAV；后端只认 WAV、最长 30 秒、最大 64 MB），经过时长、大小、格式和用户授权确认后保存为持久音色实体。保存后可以让它先念一句试听，再决定用不用；云端音色的试听由对方按其规则计费。音色可重命名、删除、在配音工作台复用，并可按 SmartSub `.svoice` v1 结构导入导出；外部输入的名称、文本、格式和路径均在 Rust 边界校验。ZipVoice 仍使用本地参考音频和逐字文本，普通本地 TTS 音色只保存模型/voice ID 引用。
+“我的音色”支持麦克风录音，也可以从音频、视频里选一段（应用会先转成 WAV；后端只认 WAV、最长 30 秒、最大 64 MB），经过时长、大小、格式和用户授权确认后保存为持久音色实体。保存后可以让它先念一句试听，再决定用不用；云端音色的试听由对方按其规则计费。音色可重命名、删除、在配音工作台复用，并可按 SmartSub `.svoice` v1 结构导入导出；外部输入的名称、文本、格式和路径均在 Rust 边界校验。本机音色保存参考音频和逐字文本，由 ZipVoice 或 VoxCPM2 来念，两个都有时在配音工作台里选；普通本地 TTS 音色只保存模型/voice ID 引用。
 
 新建任务可以把配音和最终视频设为交付目标。`PipelineConfig` 会持久保存所选本地模型或云 TTS provider、音色、语速、ZipVoice 参考信息、字幕/配音审核闸门、字幕封装方式、音轨模式和编码模式。执行时：
 
@@ -143,6 +156,14 @@ FINALSUB_TTS_VITS_ARCHIVE=/path/to/vits.tar.bz2 \
 FINALSUB_TTS_ZIPVOICE_ARCHIVE=/path/to/zipvoice.tar.bz2 \
 FINALSUB_TTS_VOCODER=/path/to/vocos_24khz.onnx \
   cargo test --lib core::tts::download::tests::official_zipvoice_archive_installs_with_vocoder -- --ignored
+```
+
+VoxCPM2 的真实念字验收（要有模型、mlx-audio 环境和一段不超过 30 秒的 WAV 录音）：
+
+```bash
+cd "$(git rev-parse --show-toplevel)/src-tauri"
+FINALSUB_VOXCPM_REFERENCE=/path/to/short.wav \
+  cargo test --lib core::tts::worker::tests::voxcpm_speaks_with_the_model_on_this_mac -- --ignored
 ```
 
 Edge TTS 的真实在线验收（会访问 Microsoft Edge Read Aloud 试用通道，并需要本机 FFmpeg）：

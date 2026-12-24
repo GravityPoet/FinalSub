@@ -22,6 +22,7 @@ import {
   type PreparedVoiceSample, type TtsProviderProfile, type VoiceCloneEngine, type VoiceProfile, type VoiceProfileLanguage, type VoiceSourceInfo, type VoiceSubtitleCue,
 } from "../../lib/tauri";
 import { reasonText, useProblem } from "../../lib/useProblem";
+import type { CloneGap } from "../dubbing/voice";
 import { ClipPicker } from "./ClipPicker";
 import { CLIP_LIMITS, QUALITY, VOICE_MEDIA, clipFromCue, fitClip, issueText, spokenClip, type Clip } from "./voiceClip";
 
@@ -34,7 +35,8 @@ const RECORD_HINTS: Record<VoiceCloneEngine, TranslationKey> = {
 interface VoiceCreatorProps {
   /** 能克隆声音的云端服务 */
   providers: TtsProviderProfile[];
-  cloneModelReady: boolean;
+  /** 还不能用本机音色念时差什么 */
+  gap: CloneGap | null;
   /** 已有的音色名，取默认名时避开 */
   names: string[];
   /** 拖进窗口的文件 */
@@ -46,7 +48,7 @@ interface VoiceCreatorProps {
 }
 
 /** 新建音色：给一段声音、框出一段、填两行字就能建，质量在背后自动检查。 */
-export function VoiceCreator({ providers, cloneModelReady, names, dropped, hovering, handle, onDirty, onCreated }: VoiceCreatorProps) {
+export function VoiceCreator({ providers, gap, names, dropped, hovering, handle, onDirty, onCreated }: VoiceCreatorProps) {
   const { t, locale } = useI18n();
   const navigate = useNavigate();
   const { tasks } = useTaskFeed();
@@ -281,12 +283,12 @@ export function VoiceCreator({ providers, cloneModelReady, names, dropped, hover
         </header>
 
         <div className="split-body">
-          {((problem && !problem.spot) || (!provider && !cloneModelReady)) && (
+          {((problem && !problem.spot) || (!provider && gap)) && (
             <div className="space-y-2.5 px-4 pt-4">
               {problem && !problem.spot && <Notice tone="danger">{problem.message}</Notice>}
-              {!provider && !cloneModelReady && (
-                <Notice action={<Button size="sm" onClick={() => navigate("/models?show=tts")}>{t("voices.getCloneModel")}</Button>}>
-                  {t("voices.cloneModelMissing")}
+              {!provider && gap && (
+                <Notice action={<Button size="sm" onClick={() => navigate("/models?show=tts")}>{t(gap === "voices.cloneWaiting" ? "voices.goAllow" : "voices.getCloneModel")}</Button>}>
+                  {t(gap)}
                 </Notice>
               )}
             </div>

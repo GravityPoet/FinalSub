@@ -13,7 +13,7 @@ import { openDialog, type DubbingSession, type SpokenHalf, type TtsModelInfo, ty
 import { baseName } from "../../lib/files";
 import { FoldSection } from "./FoldSection";
 import {
-  canSpeakTogether, cloneModelFor, fitLanguage, fluency, needsTranscript, pickCloneModel, pickSource, readyCloneModels,
+  canSpeakTogether, cloneGap, cloneModelFor, fitLanguage, fluency, needsTranscript, pickCloneModel, pickSource, readyCloneModels,
   type ResolvedVoice, type VoiceCatalog, type VoiceChoice,
 } from "./voice";
 
@@ -122,11 +122,12 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, language, b
   };
 
   if (!usable) {
+    const waiting = cloneGap(models) === "voices.cloneWaiting";
     return (
       <div className="inspector-section">
         <h2 className="section-title">{t("dubbing.voiceTitle")}</h2>
-        <p className="field-hint">{t("dubbing.noVoiceYet")}</p>
-        <Button className="self-start" variant="primary" onClick={() => navigate("/models?show=tts")}>{t("dubbing.installVoice")}</Button>
+        <p className="field-hint">{t(waiting ? "voices.cloneWaiting" : "dubbing.noVoiceYet")}</p>
+        <Button className="self-start" variant="primary" onClick={() => navigate("/models?show=tts")}>{t(waiting ? "voices.goAllow" : "dubbing.installVoice")}</Button>
       </div>
     );
   }
@@ -163,7 +164,7 @@ export function VoiceSettings({ catalog, choice, resolved, onChange, language, b
         </Field>
 
         {problem && choice.source && !reference && (
-          <Notice tone="warning" action={<Button size="sm" onClick={() => navigate(problem === "dubbing.cloneEngineUnavailable" ? "/models?show=tts" : "/voices")}>{t("dubbing.goFix")}</Button>}>
+          <Notice tone="warning" action={<Button size="sm" onClick={() => navigate(problem === "dubbing.cloneEngineUnavailable" || problem === "voices.cloneWaiting" ? "/models?show=tts" : "/voices")}>{t("dubbing.goFix")}</Button>}>
             {t(problem)}
           </Notice>
         )}

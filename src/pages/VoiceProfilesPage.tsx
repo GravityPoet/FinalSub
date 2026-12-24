@@ -13,6 +13,7 @@ import {
 } from "../lib/tauri";
 import { useFileDrop } from "../lib/useFileDrop";
 import { reasonText } from "../lib/useProblem";
+import { cloneGap, type CloneGap } from "./dubbing/voice";
 import { VoiceCreator } from "./voices/VoiceCreator";
 import { VoiceDetail } from "./voices/VoiceDetail";
 import { VoiceRecovery } from "./voices/VoiceRecovery";
@@ -23,7 +24,8 @@ type Place = string;
 interface FirstLook {
   profiles: VoiceProfile[];
   providers: TtsProviderProfile[];
-  cloneModelReady: boolean;
+  /** 还不能用本机音色念时差什么 */
+  gap: CloneGap | null;
   error: string;
 }
 
@@ -31,9 +33,9 @@ interface FirstLook {
 export async function firstLook(): Promise<FirstLook> {
   try {
     const [profiles, providers, models] = await Promise.all([listVoiceProfiles(), listTtsProviders(), listTtsModels()]);
-    return { profiles, providers, cloneModelReady: models.some((model) => model.clone_only && model.status === "ready"), error: "" };
+    return { profiles, providers, gap: cloneGap(models), error: "" };
   } catch (reason) {
-    return { profiles: [], providers: [], cloneModelReady: true, error: reasonText(reason) };
+    return { profiles: [], providers: [], gap: null, error: reasonText(reason) };
   }
 }
 
@@ -41,7 +43,7 @@ export default function VoiceProfilesPage() {
   const { t } = useI18n();
   const { showToast } = useToast();
   const [params] = useSearchParams();
-  const { providers, cloneModelReady, error: loadError, ...first } = useLoaderData<FirstLook>();
+  const { providers, gap, error: loadError, ...first } = useLoaderData<FirstLook>();
   const [profiles, setProfiles] = useState(first.profiles);
   // 只在进页面时决定先看哪一个
   const [place, setPlace] = useState<Place>(() => params.get("show") === "new" ? "new" : profiles[0]?.id ?? "new");
@@ -157,7 +159,7 @@ export default function VoiceProfilesPage() {
           key={current.id}
           profile={current}
           provider={providers.find((service) => service.id === current.provider_id)}
-          cloneModelReady={cloneModelReady}
+          gap={gap}
           onChanged={(next) => setProfiles((existing) => existing.map((profile) => profile.id === next.id ? next : profile))}
           onRemoved={(id) => {
             const rest = profiles.filter((profile) => profile.id !== id);
@@ -171,7 +173,7 @@ export default function VoiceProfilesPage() {
         <VoiceCreator
           key={sheet}
           providers={cloneProviders}
-          cloneModelReady={cloneModelReady}
+          gap={gap}
           names={profiles.map((profile) => profile.name)}
           dropped={dropped}
           hovering={hovering}

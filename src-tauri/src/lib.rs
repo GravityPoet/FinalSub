@@ -127,6 +127,7 @@ pub fn run() {
             commands::cancel_tts_model_download,
             commands::delete_tts_model,
             commands::register_tts_model_path,
+            commands::allow_tts_python,
             commands::forget_tts_model_path,
             commands::set_tts_models_root,
             commands::synthesize_local_tts,
