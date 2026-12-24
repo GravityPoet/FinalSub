@@ -111,7 +111,8 @@ export default function DubbingPage() {
         {catalogError ? (
           <Notice tone="danger" action={<Button size="sm" onClick={loadCatalog}>{t("common.retry")}</Button>}>{catalogError}</Notice>
         ) : (
-          <div className="grid place-items-center py-24 text-text-secondary">
+          // 多半几十毫秒就读完了：等得久才转圈，免得一闪而过
+          <div className="grid place-items-center py-24 text-text-secondary [animation:subtitle-in_200ms_300ms_backwards]">
             <LoaderCircle size={26} className="animate-spin" aria-label={t("home.loading")} />
           </div>
         )}

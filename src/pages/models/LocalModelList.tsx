@@ -53,8 +53,7 @@ export function LocalModelList<T extends ListedModel>({ title, local, models, is
         <div className="split-body">
           <div className="space-y-6 px-4 py-4">
             {local.error && <Notice tone="danger">{local.error}</Notice>}
-            {!local.ready && models.length === 0 && <p className="text-sm text-text-secondary">{t("models.scanning")}</p>}
-            {local.ready && models.length > 0 && installed.length === 0 && <Notice>{firstPick}</Notice>}
+            {models.length > 0 && installed.length === 0 && <Notice>{firstPick}</Notice>}
             {group(t("models.groupInstalled"), installed, true)}
             {group(t("models.groupAvailable"), available, false)}
             {helpers}

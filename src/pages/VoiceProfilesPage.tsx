@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { useLoaderData, useSearchParams } from "react-router-dom";
 import { CloudDownload, Import, LoaderCircle, Plus } from "lucide-react";
 import { SideGroup, SideItem, SideList } from "../components/SideList";
 import { useUnsavedGuard } from "../components/UnsavedGuard";
@@ -20,37 +20,37 @@ import { VoiceRecovery } from "./voices/VoiceRecovery";
 /** 左边选中的项：new 是新建，recover 是找回，其余是音色 id */
 type Place = string;
 
+interface FirstLook {
+  profiles: VoiceProfile[];
+  providers: TtsProviderProfile[];
+  cloneModelReady: boolean;
+  error: string;
+}
+
+/** 换到这一页之前先读好的内容 */
+export async function firstLook(): Promise<FirstLook> {
+  try {
+    const [profiles, providers, models] = await Promise.all([listVoiceProfiles(), listTtsProviders(), listTtsModels()]);
+    return { profiles, providers, cloneModelReady: models.some((model) => model.clone_only && model.status === "ready"), error: "" };
+  } catch (reason) {
+    return { profiles: [], providers: [], cloneModelReady: true, error: reasonText(reason) };
+  }
+}
+
 export default function VoiceProfilesPage() {
   const { t } = useI18n();
   const { showToast } = useToast();
   const [params] = useSearchParams();
-  const [profiles, setProfiles] = useState<VoiceProfile[]>([]);
-  const [providers, setProviders] = useState<TtsProviderProfile[]>([]);
-  const [cloneModelReady, setCloneModelReady] = useState(true);
-  const [loaded, setLoaded] = useState(false);
-  const [loadError, setLoadError] = useState("");
-  const [place, setPlace] = useState<Place>("new");
+  const { providers, cloneModelReady, error: loadError, ...first } = useLoaderData<FirstLook>();
+  const [profiles, setProfiles] = useState(first.profiles);
+  // 只在进页面时决定先看哪一个
+  const [place, setPlace] = useState<Place>(() => params.get("show") === "new" ? "new" : profiles[0]?.id ?? "new");
   /** 每次新建都是一张白纸 */
   const [sheet, setSheet] = useState(0);
   const [importing, setImporting] = useState(false);
   const [dropped, setDropped] = useState<string[] | null>(null);
   const [draft, setDraft] = useState({ dirty: false, name: "" });
   const saveDraft = useRef<() => Promise<boolean>>(async () => true);
-  const wantsNew = params.get("show") === "new";
-
-  useEffect(() => {
-    Promise.all([listVoiceProfiles(), listTtsProviders(), listTtsModels()])
-      .then(([voices, services, models]) => {
-        setProfiles(voices);
-        setProviders(services);
-        setCloneModelReady(models.some((model) => model.clone_only && model.status === "ready"));
-        if (voices.length > 0 && !wantsNew) setPlace(voices[0].id);
-      })
-      .catch((reason) => setLoadError(reasonText(reason)))
-      .finally(() => setLoaded(true));
-    // 只在进页面时决定先看哪一个
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const cloneProviders = useMemo(() => providers.filter((item) => item.protocol === "elevenlabs" || item.protocol === "volcengine"), [providers]);
   const local = profiles.filter((profile) => profile.engine === "zipvoice");
@@ -96,7 +96,7 @@ export default function VoiceProfilesPage() {
     if (typeof selected === "string") attempt(() => void importVoice(selected));
   };
 
-  const hovering = useFileDrop(loaded, (paths) => {
+  const hovering = useFileDrop(true, (paths) => {
     const bundle = paths.find((path) => hasExtension(path, ["svoice"]));
     if (bundle) attempt(() => void importVoice(bundle));
     else if (place === "new") setDropped(paths);
@@ -136,7 +136,7 @@ export default function VoiceProfilesPage() {
           {cloud.length > 0 && <SideGroup>{t("voices.cloudTab")}</SideGroup>}
           {cloud.map((profile) => item(profile, cloudDetail(profile)))}
           {profiles.length > 0 && <SideGroup>{t("voices.addGroup")}</SideGroup>}
-          <SideItem current={loaded && place === "new"} onSelect={() => pick("new")} icon={<Plus size={15} className="flex-none" />}>{t("voices.newVoice")}</SideItem>
+          <SideItem current={place === "new"} onSelect={() => pick("new")} icon={<Plus size={15} className="flex-none" />}>{t("voices.newVoice")}</SideItem>
           <SideItem
             current={false}
             onSelect={() => { if (!importing) void chooseImport(); }}
@@ -150,8 +150,8 @@ export default function VoiceProfilesPage() {
         </SideList>
       </div>
 
-      {!loaded || loadError ? (
-        <section className="sheet split-detail" data-glass="sheet">{loadError && <div className="p-4"><Notice tone="danger">{loadError}</Notice></div>}</section>
+      {loadError ? (
+        <section className="sheet split-detail" data-glass="sheet"><div className="p-4"><Notice tone="danger">{loadError}</Notice></div></section>
       ) : current ? (
         <VoiceDetail
           key={current.id}

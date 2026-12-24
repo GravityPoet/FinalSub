@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLoaderData } from "react-router-dom";
 import { Check, Plus } from "lucide-react";
 import { SideGroup, SideItem, SideList } from "../components/SideList";
 import { Page } from "../components/PageToolbar";
@@ -8,6 +9,7 @@ import { Segmented } from "../components/ui/Segmented";
 import { useI18n } from "../lib/i18n";
 import { getSettings, listTranslationProviders, type Settings, type TranslationProvider } from "../lib/tauri";
 import { configuredServices, providerDisplayName } from "../lib/translationProviders";
+import { reasonText } from "../lib/useProblem";
 import { GlossaryEditor } from "./translation/GlossaryEditor";
 import { RuntimeSettings } from "./translation/RuntimeSettings";
 import { ServiceEditor } from "./translation/ServiceEditor";
@@ -17,27 +19,34 @@ type Tab = "services" | "glossaries";
 /** 列表最下面那一项：所有服务共用的设置 */
 const RUNTIME = "\0runtime";
 
+interface FirstLook {
+  providers: TranslationProvider[];
+  settings: Settings | null;
+  configured: Set<string>;
+  error: string;
+}
+
+/** 换到这一页之前先读好的内容 */
+export async function firstLook(): Promise<FirstLook> {
+  try {
+    const [providers, settings] = await Promise.all([listTranslationProviders(), getSettings()]);
+    return { providers, settings, configured: await configuredServices(providers, settings), error: "" };
+  } catch (reason) {
+    return { providers: [], settings: null, configured: new Set(), error: reasonText(reason) };
+  }
+}
+
 export default function TranslationPage() {
   const { t, locale } = useI18n();
-  const [providers, setProviders] = useState<TranslationProvider[]>([]);
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [configured, setConfigured] = useState<Set<string>>(new Set());
-  const [loadError, setLoadError] = useState("");
+  const first = useLoaderData<FirstLook>();
+  const { providers } = first;
+  const [settings, setSettings] = useState(first.settings);
+  const [configured, setConfigured] = useState(first.configured);
   const [tab, setTab] = useState<Tab>("services");
-  const [service, setService] = useState("");
+  const [service, setService] = useState(first.settings?.translate_provider || providers[0]?.id || RUNTIME);
   const [editorDirty, setEditorDirty] = useState(false);
   const saveEditor = useRef<() => Promise<boolean>>(async () => true);
   const drafts = useGlossaryDrafts(settings, setSettings);
-
-  useEffect(() => {
-    Promise.all([listTranslationProviders(), getSettings()])
-      .then(([loadedProviders, loadedSettings]) => {
-        setProviders(loadedProviders);
-        setSettings(loadedSettings);
-        setService(loadedSettings.translate_provider || loadedProviders[0]?.id || RUNTIME);
-      })
-      .catch((reason) => setLoadError(String(reason)));
-  }, []);
 
   useEffect(() => {
     if (!settings) return;
@@ -59,15 +68,7 @@ export default function TranslationPage() {
     discard: drafts.reset,
   });
 
-  if (!settings) {
-    return (
-      <Page>
-        {loadError
-          ? <Notice tone="danger">{t("translation.loadFailed", { error: loadError })}</Notice>
-          : <p className="text-text-secondary">{t("home.loading")}</p>}
-      </Page>
-    );
-  }
+  if (!settings) return <Page><Notice tone="danger">{t("translation.loadFailed", { error: first.error })}</Notice></Page>;
 
   const groups = [
     { label: t("translation.groupFree"), items: providers.filter((item) => !item.requires_api_key) },
@@ -136,6 +137,7 @@ export default function TranslationPage() {
           provider={provider}
           settings={settings}
           backupRank={(settings.translate_fallback_providers ?? []).indexOf(provider.id) + 1}
+          keyed={configured.has(provider.id)}
           alternatives={providers.filter((item) => configured.has(item.id)).map(nameOf).join(locale === "en" ? ", " : "、")}
           handle={saveEditor}
           onDirty={setEditorDirty}

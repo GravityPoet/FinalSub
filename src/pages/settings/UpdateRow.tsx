@@ -1,26 +1,21 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Row } from "../../components/ui/Field";
 import { Progress } from "../../components/ui/Progress";
 import { useI18n } from "../../lib/i18n";
 import { releaseSummary } from "../../lib/languages";
-import { checkForUpdate, downloadAndInstallUpdate, getAppInfo, openUrl, type AppUpdateEvent, type UpdateInfo } from "../../lib/tauri";
+import { checkForUpdate, downloadAndInstallUpdate, openUrl, type AppUpdateEvent, type UpdateInfo } from "../../lib/tauri";
 import { reasonText } from "../../lib/useProblem";
 
 /** 现在是哪个版本、有没有新的；有就在这里直接装。 */
-export function UpdateRow() {
+export function UpdateRow({ version }: { version: string }) {
   const { t, locale } = useI18n();
-  const [version, setVersion] = useState("");
   const [update, setUpdate] = useState<UpdateInfo | null>(null);
   const [checking, setChecking] = useState(false);
   const [progress, setProgress] = useState<AppUpdateEvent | null>(null);
   /** 上一步的结果：已是最新，或出错的原因 */
   const [result, setResult] = useState<{ text: string; failed: boolean } | null>(null);
-
-  useEffect(() => {
-    getAppInfo().then((info) => setVersion(info.version)).catch(console.error);
-  }, []);
 
   const check = async () => {
     setChecking(true);

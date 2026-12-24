@@ -44,6 +44,8 @@ const RESOURCES: Array<{ value: string; label: TranslationKey }> = [
 
 interface TtsServiceEditorProps {
   profile: TtsProviderProfile;
+  /** 密钥存过了；先按它显示，随后再核对 */
+  keyed: boolean;
   /** 已经保存的全部云端配音服务 */
   providers: TtsProviderProfile[];
   handle: SaveHandle;
@@ -56,13 +58,13 @@ const same = (left: TtsProviderProfile, right: TtsProviderProfile) =>
   (Object.keys(left) as Array<keyof TtsProviderProfile>).every((key) => left[key] === right[key]);
 
 /** 一个云端配音服务的全部设置。换一个来编辑时整个组件重建，输入过的密钥不会串。 */
-export function TtsServiceEditor({ profile, providers, handle, onDirty, onSaved, onRemoved }: TtsServiceEditorProps) {
+export function TtsServiceEditor({ profile, keyed, providers, handle, onDirty, onSaved, onRemoved }: TtsServiceEditorProps) {
   const { t } = useI18n();
   const { showToast } = useToast();
   const { problem, report, clear, errorAt } = useProblem();
   const [draft, setDraft] = useState(profile);
   const [typed, setTyped] = useState<Record<string, string>>({});
-  const [stored, setStored] = useState<Record<string, boolean>>({});
+  const [stored, setStored] = useState<Record<string, boolean>>({ apiKey: keyed });
   const [busy, setBusy] = useState<"" | "save" | "test" | "remove">("");
   const [sample, setSample] = useState<{ path: string; seconds: string } | null>(null);
   const [failure, setFailure] = useState("");

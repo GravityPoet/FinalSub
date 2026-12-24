@@ -34,6 +34,8 @@ import { RemoveDialog } from "./RemoveDialog";
 interface AsrServiceEditorProps {
   profile: CloudAsrProfile;
   settings: Settings;
+  /** 要填的密钥都存过了；先按它显示，随后再逐项核对 */
+  keyed: boolean;
   /** 删掉默认的这个以后，换谁来听写 */
   successor?: CloudAsrProfile;
   handle: SaveHandle;
@@ -47,14 +49,14 @@ const same = (left: CloudAsrProfile, right: CloudAsrProfile) =>
   (Object.keys(left) as Array<keyof CloudAsrProfile>).every((key) => left[key] === right[key]);
 
 /** 一个云端听写服务的全部设置。换一个来编辑时整个组件重建，输入过的密钥不会串。 */
-export function AsrServiceEditor({ profile, settings, successor, handle, onDirty, onSaved, onDuplicate, onRemoved }: AsrServiceEditorProps) {
+export function AsrServiceEditor({ profile, settings, keyed, successor, handle, onDirty, onSaved, onDuplicate, onRemoved }: AsrServiceEditorProps) {
   const { t } = useI18n();
   const { showToast } = useToast();
   const { problem, report, clear, errorAt } = useProblem();
   const [draft, setDraft] = useState(profile);
   /** 只放这次亲手输入的密钥；已经存下的只显示掩码，从不取回 */
   const [typed, setTyped] = useState<Record<string, string>>({});
-  const [stored, setStored] = useState<Record<string, boolean>>({});
+  const [stored, setStored] = useState<Record<string, boolean>>(() => Object.fromEntries(asrSecretFields(profile.protocol).map(({ field }) => [field, keyed])));
   const [busy, setBusy] = useState<"" | "save" | "test" | "remove">("");
   const [outcome, setOutcome] = useState<{ tone: "success" | "danger"; message: string } | null>(null);
   const [removing, setRemoving] = useState(false);

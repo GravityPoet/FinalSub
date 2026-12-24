@@ -381,18 +381,6 @@ summary::-webkit-details-marker {
     padding: var(--bezel);
   }
 
-  /* 入场动画一律 backwards：用 both 的话，结束后仍占着层叠和透明度分组，
-     弹层会被旁边的面板盖住，身后的模糊也会失效 */
-  .app-content .sheet {
-    animation: sheet-enter var(--duration-spring) var(--spring) backwards;
-  }
-
-  /* 多栏页面由整个工作区一起升起，里面的面板不再各升各的：滚动区里的面板往下偏一点
-     就会顶出滚动条，系统设成“始终显示滚动条”时，每次切页左栏都会先窄一截再弹回去 */
-  :is(.workbench, .split) .sheet {
-    animation: none;
-  }
-
   /* 直接写在玻璃上的次要文字要比实底上更重，身后的光怎么变都读得清 */
   :is(.app-sidebar, .split-list, .toolbar-cluster, .mobile-dock) {
     --color-text-secondary: #3a3a42;
@@ -737,7 +725,6 @@ summary::-webkit-details-marker {
     overflow-x: hidden;
     overflow-y: auto;
     padding: 20px 24px 40px;
-    animation: page-enter 240ms ease-out backwards;
   }
 
   .page-body {
@@ -751,7 +738,6 @@ summary::-webkit-details-marker {
     height: 100%;
     min-height: 0;
     gap: var(--gutter);
-    animation: page-enter 240ms ease-out backwards, sheet-enter var(--duration-spring) var(--spring) backwards;
   }
 
   .workbench-main {
@@ -855,7 +841,6 @@ summary::-webkit-details-marker {
     height: 100%;
     min-height: 0;
     gap: var(--gutter);
-    animation: page-enter 240ms ease-out backwards, sheet-enter var(--duration-spring) var(--spring) backwards;
   }
 
   .split-list {
@@ -1125,6 +1110,8 @@ summary::-webkit-details-marker {
     backdrop-filter: blur(28px) saturate(190%);
   }
 
+  /* 入场动画一律 backwards：用 both 的话，结束后仍占着层叠和透明度分组，
+     弹层会被旁边的面板盖住，身后的模糊也会失效 */
   .popover {
     border-radius: var(--radius-xl);
     box-shadow: var(--glass-edge), var(--shadow-pop);
@@ -2055,7 +2042,6 @@ summary::-webkit-details-marker {
     height: 100%;
     min-height: 0;
     flex-direction: column;
-    animation: page-enter 240ms ease-out backwards;
   }
 
   .log-filters {
@@ -3117,20 +3103,10 @@ summary::-webkit-details-marker {
     background: var(--lens-fill);
     box-shadow: var(--lens-edge);
   }
-
-  .animate-fade-in {
-    animation: page-enter var(--duration-base) var(--ease-out) backwards;
-  }
 }
 
 .bg-brand.text-white {
   color: #ffffff;
-}
-
-@keyframes page-enter {
-  from {
-    opacity: 0;
-  }
 }
 
 @keyframes popover-enter {
@@ -3180,12 +3156,6 @@ summary::-webkit-details-marker {
 @keyframes spectrum-turn {
   to {
     --turn: 360deg;
-  }
-}
-
-@keyframes sheet-enter {
-  from {
-    transform: translateY(10px);
   }
 }
 

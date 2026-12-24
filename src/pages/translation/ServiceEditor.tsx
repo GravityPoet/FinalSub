@@ -56,6 +56,8 @@ interface ServiceEditorProps {
   settings: Settings;
   /** 第几个备用；不是备用为 0 */
   backupRank: number;
+  /** 必填的密钥都存过了；先按它显示，随后再逐项核对 */
+  keyed: boolean;
   /** 还没接入时推荐改用的服务 */
   alternatives: string;
   handle: SaveHandle;
@@ -64,13 +66,13 @@ interface ServiceEditorProps {
 }
 
 /** 一个翻译服务的全部设置。换服务时整个组件重建，输入过的密钥不会串到别的服务上。 */
-export function ServiceEditor({ provider, settings, backupRank, alternatives, handle, onDirty, onSaved }: ServiceEditorProps) {
+export function ServiceEditor({ provider, settings, backupRank, keyed, alternatives, handle, onDirty, onSaved }: ServiceEditorProps) {
   const { t, locale } = useI18n();
   const { showToast } = useToast();
   const [config, setConfig] = useState(() => readServiceConfig(settings, provider));
   /** 只放这次亲手输入的密钥；已经存下的只显示掩码，从不取回 */
   const [typed, setTyped] = useState<Record<string, string>>({});
-  const [stored, setStored] = useState<Record<string, boolean>>({});
+  const [stored, setStored] = useState<Record<string, boolean>>(() => Object.fromEntries(requiredSecretFields(provider.id).map((field) => [field, keyed])));
   const [models, setModels] = useState<string[]>([]);
   const [typingModel, setTypingModel] = useState(false);
   const [fetching, setFetching] = useState(false);

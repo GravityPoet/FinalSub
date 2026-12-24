@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useToast } from "../../components/ui/Toast";
 import { useI18n } from "../../lib/i18n";
 import { modelDisplayName } from "../../lib/modelNames";
@@ -30,19 +30,39 @@ const startedDownload = (id: string, over: Partial<ModelDownloadProgress> = {}):
 });
 const pickOne = (selected: string | string[] | null) => Array.isArray(selected) ? selected[0] : selected;
 
+interface FoundModels {
+  asr?: AsrModelInfo[];
+  tts?: TtsModelInfo[];
+  layout?: StorageLayout;
+  /** 有一项没读到；读到的照常显示 */
+  failure?: string;
+}
+
+export async function findLocalModels(): Promise<FoundModels> {
+  const [asr, tts, layout] = await Promise.allSettled([scanModels(), listTtsModels(), getStorageLayout()]);
+  const failed = [asr, tts].find((result) => result.status === "rejected");
+  return {
+    asr: asr.status === "fulfilled" ? asr.value.filter((model) => !["custom-command", "cloud-asr"].includes(model.engine_id)) : undefined,
+    tts: tts.status === "fulfilled" ? tts.value : undefined,
+    layout: layout.status === "fulfilled" ? layout.value : undefined,
+    failure: failed && reasonText(failed.reason),
+  };
+}
+
 /** 本机上的听写模型和配音模型：扫描、下载、导入、删除都在这里，两张列表和左侧的数量共用。 */
-export function useLocalModels() {
+export function useLocalModels(first: FoundModels) {
   const { t, locale } = useI18n();
   const { showToast } = useToast();
-  const [asr, setAsr] = useState<AsrModelInfo[]>([]);
-  const [tts, setTts] = useState<TtsModelInfo[]>([]);
-  const [layout, setLayout] = useState<StorageLayout | null>(null);
+  const [found, setFound] = useState(first);
   const [downloads, setDownloads] = useState<Record<string, ModelDownloadProgress>>({});
-  const [scanning, setScanning] = useState(true);
-  const [ready, setReady] = useState(false);
+  const [scanning, setScanning] = useState(false);
   /** 正在导入、登记或删除的模型 */
   const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(first.failure ? t("models.scanFailed", { error: first.failure }) : "");
+  const { asr, tts } = useMemo(() => {
+    const named = <M extends { id: string; name: string }>(models: M[] = []) => models.map((model) => ({ ...model, name: modelDisplayName(model, locale) }));
+    return { asr: named(found.asr), tts: named(found.tts) };
+  }, [found, locale]);
 
   const setDownload = useCallback((id: string, progress: ModelDownloadProgress | null) => {
     setDownloads(({ [id]: _, ...rest }) => progress ? { ...rest, [id]: progress } : rest);
@@ -50,17 +70,12 @@ export function useLocalModels() {
 
   const refresh = useCallback(async () => {
     setScanning(true);
-    const [asrModels, ttsModels, storage] = await Promise.allSettled([scanModels(), listTtsModels(), getStorageLayout()]);
-    const named = <M extends { id: string; name: string }>(models: M[]) => models.map((model) => ({ ...model, name: modelDisplayName(model, locale) }));
-    if (asrModels.status === "fulfilled") setAsr(named(asrModels.value.filter((model) => !["custom-command", "cloud-asr"].includes(model.engine_id))));
-    if (ttsModels.status === "fulfilled") setTts(named(ttsModels.value));
-    if (storage.status === "fulfilled") setLayout(storage.value);
-    const failed = [asrModels, ttsModels].find((result) => result.status === "rejected");
-    if (failed) setError(t("models.scanFailed", { error: reasonText(failed.reason) }));
+    const next = await findLocalModels();
+    // 这次没读到的，先留着上次的
+    setFound((before) => ({ asr: next.asr ?? before.asr, tts: next.tts ?? before.tts, layout: next.layout ?? before.layout }));
+    if (next.failure) setError(t("models.scanFailed", { error: next.failure }));
     setScanning(false);
-    setReady(true);
-  }, [t, locale]);
-  useEffect(() => { void refresh(); }, [refresh]);
+  }, [t]);
 
   useTauriEvent<ModelDownloadProgress>("model-download-updated", (progress) => {
     if (progress.status === "done") {
@@ -139,7 +154,7 @@ export function useLocalModels() {
   });
 
   return {
-    asr, tts, layout, downloads, scanning, ready, busy, error,
+    asr, tts, layout: found.layout, downloads, scanning, busy, error,
     refresh, download, cancel, importWhisper, importSensevoice, useFolder, forgetFolder, remove, report: setError,
   };
 }

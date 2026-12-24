@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLoaderData } from "react-router-dom";
 import { ArrowDown, CircleAlert, Copy, MoreHorizontal, RefreshCw, ScrollText, Trash2, TriangleAlert } from "lucide-react";
 import { PageToolbar } from "../components/PageToolbar";
 import { ActionMenu } from "../components/ui/ActionMenu";
@@ -23,18 +24,28 @@ function clock(timestamp: string): string {
   return Number.isNaN(date.getTime()) ? timestamp : date.toLocaleTimeString("en-GB");
 }
 
+/** 换到这一页之前先读好的内容；没读到的进来以后会再读一次并说明原因 */
+export async function firstLook() {
+  const [entries, dates, tasks] = await Promise.all([
+    getLogs({ date: dayKey(), limit: LIMITS[0] }).catch((): LogEntry[] => []),
+    getLogDates().catch((): string[] => []),
+    listTasks().catch((): Task[] => []),
+  ]);
+  return { entries, dates, tasks };
+}
+
 export default function LogsPage() {
   const { t, locale } = useI18n();
   const { showToast } = useToast();
   const today = dayKey();
-  const [entries, setEntries] = useState<LogEntry[]>([]);
-  const [dates, setDates] = useState<string[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
+  const first = useLoaderData<Awaited<ReturnType<typeof firstLook>>>();
+  const { tasks } = first;
+  const [entries, setEntries] = useState(first.entries);
+  const [dates, setDates] = useState(first.dates);
   const [date, setDate] = useState(today);
   const [level, setLevel] = useState<LevelFilter>("all");
   const [limit, setLimit] = useState(LIMITS[0]);
   const [taskId, setTaskId] = useState("");
-  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   /** 准备清空的范围：某个任务，或全部 */
   const [clearing, setClearing] = useState<{ taskId: string } | null>(null);
@@ -54,7 +65,6 @@ export default function LogsPage() {
   const loadDates = useCallback(() => { getLogDates().then(setDates).catch(console.error); }, []);
   const load = useCallback(async () => {
     const revision = ++request.current;
-    setLoading(true);
     setLoadError("");
     following.current = true;
     setBehind(false);
@@ -63,15 +73,10 @@ export default function LogsPage() {
       if (request.current === revision) setEntries(found);
     } catch (reason) {
       if (request.current === revision) setLoadError(reasonText(reason));
-    } finally {
-      if (request.current === revision) setLoading(false);
     }
   }, [date, level, limit, taskId]);
 
-  useEffect(() => {
-    listTasks().then(setTasks).catch(console.error);
-    loadDates();
-  }, [loadDates]);
+  // 刚进来时也再读一次：从读好到换页之间可能又来了新日志
   useEffect(() => { void load(); }, [load]);
 
   useTauriEvent<LogEntry>("new-log", (entry) => {
@@ -178,7 +183,7 @@ export default function LogsPage() {
               </li>
             ))}
           </ol>
-        ) : !loading && (
+        ) : (
           <EmptyState
             icon={<ScrollText size={28} />}
             title={t(filtered ? "logs.noMatch" : "logs.empty")}

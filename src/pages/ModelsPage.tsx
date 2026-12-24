@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useLoaderData, useSearchParams } from "react-router-dom";
 import { Check, Plus } from "lucide-react";
 import { SideGroup, SideItem, SideList } from "../components/SideList";
 import { useUnsavedGuard } from "../components/UnsavedGuard";
@@ -13,7 +13,7 @@ import { AsrServiceEditor } from "./models/AsrServiceEditor";
 import { LocalAsrModels } from "./models/LocalAsrModels";
 import { LocalTtsModels } from "./models/LocalTtsModels";
 import { TtsServiceEditor } from "./models/TtsServiceEditor";
-import { useLocalModels } from "./models/useLocalModels";
+import { findLocalModels, useLocalModels } from "./models/useLocalModels";
 
 /** 左侧选中的项：asr / tts 是本机模型，asr:<id> / tts:<id> 是云端服务 */
 type Place = string;
@@ -35,26 +35,50 @@ async function ttsGap(profile: TtsProviderProfile): Promise<Gap> {
   return profile.text_upload_consent ? "" : "models.needsConsent";
 }
 
+async function findGaps(settings: Settings, voices: TtsProviderProfile[]): Promise<Record<Place, Gap>> {
+  return Object.fromEntries(await Promise.all([
+    ...asrProfiles(settings, "").map(async (item) => [`asr:${item.id}`, await asrGap(item)] as const),
+    ...voices.map(async (item) => [`tts:${item.id}`, await ttsGap(item)] as const),
+  ]));
+}
+
+interface CloudServices {
+  settings: Settings | null;
+  voices: TtsProviderProfile[];
+  gaps: Record<Place, Gap>;
+  error: string;
+}
+
+async function findCloudServices(): Promise<CloudServices> {
+  try {
+    const [settings, voices] = await Promise.all([getSettings(), listTtsProviders()]);
+    return { settings, voices, gaps: await findGaps(settings, voices), error: "" };
+  } catch (reason) {
+    return { settings: null, voices: [], gaps: {}, error: reasonText(reason) };
+  }
+}
+
+/** 换到这一页之前先读好的内容 */
+export async function firstLook() {
+  const [local, cloud] = await Promise.all([findLocalModels(), findCloudServices()]);
+  return { local, cloud };
+}
+
 export default function ModelsPage() {
   const { t } = useI18n();
   const [params] = useSearchParams();
-  const local = useLocalModels();
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [voices, setVoices] = useState<TtsProviderProfile[]>([]);
-  const [loadError, setLoadError] = useState("");
+  const first = useLoaderData<Awaited<ReturnType<typeof firstLook>>>();
+  const local = useLocalModels(first.local);
+  const [settings, setSettings] = useState(first.cloud.settings);
+  const [voices, setVoices] = useState(first.cloud.voices);
+  const loadError = first.cloud.error;
   const [place, setPlace] = useState<Place>("asr");
   /** 正在新建、还没保存的服务 */
   const [fresh, setFresh] = useState<{ asr?: CloudAsrProfile; tts?: TtsProviderProfile }>({});
-  const [gaps, setGaps] = useState<Record<Place, Gap>>({});
+  const [gaps, setGaps] = useState(first.cloud.gaps);
   /** 右边正在改的东西；名字跟着输入框走 */
   const [draft, setDraft] = useState({ dirty: false, name: "" });
   const saveEditor = useRef<() => Promise<boolean>>(async () => true);
-
-  useEffect(() => {
-    Promise.all([getSettings(), listTtsProviders()])
-      .then(([loaded, providers]) => { setSettings(loaded); setVoices(providers); })
-      .catch((reason) => setLoadError(reasonText(reason)));
-  }, []);
 
   const legacyName = t("models.groupCloudAsr");
   const services = settings ? asrProfiles(settings, legacyName) : [];
@@ -74,11 +98,7 @@ export default function ModelsPage() {
   useEffect(() => {
     if (!settings) return;
     let current = true;
-    const checks = [
-      ...asrProfiles(settings, "").map(async (item) => [`asr:${item.id}`, await asrGap(item)] as const),
-      ...voices.map(async (item) => [`tts:${item.id}`, await ttsGap(item)] as const),
-    ];
-    void Promise.all(checks).then((found) => { if (current) setGaps(Object.fromEntries(found)); });
+    void findGaps(settings, voices).then((found) => { if (current) setGaps(found); });
     return () => { current = false; };
   }, [settings, voices]);
 
@@ -108,10 +128,10 @@ export default function ModelsPage() {
   const localDetail = (models: Array<{ id: string }>, ready: number) => {
     const running = models.map((model) => local.downloads[model.id]).find((item): item is ModelDownloadProgress => item?.status === "downloading");
     if (running) return t("models.sideDownloading", { percent: Math.round(running.progress * 100) });
-    if (!local.ready) return BLANK;
     return ready > 0 ? t("models.sideInstalled", { count: ready }) : t("models.sideNone");
   };
 
+  const keyed = (key: Place) => gaps[key] === "" || gaps[key] === "models.needsConsent";
   const readyDot = <span className="status-dot" data-tone="success" role="img" aria-label={t("translation.configured")} title={t("translation.configured")} />;
   /** 小字：差什么就说什么，齐了才写用的是哪家、哪个模型 */
   const serviceDetail = (key: Place, label: string, model: string) => {
@@ -198,6 +218,7 @@ export default function ModelsPage() {
           key={editingAsr.id}
           profile={editingAsr}
           settings={settings}
+          keyed={keyed(`asr:${editingAsr.id}`)}
           successor={editingAsr.id === defaultId ? others.find((item) => gaps[`asr:${item.id}`] === "") ?? others[0] : undefined}
           handle={saveEditor}
           onDirty={track}
@@ -213,6 +234,7 @@ export default function ModelsPage() {
         <TtsServiceEditor
           key={editingTts.id}
           profile={editingTts}
+          keyed={keyed(`tts:${editingTts.id}`)}
           providers={voices}
           handle={saveEditor}
           onDirty={track}

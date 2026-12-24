@@ -1,6 +1,6 @@
-import { lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, Outlet, useLocation, useNavigate, useNavigation } from "react-router-dom";
 import { Ellipsis, Moon, PanelLeft, Search, Sun, X } from "lucide-react";
 import { useI18n, type TranslationKey } from "../lib/i18n";
 import { awaitsDubbingReview, awaitsSubtitleReview } from "../lib/stages";
@@ -25,14 +25,30 @@ const SubtitleMergePage = lazy(() => import("../pages/SubtitleMergePage"));
 /** 首页、校对、配音、合成切走后仍挂在后台，编辑到一半的内容不会丢。 */
 function RetainedWorkspace({ active, children }: { active: boolean; children: ReactNode }) {
   const [visited, setVisited] = useState(active);
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (active) setVisited(true);
   }, [active]);
+  // 藏起来的元素重新露面时，浏览器会把入场动画从头放一遍；放过的直接跳到结尾
+  useLayoutEffect(() => {
+    if (!active || !visited) return;
+    for (const animation of box.current?.getAnimations({ subtree: true }) ?? []) {
+      if (animation.effect?.getComputedTiming().endTime !== Infinity) animation.finish();
+    }
+    // 只在切回来的那一刻做；刚打开时的动画照常放
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active]);
   return active || visited ? (
-    <div hidden={!active} className="h-full">
+    <div ref={box} hidden={!active} className="h-full">
       {children}
     </div>
   ) : null;
+}
+
+/** 要去的页面：点了马上算数，不等那一页备好内容 */
+function useDestinationPath(): string {
+  const { pathname } = useLocation();
+  return useNavigation().location?.pathname ?? pathname;
 }
 
 const byPath = (path: string) => destinations.find((item) => item.path === path) as Destination;
@@ -81,7 +97,7 @@ function useNavCounts(): Record<string, NavCount> {
 
 function NavLink({ item, collapsed, count }: { item: Destination; collapsed: boolean; count?: NavCount }) {
   const { t } = useI18n();
-  const active = useLocation().pathname === item.path;
+  const active = useDestinationPath() === item.path;
   const Icon = item.icon;
   const countLabel = count?.value ? t(count.label, { count: count.value }) : undefined;
   return (
@@ -188,7 +204,7 @@ function Sidebar({ collapsed, overlay, onToggle, onSearch }: {
 
 function MobileDock() {
   const { t } = useI18n();
-  const { pathname } = useLocation();
+  const pathname = useDestinationPath();
   const counts = useNavCounts();
   const [moreOpen, setMoreOpen] = useState(false);
 

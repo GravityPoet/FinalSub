@@ -10,14 +10,18 @@ import { useTheme } from "../../lib/theme";
 import { UpdateRow } from "./UpdateRow";
 import type { PaneProps } from "./useAppSettings";
 
-export function GeneralPane({ settings, change }: PaneProps) {
+interface GeneralPaneProps extends PaneProps {
+  version: string;
+  firstPower: PowerSaveStatus | null;
+}
+
+export function GeneralPane({ settings, change, version, firstPower }: GeneralPaneProps) {
   const { t } = useI18n();
   const { theme, setTheme } = useTheme();
-  const [power, setPower] = useState<PowerSaveStatus | null>(null);
+  const [power, setPower] = useState(firstPower);
 
   useEffect(() => {
     const read = () => { getPowerSaveStatus().then(setPower).catch(console.error); };
-    read();
     const timer = window.setInterval(read, 2000);
     return () => window.clearInterval(timer);
   }, []);
@@ -82,7 +86,7 @@ export function GeneralPane({ settings, change }: PaneProps) {
       <section>
         <h3 className="list-title">{t("settings.updates")}</h3>
         <div className="list-group">
-          <UpdateRow />
+          <UpdateRow version={version} />
           <Row title={t("settings.autoCheck")}>
             <Switch label={t("settings.autoCheck")} checked={settings.check_update_on_startup} onChange={(on) => change({ check_update_on_startup: on })} />
           </Row>

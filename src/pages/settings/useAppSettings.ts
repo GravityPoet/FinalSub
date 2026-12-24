@@ -20,11 +20,11 @@ const announce = (detail: SettingsPatch) => window.dispatchEvent(new CustomEvent
 let queue: Promise<void> = Promise.resolve();
 
 /** 改了就生效，没有保存按钮。每次都在最新的设置上只改自己动过的几项，不覆盖别的页面刚存的内容。 */
-export function useAppSettings() {
+export function useAppSettings(first: { settings: Settings | null; error: string }) {
   const { t } = useI18n();
   const { showToast } = useToast();
-  const [settings, setSettings] = useState<Settings | null>(null);
-  const [loadError, setLoadError] = useState("");
+  const [settings, setSettings] = useState(first.settings);
+  const [loadError, setLoadError] = useState(first.error);
   const unsaved = useRef<SettingsPatch>({});
   const timer = useRef(0);
 
@@ -72,10 +72,7 @@ export function useAppSettings() {
 
   const flushRef = useRef(flush);
   flushRef.current = flush;
-  useEffect(() => {
-    load();
-    return () => flushRef.current();
-  }, []);
+  useEffect(() => () => flushRef.current(), []);
 
   return { settings, loadError, load, change, replace };
 }
