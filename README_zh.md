@@ -12,7 +12,7 @@
     <a href="#60-秒快速上手"><img src="https://img.shields.io/badge/macOS_12%2B-Apple_Silicon-111827?style=flat-square&logo=apple&logoColor=white" alt="macOS 12+ Apple Silicon" /></a>
   </p>
   <p>
-    <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ 下载 macOS v1.0.18（Apple Silicon）</strong></a>
+    <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ 下载 macOS v1.0.19（Apple Silicon）</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#赞助支持与商业咨询"><strong>☕ 赞助支持与商业咨询</strong></a>
   </p>
@@ -66,17 +66,17 @@
 
 **前置要求：** macOS 12+（Apple Silicon / `arm64`），安装包约 48 MB，装好后约 120 MB（另需你自选的本地模型空间）。内置原生引擎无需安装 Python、Conda 或 Homebrew（仅在主动选用 Parakeet MLX V2 时需要 `uv`）。
 
-1. **下载并核对校验和** — 前往 [最新 Release 页面](https://github.com/GravityPoet/FinalSub/releases/latest) 下载 `FinalSub-1.0.18-macos-arm64-self-signed.dmg` 与同名 `.sha256` 文件，在终端验证完整性：
+1. **下载并核对校验和** — 前往 [最新 Release 页面](https://github.com/GravityPoet/FinalSub/releases/latest) 下载 `FinalSub-1.0.19-macos-arm64-self-signed.dmg` 与同名 `.sha256` 文件，在终端验证完整性：
 
 ```bash
 cd ~/Downloads
-shasum -a 256 -c FinalSub-1.0.18-macos-arm64-self-signed.dmg.sha256
+shasum -a 256 -c FinalSub-1.0.19-macos-arm64-self-signed.dmg.sha256
 ```
 
 预期输出：
 
 ```text
-FinalSub-1.0.18-macos-arm64-self-signed.dmg: OK
+FinalSub-1.0.19-macos-arm64-self-signed.dmg: OK
 ```
 
 2. **拖入安装并完成首次确认** — 打开 DMG，将 `FinalSub.app` 拖入“应用程序”。在 Apple Developer ID 公证上线前，每个新下载的 DMG 首次打开时需在 **系统设置 → 隐私与安全性 → 安全性** 中点击 **仍要打开**（完整步骤与固定证书指纹见[自签名 macOS 安装说明](./docs/macos-self-signed-install.md)）。自 v1.0.12 起，后续版本已支持应用内签名更新，点击“安装并重启”即可自动完成验签替换。
@@ -169,5 +169,5 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 ---
 
 <p align="center">
-  <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ 立即下载 FinalSub v1.0.18（macOS Apple Silicon）</strong></a>
+  <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ 立即下载 FinalSub v1.0.19（macOS Apple Silicon）</strong></a>
 </p>

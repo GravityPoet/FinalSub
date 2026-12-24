@@ -12,7 +12,7 @@
     <a href="#quick-start"><img src="https://img.shields.io/badge/macOS_12%2B-Apple_Silicon-111827?style=flat-square&logo=apple&logoColor=white" alt="macOS 12+ Apple Silicon" /></a>
   </p>
   <p>
-    <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download v1.0.18 for macOS (Apple Silicon)</strong></a>
+    <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download v1.0.19 for macOS (Apple Silicon)</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#sponsor-finalsub"><strong>☕ Sponsor &amp; Priority Support</strong></a>
   </p>
@@ -66,17 +66,17 @@ Subtitling and dubbing videos today forces an ugly trade-off. Online SaaS studio
 
 **Prerequisites:** macOS 12+ on Apple Silicon (`arm64`), a ~48 MB download that takes about 120 MB once installed, plus disk space for the local models you choose. No Python, Conda, or Homebrew required for bundled native engines (optional `uv` only if you enable Parakeet MLX V2).
 
-1. **Download & verify integrity** — grab `FinalSub-1.0.18-macos-arm64-self-signed.dmg` and its matching `.sha256` file from the [Latest Release](https://github.com/GravityPoet/FinalSub/releases/latest), then verify in Terminal:
+1. **Download & verify integrity** — grab `FinalSub-1.0.19-macos-arm64-self-signed.dmg` and its matching `.sha256` file from the [Latest Release](https://github.com/GravityPoet/FinalSub/releases/latest), then verify in Terminal:
 
 ```bash
 cd ~/Downloads
-shasum -a 256 -c FinalSub-1.0.18-macos-arm64-self-signed.dmg.sha256
+shasum -a 256 -c FinalSub-1.0.19-macos-arm64-self-signed.dmg.sha256
 ```
 
 Expected output:
 
 ```text
-FinalSub-1.0.18-macos-arm64-self-signed.dmg: OK
+FinalSub-1.0.19-macos-arm64-self-signed.dmg: OK
 ```
 
 2. **Install & approve once** — open the DMG, drag `FinalSub.app` into `/Applications`, and launch it. Because Apple Developer ID notarization is pending, macOS prompts once per fresh DMG install: click **Open Anyway** under **System Settings → Privacy & Security → Security** (full steps & pinned certificate fingerprint in [Self-Signed macOS Install Guide](./docs/macos-self-signed-install.md)). Starting with v1.0.12, future releases update inside the app via signed **Install & Restart**.
@@ -169,5 +169,5 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 ---
 
 <p align="center">
-  <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download FinalSub v1.0.18 for macOS (Apple Silicon)</strong></a>
+  <a href="https://github.com/GravityPoet/FinalSub/releases/latest"><strong>⬇️ Download FinalSub v1.0.19 for macOS (Apple Silicon)</strong></a>
 </p>
