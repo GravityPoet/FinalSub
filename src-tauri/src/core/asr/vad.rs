@@ -144,8 +144,10 @@ impl SpeechTimer {
 }
 
 pub(crate) fn pcm_samples(pcm: &[u8]) -> Vec<f32> {
-    pcm.chunks_exact(2)
-        .map(|bytes| i16::from_le_bytes([bytes[0], bytes[1]]) as f32 / 32_768.0)
+    let (samples, _) = pcm.as_chunks();
+    samples
+        .iter()
+        .map(|sample| i16::from_le_bytes(*sample) as f32 / 32_768.0)
         .collect()
 }
 

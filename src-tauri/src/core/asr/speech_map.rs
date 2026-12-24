@@ -70,7 +70,7 @@ fn drop_oldest(dir: &Path, keep: usize) {
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
         .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .collect();
-    records.sort_by(|a, b| b.0.cmp(&a.0));
+    records.sort_by_key(|record| std::cmp::Reverse(record.0));
     for (_, path) in records.into_iter().skip(keep) {
         let _ = std::fs::remove_file(path);
     }

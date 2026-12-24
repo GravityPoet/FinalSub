@@ -167,14 +167,10 @@ fn tell_apart(lines: &[LineVoice], people: Option<usize>) -> Speakers {
 /// 内积。分成八路累加，编译器才能用上向量指令。
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     let mut lanes = [0.0_f32; 8];
-    let (left, right) = (a.chunks_exact(8), b.chunks_exact(8));
-    let rest: f32 = left
-        .remainder()
-        .iter()
-        .zip(right.remainder())
-        .map(|(x, y)| x * y)
-        .sum();
-    for (x, y) in left.zip(right) {
+    let (left, left_rest) = a.as_chunks::<8>();
+    let (right, right_rest) = b.as_chunks::<8>();
+    let rest: f32 = left_rest.iter().zip(right_rest).map(|(x, y)| x * y).sum();
+    for (x, y) in left.iter().zip(right) {
         for lane in 0..8 {
             lanes[lane] += x[lane] * y[lane];
         }
