@@ -1777,6 +1777,30 @@ failed to get run: ... read tcp ...:443: read: connection reset by peer
 
 - GitHub Actions 观察失败时保留已返回的 run ID，使用显式 GET 有界重试并核对 `head_sha`/job 结论；不得因空列表、EOF 或连接重置重复 dispatch。
 
+
+### 2026-12-25：文档收口提交的 Intel runtime 受 runner DNS 阻断
+
+现象：
+
+```text
+error: failed to run custom build command for `sherpa-onnx-sys v2.0.3`
+Failed to download sherpa-onnx archive ...: Dns Failed: resolve dns name 'github.com:443'
+Error failed to build app: failed to build app
+```
+
+原因：
+
+- GitHub Actions `macos-intel-runtime` 在提交 `ca76920` 上已完成源码编译准备，但 runner 在构建 `sherpa-onnx-sys` 时无法解析 `github.com:443`，外部静态库下载失败；前端/Rust job 已成功，失败发生在网络依赖下载边界。
+
+处理：
+
+- 保留已发布 `v1.0.19-self-signed.1`、其 tag 和 ARM64 资产不变；本机 Universal 安装和本地 ARM64 发布包验收均独立通过。
+- 将该失败写入项目 SOP，不能把它误报为 1.0.19 发布包或源代码失败；待 runner 网络恢复后，可在同一文档提交上重跑 Intel 验证。
+
+防复发：
+
+- Intel runtime gate 失败时先读取完整 job 日志，区分依赖下载/DNS、编译错误和真实运行验收失败；只有源码/构建问题才改代码或撤回发布。外部依赖下载失败不能替代 ARM64 发布验收，也不能移动已发布 tag。
+
 ### 追加模板
 
 后续遇到新问题，按这个格式追加：
