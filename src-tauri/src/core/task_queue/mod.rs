@@ -113,6 +113,9 @@ pub struct PipelineDubbingConfig {
     /// 先听原声分清谁在说话，不同的人用不同的声音；`voice` 留给说得最多的那个人
     #[serde(default)]
     pub by_speaker: bool,
+    /// 有几个人说话；空着就自己判断
+    #[serde(default)]
+    pub people: Option<usize>,
 }
 
 fn default_dubbing_speed() -> f32 {
@@ -509,6 +512,7 @@ mod tests {
                 reference_text: None,
                 num_steps: None,
                 by_speaker: false,
+                people: None,
             }),
             Some(PipelineComposeConfig {
                 soft_subtitle: false,

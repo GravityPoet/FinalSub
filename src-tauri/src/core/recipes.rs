@@ -20,6 +20,8 @@ pub struct TaskRecipePipelineSnapshot {
     pub local_concurrency: u8,
     #[serde(default)]
     pub dubbing_by_speaker: bool,
+    #[serde(default)]
+    pub dubbing_people: Option<usize>,
     pub compose_soft_subtitle: bool,
     pub compose_audio_mode: String,
     pub compose_encoder_mode: String,
@@ -404,6 +406,7 @@ mod tests {
             dubbing_speed: 1.0,
             local_concurrency: 1,
             dubbing_by_speaker: true,
+            dubbing_people: Some(3),
             compose_soft_subtitle: false,
             compose_audio_mode: "replace".into(),
             compose_encoder_mode: "auto".into(),

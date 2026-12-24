@@ -1762,6 +1762,7 @@ fn normalize_pipeline_config(
             && value.engine == "local"
             && crate::core::tts::find_spec(&value.model_or_provider_id)
                 .is_ok_and(|spec| spec.voices.len() > 1);
+        value.people = value.people.filter(|_| value.by_speaker);
         value
     });
     let normalized_compose = config.compose.map(|mut value| {
@@ -6144,6 +6145,7 @@ mod tests {
                     reference_text: None,
                     num_steps: None,
                     by_speaker: false,
+                    people: None,
                 }),
                 Some(task_queue::PipelineComposeConfig {
                     soft_subtitle: false,
@@ -6445,6 +6447,7 @@ mod tests {
                     reference_text: None,
                     num_steps: None,
                     by_speaker: false,
+                    people: None,
                 }),
                 Some(task_queue::PipelineComposeConfig {
                     soft_subtitle: false,
@@ -6523,6 +6526,7 @@ mod tests {
                 reference_text: None,
                 num_steps: None,
                 by_speaker: true,
+                people: Some(3),
             }),
             None,
         );
@@ -6530,22 +6534,17 @@ mod tests {
         let by_speaker = |task_type, model: &str| {
             let mut config = dub_only_config.clone();
             config.dubbing.as_mut().unwrap().model_or_provider_id = model.into();
-            normalize_pipeline_config(task_type, Some(config))
-                .unwrap()
-                .unwrap()
-                .dubbing
-                .unwrap()
-                .by_speaker
+            let config = normalize_pipeline_config(task_type, Some(config));
+            let dubbing = config.unwrap().unwrap().dubbing.unwrap();
+            (dubbing.by_speaker, dubbing.people)
         };
-        assert!(!by_speaker(
-            TaskType::TranslateOnly,
-            "kokoro-multi-lang-v1_1"
-        ));
-        assert!(by_speaker(TaskType::GenerateOnly, "kokoro-multi-lang-v1_1"));
-        assert!(!by_speaker(
-            TaskType::GenerateOnly,
-            "zipvoice-distill-zh-en"
-        ));
+        let (kokoro, clone_only) = ("kokoro-multi-lang-v1_1", "zipvoice-distill-zh-en");
+        assert_eq!(by_speaker(TaskType::TranslateOnly, kokoro), (false, None));
+        assert_eq!(by_speaker(TaskType::GenerateOnly, kokoro), (true, Some(3)));
+        assert_eq!(
+            by_speaker(TaskType::GenerateOnly, clone_only),
+            (false, None)
+        );
     }
 
     #[test]
@@ -6606,6 +6605,7 @@ mod tests {
                 reference_text: None,
                 num_steps: None,
                 by_speaker: true,
+                people: None,
             }),
             None,
         );

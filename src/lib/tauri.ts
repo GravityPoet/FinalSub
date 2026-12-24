@@ -674,6 +674,8 @@ export interface PipelineDubbingConfig {
   num_steps?: number;
   /** 不同的人用不同的声音 */
   by_speaker?: boolean;
+  /** 有几个人说话；不填就自动判断 */
+  people?: number;
 }
 
 export interface SubtitleStyle {
@@ -1222,6 +1224,7 @@ export interface TaskRecipePipelineSnapshot {
   dubbing_speed: number;
   local_concurrency: number;
   dubbing_by_speaker?: boolean;
+  dubbing_people?: number | null;
   compose_soft_subtitle: boolean;
   compose_audio_mode: "keep" | "replace" | "mix" | "add-track";
   compose_encoder_mode: "auto" | "cpu" | "hardware";

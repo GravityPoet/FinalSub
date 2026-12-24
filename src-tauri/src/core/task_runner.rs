@@ -2243,16 +2243,18 @@ async fn tell_speakers_apart(
     context: &PipelineRunContext<'_>,
     session_id: &str,
     engine: &DubbingEngineSelection,
-    voice: &str,
+    dubbing: &PipelineDubbingConfig,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> Result<Option<DubbingSession>, String> {
     let (heard, mut heard_rx) = watch::channel(0_u32);
-    let telling = speakers::distinguish(context.app, session_id, None, engine, voice, |progress| {
-        heard.send_if_modified(|shown| {
-            let percent = (progress * 100.0) as u32;
-            std::mem::replace(shown, percent) != percent
+    let (people, voice) = (dubbing.people, dubbing.voice.as_str());
+    let telling =
+        speakers::distinguish(context.app, session_id, people, engine, voice, |progress| {
+            heard.send_if_modified(|shown| {
+                let percent = (progress * 100.0) as u32;
+                std::mem::replace(shown, percent) != percent
+            });
         });
-    });
     tokio::pin!(telling);
     loop {
         tokio::select! {
@@ -2355,8 +2357,7 @@ async fn run_dubbing_stage(
         && session.speakers.is_empty()
         && session.cues.iter().all(|cue| cue.wav_path.is_none())
     {
-        let told =
-            tell_speakers_apart(context, &session_id, &engine, &dubbing.voice, cancel_rx).await?;
+        let told = tell_speakers_apart(context, &session_id, &engine, dubbing, cancel_rx).await?;
         let Some(told) = told else {
             return Ok(handle_pipeline_stop(
                 app,

@@ -260,6 +260,8 @@ export default function HomePage() {
   const [dubbingSpeed, setDubbingSpeed] = useState(1);
   const [dubbingConcurrency, setDubbingConcurrency] = useState(1);
   const [dubbingBySpeaker, setDubbingBySpeaker] = useState(false);
+  // 有几个人说话；0 是自动判断
+  const [dubbingPeople, setDubbingPeople] = useState(0);
   const [composeSoftSubtitle, setComposeSoftSubtitle] = useState(false);
   const [composeAudioMode, setComposeAudioMode] = useState<"replace" | "mix" | "add-track">("replace");
   const [composeEncoderMode, setComposeEncoderMode] = useState<"auto" | "cpu" | "hardware">("auto");
@@ -729,6 +731,7 @@ export default function HomePage() {
   // 要有原声可听、有别的声音可挑，才能按人配音
   const canDubBySpeaker = taskType !== "translate-only" && (localTts?.voices.length ?? 0) > 1;
   const bySpeaker = canDubBySpeaker && dubbingBySpeaker;
+  const knownPeople = (bySpeaker && dubbingPeople) || undefined;
   const matchingBuiltInStyle = BUILT_IN_SUBTITLE_STYLE_PRESETS.find((preset) => subtitleStylesEqual(preset.style, composeStyle));
   const matchingUserStyle = subtitleStylePresets.find((preset) => subtitleStylesEqual(preset.style, composeStyle));
   const composeStylePresetValue = matchingBuiltInStyle?.id ?? matchingUserStyle?.id ?? "snapshot";
@@ -1040,6 +1043,7 @@ export default function HomePage() {
             global_speed: dubbingSpeed,
             local_concurrency: dubbingConcurrency,
             by_speaker: bySpeaker,
+            people: knownPeople,
           } : undefined,
           compose: enableCompose ? {
             soft_subtitle: composeSoftSubtitle,
@@ -1202,6 +1206,7 @@ export default function HomePage() {
       dubbing_speed: dubbingSpeed,
       local_concurrency: dubbingConcurrency,
       dubbing_by_speaker: bySpeaker,
+      dubbing_people: knownPeople,
       compose_soft_subtitle: composeSoftSubtitle,
       compose_audio_mode: enableDubbing ? composeAudioMode : "keep",
       compose_encoder_mode: composeEncoderMode,
@@ -1310,6 +1315,7 @@ export default function HomePage() {
       setDubbingSpeed(recipePipeline.dubbing_speed);
       setDubbingConcurrency(recipePipeline.local_concurrency ?? 1);
       setDubbingBySpeaker(recipePipeline.dubbing_by_speaker ?? false);
+      setDubbingPeople(recipePipeline.dubbing_people ?? 0);
       setComposeSoftSubtitle(recipePipeline.compose_soft_subtitle);
       if (recipePipeline.compose_audio_mode !== "keep") {
         setComposeAudioMode(recipePipeline.compose_audio_mode);
@@ -1529,7 +1535,7 @@ export default function HomePage() {
   const dubSummary = [
     (dubbingEngine === "local" ? selectedTtsModel && modelDisplayName(selectedTtsModel, locale) : selectedTtsProvider?.name) ?? t("home.dubbingNoEngine"),
     voiceLabel,
-    bySpeaker && t("home.dubbingBySpeakerShort"),
+    bySpeaker && (knownPeople ? t("home.dubbingBySpeakerCount", { count: knownPeople }) : t("home.dubbingBySpeakerShort")),
     `${dubbingSpeed}×`,
   ].filter(Boolean).join(" · ");
   const styleLabel = matchingBuiltInStyle ? t(matchingBuiltInStyle.nameKey) : matchingUserStyle?.name ?? t("home.composeEmbeddedStyle");
@@ -1953,7 +1959,7 @@ export default function HomePage() {
           </Field>
         </div>
         {localTts && <LanguageNotice model={localTts} voice={dubbingVoice} language={spokenLanguage} />}
-        {canDubBySpeaker && <SpeakerSwitch checked={dubbingBySpeaker} onChange={setDubbingBySpeaker} active={active} />}
+        {canDubBySpeaker && <SpeakerSwitch checked={dubbingBySpeaker} onChange={setDubbingBySpeaker} people={dubbingPeople} onPeople={setDubbingPeople} active={active} />}
         {dubbingEngine === "local" && (
           <Field label={t("dubbing.localConcurrency")} hint={t("dubbing.localConcurrencyHint")}>
             <Segmented
